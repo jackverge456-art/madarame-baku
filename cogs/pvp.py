@@ -1,0 +1,624 @@
+import activity
+import asyncio
+import random
+
+import discord
+from discord.ext import commands
+
+from config import fmt
+from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_ENERGY, START_HEALS, START_HP,
+                        resolve)
+from config import PETS, RARITIES, SHOP_ITEMS, WILD_PET_MAX_LEVEL, pet_max_level, pet_stats_at, wild_pet_stats
+from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
+from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
+from utils import NO_FUNDS, Bet, award_pet_xp, best_gear_ids, best_pet_level, game_cooldown, group_help
+
+ROUND_SECONDS = MULTI_SECONDS        # against another member: a random move is played for whoever is too slow
+WILD_ROUND_SECONDS = SOLO_SECONDS   # against a wild pet: too slow and it gets away
+
+
+class ChallengeView(discord.ui.View):
+    """Base for 'X challenges Y' prompts: only the opponent can answer. Subclasses implement start()."""
+
+    def __init__(self, db, guild_id: int, challenger: discord.Member, opponent: discord.Member, bet: int):
+        super().__init__(timeout=60)
+        self.db, self.guild_id = db, guild_id
+        self.challenger, self.opponent, self.bet = challenger, opponent, bet
+        self.message: discord.Message | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.opponent.id:
+            await interaction.response.send_message("This challenge isn't for you.", ephemeral=True)
+            return False
+        return True
+
+    async def start(self, interaction: discord.Interaction):
+        raise NotImplementedError
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Hold both stakes up front so nobody can spend them mid-game
+        if not await self.db.remove(self.guild_id, self.opponent.id, self.bet):
+            return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
+        if not await self.db.remove(self.guild_id, self.challenger.id, self.bet):
+            await self.db.add(self.guild_id, self.opponent.id, self.bet)  # refund
+            self.stop()
+            return await interaction.response.edit_message(
+                content=None, embed=card(None, "Challenge", f"❌ {self.challenger.mention} can no longer afford it.",
+                                         color=LOSS), view=None)
+        self.stop()
+        await self.start(interaction)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(
+            content=None, embed=card(None, "Challenge", f"❌ {self.opponent.mention} declined.", color=LOSS), view=None)
+
+    async def on_timeout(self):
+        if self.message:
+            await self.message.edit(content=None, embed=card(None, "Challenge", "⏱️ Expired.", color=PUSH), view=None)
+
+
+def hp_bar(hp: int, max_hp: int = START_HP) -> str:
+    filled = max(0, round(hp / max_hp * 10))
+    return "█" * filled + "░" * (10 - filled)
+
+
+class DuelFightView(discord.ui.View):
+    """Turn based duel. Each round both fighters secretly pick a move, then it resolves."""
+
+    def __init__(self, db, guild_id: int, p1: discord.Member, p2: discord.Member, bet: int, stats: dict,
+                 title: str = "⚔️ Duel"):
+        """stats[user id] = {name, max_hp, bonus, armour, kit} (kit is a line of text about their gear)."""
+        super().__init__(timeout=None)
+        self.db, self.g, self.bet, self.title = db, guild_id, bet, title
+        self.players = (p1, p2)
+        self.stats = stats
+        self.refresh_gear()
+        self.hp = {p.id: stats[p.id]["max_hp"] for p in self.players}
+        self.energy = {p.id: START_ENERGY for p in self.players}
+        self.heals = {p.id: START_HEALS for p in self.players}
+        self.afk = {p.id: 0 for p in self.players}
+        self.choices: dict[int, str] = {}
+        self.round = 1
+        self.log = "Pick a move."
+        self.done = False
+        self.message: discord.Message | None = None
+        self.timer: asyncio.Task | None = None
+        self.round_seconds = ROUND_SECONDS
+        for key, label in MOVES.items():
+            name, _, rest = label.partition(" ")
+            button = discord.ui.Button(label=rest, emoji=name,
+                                       style=discord.ButtonStyle.danger if key in ("strike", "heavy")
+                                       else discord.ButtonStyle.success if key == "heal"
+                                       else discord.ButtonStyle.secondary)
+            button.callback = self.make_callback(key)
+            self.add_item(button)
+
+    # ----- gear -----
+
+    def refresh_gear(self):
+        """Work out each fighter's weapon and armour bonus (and the kit line) from the gear they're using now."""
+        bonus, armour = [], []
+        for p in self.players:
+            st = self.stats[p.id]
+            w, a = (SHOP_ITEMS[i] if i else None for i in (st["gear"]["weapon"], st["gear"]["armour"]))
+            bonus.append(st["base_bonus"] + (w[3] if w else 0))
+            armour.append(st["base_armour"] + (a[3] if a else 0))
+            st["kit"] = st["prefix"] + gear_text((w[0], w[1], w[3]) if w else None, (a[0], a[1], a[3]) if a else None)
+        self.bonus, self.armour = tuple(bonus), tuple(armour)
+
+    async def wear(self, m1: str, m2: str) -> tuple[list[tuple], list[tuple]]:
+        """Gear is used up whenever a strike or heavy strike is done (the attacker's weapon) or taken (the target's
+        armour), even if it was blocked or dodged. Returns (broken, worn): broken is (player, slot, item id, replacement
+        item id or None) and worn is (player, slot, item id) for gear that just reached the point where it can break."""
+        attacks = ("strike", "heavy")
+        p1, p2 = self.players
+        used = []
+        if m1 in attacks:
+            used += [(p1, "weapon"), (p2, "armour")]
+        if m2 in attacks:
+            used += [(p2, "weapon"), (p1, "armour")]
+        broken, worn = [], []
+        for player, slot in used:
+            st = self.stats[player.id]
+            item = st["gear"][slot]
+            if not item:
+                continue
+            result = await self.db.item_use(self.g, player.id, item)
+            if result == "broke":
+                activity.other(self.g, f"🔨 {player.mention}'s {item.replace('_', ' ')} broke")
+                st["owned"].discard(item)
+                nxt = best_gear_ids(st["owned"], st["pet"])[slot]
+                st["gear"][slot] = nxt
+                broken.append((player, slot, item, nxt))
+            elif result == "worn":
+                worn.append((player, slot, item))
+        return broken, worn
+
+    async def break_animation(self, interaction: discord.Interaction | None, broken: list[tuple]):
+        """Show gear breaking in the middle of the fight."""
+        if interaction is not None:
+            await interaction.response.defer()      # the animation edits the message itself
+        for player, slot, item, nxt in broken:
+            name, emoji = SHOP_ITEMS[item][0], SHOP_ITEMS[item][1]
+            who = player.display_name
+            frames = [f"⚠️ **{who}'s {emoji} {name}** is cracking…",
+                      f"💥 **{who}'s {emoji} {name}** shatters!",
+                      f"🔄 **{who}** switches to {SHOP_ITEMS[nxt][1]} **{SHOP_ITEMS[nxt][0]}**." if nxt
+                      else f"🫳 **{who}** has no {slot} left and fights on without it."]
+            for frame in frames:
+                e = self.embed(discord.Color.red())
+                e.add_field(name="💥 Gear", value=frame, inline=False)
+                await self.message.edit(embed=e)
+                await asyncio.sleep(0.9)
+
+    # ----- display -----
+
+    def other(self, uid: int) -> discord.Member:
+        return self.players[1] if self.players[0].id == uid else self.players[0]
+
+    def embed(self, color=None) -> discord.Embed:
+        fields = []
+        for p in self.players:
+            hp = self.hp[p.id]
+            status = "✅ locked in" if p.id in self.choices and not self.done else ""
+            st = self.stats[p.id]
+            fields.append((st["name"], f"❤️ {max(hp, 0)}/{st['max_hp']} {hp_bar(hp, st['max_hp'])}\n"
+                                       f"⚡ {self.energy[p.id]}/{MAX_ENERGY}  💚 {self.heals[p.id]}\n{st['kit']}\n{status}"))
+        footer = " • ".join(x for x in (f"Pot {fmt(self.bet * 2, self.g)}" if self.bet else "",
+                                        "" if self.done else f"{self.round_seconds}s per round") if x)
+        return card(None, f"{self.title} • round {self.round}/{MAX_ROUNDS}", self.log, fields, footer or None,
+                    color or discord.Color.orange())
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in self.hp:
+            await interaction.response.send_message("You're not in this duel.", ephemeral=True)
+            return False
+        return True
+
+    # ----- rounds -----
+
+    def start_timer(self):
+        for p in self.players:
+            if p.id:                        # a wild pet has no account to track
+                track(self.g, p.id, self)
+        if self.timer:
+            self.timer.cancel()
+        self.timer = asyncio.create_task(self.round_timer(self.round))
+
+    def stop(self):
+        for p in self.players:
+            if p.id:
+                untrack(self.g, p.id, self)
+        super().stop()
+
+    def legal_moves(self, uid: int) -> list[str]:
+        moves = ["strike", "guard", "dodge"]
+        if self.energy[uid] >= HEAVY_COST:
+            moves.append("heavy")
+        if self.heals[uid] > 0:
+            moves.append("heal")
+        return moves
+
+    async def round_timer(self, round_no: int):
+        try:
+            await asyncio.sleep(self.round_seconds)
+        except asyncio.CancelledError:
+            return
+        if self.done or self.round != round_no:
+            return
+        await self.on_idle()
+
+    async def on_idle(self):
+        """Someone didn't move in time: a random move they can play is played for them."""
+        for p in self.players:
+            if p.id not in self.choices:
+                self.afk[p.id] += 1
+                self.choices[p.id] = random.choice(self.legal_moves(p.id))
+        await self.resolve_round(None)
+
+    async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
+        """quit/forcequit: the quitter loses and the other fighter takes the pot."""
+        loser = next((p for p in self.players if p.id == quitter), None)
+        if self.done or loser is None:
+            return False
+        self.log += f"\n🚪 {loser.display_name} quit."
+        await self.finish(None, self.other(loser.id), "")
+        return True
+
+    def make_callback(self, move: str):
+        async def callback(interaction: discord.Interaction):
+            uid = interaction.user.id
+            if self.done:
+                return await interaction.response.send_message("This duel is over.", ephemeral=True)
+            if uid in self.choices:
+                return await interaction.response.send_message("You already locked in this round.", ephemeral=True)
+            if move == "heavy" and self.energy[uid] < HEAVY_COST:
+                return await interaction.response.send_message(
+                    f"Heavy needs {HEAVY_COST} energy. You have {self.energy[uid]}.", ephemeral=True)
+            if move == "heal" and self.heals[uid] <= 0:
+                return await interaction.response.send_message("You're out of heals.", ephemeral=True)
+            self.choices[uid] = move
+            self.afk[uid] = 0
+            if len(self.choices) < 2:
+                await interaction.response.send_message("✅", ephemeral=True)
+                return await self.message.edit(embed=self.embed())
+            await self.resolve_round(interaction)
+        return callback
+
+    async def resolve_round(self, interaction: discord.Interaction | None):
+        if self.done:
+            return
+        if self.timer:
+            self.timer.cancel()
+        p1, p2 = self.players
+        m1, m2 = self.choices[p1.id], self.choices[p2.id]
+        for p, m in ((p1, m1), (p2, m2)):
+            if m == "heavy":
+                self.energy[p.id] -= HEAVY_COST
+            elif m == "heal":
+                self.heals[p.id] -= 1
+        d1, d2, h1, h2, text = resolve(m1, m2, self.bonus, self.armour)
+        self.hp[p1.id] = min(self.stats[p1.id]["max_hp"], self.hp[p1.id] - d1 + h1)
+        self.hp[p2.id] = min(self.stats[p2.id]["max_hp"], self.hp[p2.id] - d2 + h2)
+        text = text.replace("{A}", f"**{p1.display_name}**").replace("{B}", f"**{p2.display_name}**")
+        self.log = (f"{p1.display_name}: {MOVES[m1]} | {p2.display_name}: {MOVES[m2]}\n{text}\n"
+                    f"{p1.display_name} {'-' + str(d1) if d1 else ''}{' +' + str(h1) if h1 else ''}"
+                    f" | {p2.display_name} {'-' + str(d2) if d2 else ''}{' +' + str(h2) if h2 else ''}").replace("  ", " ")
+
+        broken, worn = await self.wear(m1, m2)
+        for player, slot, item in worn:
+            self.log += f"\n⚠️ {player.display_name}'s {SHOP_ITEMS[item][1]} {SHOP_ITEMS[item][0]} is badly worn and could break at any time."
+        if broken:
+            self.refresh_gear()
+            for player, slot, item, nxt in broken:
+                self.log += f"\n💥 {player.display_name}'s {SHOP_ITEMS[item][1]} {SHOP_ITEMS[item][0]} broke!"
+            await self.break_animation(interaction, broken)
+            interaction = None      # the interaction was used up by the animation; edit the message directly from here
+
+        forfeit = [p for p in self.players if self.afk[p.id] >= 2]
+        loser = None
+        if len(forfeit) == 1:
+            loser = forfeit[0]
+            self.log += f"\n⏰ {loser.display_name} stopped responding and forfeits!"
+        elif len(forfeit) == 2:
+            return await self.finish(interaction, None, "⏰ Nobody is responding. Both bets are refunded.")
+        elif self.hp[p1.id] <= 0 or self.hp[p2.id] <= 0:
+            if self.hp[p1.id] <= 0 and self.hp[p2.id] <= 0:
+                return await self.finish(interaction, None, "💀 Double knockout! Both bets are refunded.")
+            loser = p1 if self.hp[p1.id] <= 0 else p2
+        elif self.round >= MAX_ROUNDS:
+            if self.hp[p1.id] == self.hp[p2.id]:
+                return await self.finish(interaction, None, "🤝 Dead even after the last round. Both bets are refunded.")
+            loser = p1 if self.hp[p1.id] < self.hp[p2.id] else p2
+        if loser:
+            return await self.finish(interaction, self.other(loser.id), "")
+
+        for p in self.players:
+            self.energy[p.id] = min(MAX_ENERGY, self.energy[p.id] + 1)
+        self.choices.clear()
+        self.round += 1
+        self.start_timer()
+        if interaction:
+            await interaction.response.edit_message(embed=self.embed(), view=self)
+        else:
+            await self.message.edit(embed=self.embed(), view=self)
+
+    async def finish(self, interaction, winner: discord.Member | None, note: str):
+        self.done = True
+        self.stop()
+        if self.timer:
+            self.timer.cancel()
+        if winner:
+            note = f"🏆 **{winner.display_name}** wins {fmt(self.bet * 2, self.g)}!"
+        xp_lines = []
+        for p in self.players:        # in a pet duel both pets earn XP, double for the winner
+            pet_id = self.stats[p.id].get("pet_id")
+            if pet_id:
+                line = await award_pet_xp(self.db, self.g, p.id, pet_id, bool(winner) and winner.id == p.id,
+                                          owner=p.display_name)
+                if line:
+                    xp_lines.append(line)
+        if xp_lines:
+            note += "\n" + "\n".join(xp_lines)
+        self.log += f"\n\n{note}"
+        e = self.embed(discord.Color.gold() if winner else discord.Color.greyple())
+        try:
+            # Show the result first so Discord gets its answer in time; the payout follows
+            if interaction:
+                await interaction.response.edit_message(embed=e, view=None)
+            elif self.message:
+                await self.message.edit(embed=e, view=None)
+        finally:
+            if winner:
+                await self.db.add(self.g, winner.id, self.bet * 2)
+            else:
+                for p in self.players:
+                    await self.db.add(self.g, p.id, self.bet)
+
+
+def gear_text(weapon, armour, sign_w="+", sign_a="-") -> str:
+    parts = [f"{weapon[1]} {weapon[0]} {sign_w}{weapon[2]}" if weapon else "", f"{armour[1]} {armour[0]} {sign_a}{armour[2]}" if armour else ""]
+    return " | ".join(x for x in parts if x) or "No gear"
+
+
+class DuelView(ChallengeView):
+    async def start(self, interaction: discord.Interaction):
+        stats = {}
+        for p in (self.challenger, self.opponent):
+            owned = await self.db.items_owned(self.guild_id, p.id)
+            stats[p.id] = {"name": p.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
+                           "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""}
+        fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats)
+        await interaction.response.edit_message(
+            content=f"{self.challenger.mention} vs {self.opponent.mention}",
+            embed=fight.embed(), view=fight,
+        )
+        fight.message = interaction.message
+        fight.start_timer()
+
+
+class PetDuelView(ChallengeView):
+    """Same fight, but each side fights with their strongest pet. Rarer and higher level pets have more health, hit
+    harder and take less damage (config.pet_stats_at), and pet gear from the shop adds to that. Both pets earn XP."""
+
+    async def start(self, interaction: discord.Interaction):
+        stats = {}
+        for p in (self.challenger, self.opponent):
+            pet_id, level = await best_pet_level(self.db, self.guild_id, p.id)
+            name, emoji, rarity = PETS[pet_id]
+            hp, atk, arm = pet_stats_at(rarity, level)
+            owned = await self.db.items_owned(self.guild_id, p.id)
+            stats[p.id] = {"name": f"{emoji} {name} Lv {level} ({p.display_name})", "max_hp": hp, "owned": owned,
+                           "pet": True, "pet_id": pet_id,
+                           "gear": best_gear_ids(owned, pet=True), "base_bonus": atk, "base_armour": arm,
+                           "prefix": f"{rarity} Lv {level} | ⚔️ +{atk} 🛡️ -{arm}\n", "kit": ""}
+        fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats, "🐾 Pet Duel")
+        await interaction.response.edit_message(
+            content=f"{self.challenger.mention} vs {self.opponent.mention}",
+            embed=fight.embed(), view=fight,
+        )
+        fight.message = interaction.message
+        fight.start_timer()
+
+
+# ---------- Wild pet encounters (exploration) ----------
+
+
+class WildFoe:
+    """A wild pet on the other side of the fight. It has no Discord account, so it has a fixed id and picks its own moves."""
+    id = 0
+
+    def __init__(self, name: str):
+        self.display_name = name
+        self.mention = name
+
+
+class WildEncounterView(DuelFightView):
+    """You fight a wild pet with your own gear. Win and it joins your collection. Lose or draw and it gets away.
+    It fights at its max level stats plus 25% (config.wild_pet_stats). A pet you tame starts at a random level from 1 to 5."""
+
+    def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str):
+        name, emoji, rarity = PETS[pet_id]
+        level = pet_max_level(rarity)
+        hp, atk, arm = wild_pet_stats(rarity, level)
+        foe = WildFoe(f"{emoji} Wild {name} Lv {level}")
+        stats = {
+            player.id: {"name": player.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
+                        "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""},
+            foe.id: {"name": foe.display_name, "max_hp": hp, "owned": set(), "pet": True,
+                     "gear": {"weapon": None, "armour": None}, "base_bonus": atk, "base_armour": arm,
+                     "prefix": f"Wild {rarity} Lv {level} | ⚔️ +{atk} 🛡️ -{arm}\n", "kit": ""},
+        }
+        super().__init__(db, guild_id, player, foe, 0, stats, "🐾 Wild encounter")
+        self.player, self.foe, self.pet_id, self.level = player, foe, pet_id, level
+        self.round_seconds = WILD_ROUND_SECONDS
+
+    async def on_idle(self):
+        """You didn't move in time: the wild pet gets away."""
+        await self.finish(None, self.foe, "")
+
+    def foe_pick(self) -> str:
+        moves = {"strike": 40, "guard": 20, "dodge": 15}
+        if self.energy[self.foe.id] >= HEAVY_COST:
+            moves["heavy"] = 15
+        if self.heals[self.foe.id] > 0:
+            moves["heal"] = 10
+        return random.choices(list(moves), weights=list(moves.values()))[0]
+
+    def start_timer(self):
+        # The wild pet locks in its move at the start of every round, so only you have to pick
+        if not self.done and self.foe.id not in self.choices:
+            self.choices[self.foe.id] = self.foe_pick()
+        super().start_timer()
+
+    async def finish(self, interaction, winner, note: str):
+        self.done = True
+        self.stop()
+        if self.timer:
+            self.timer.cancel()
+        name, emoji, rarity = PETS[self.pet_id]
+        held, limit = await self.db.pet_slots(self.g, self.player.id)
+        if winner is self.player and held >= limit:
+            note = f"🏆 You beat the wild {name}, but your pets are full ({held}/{limit}), so it wandered off."
+        elif winner is self.player:
+            caught = random.randint(1, WILD_PET_MAX_LEVEL)
+            owned = await self.db.pet_add(self.g, self.player.id, self.pet_id, level=caught)
+            activity.other(self.g, f"🐾 {self.player.mention} tamed a wild {name} (level {caught})")
+            extra = f" You now have **{owned}**." if owned > 1 else " It's a new addition to your collection."
+            note = f"🏆 You beat the wild {name} and tamed it! It starts at level {caught}.{extra}"
+        else:
+            note = f"💨 The wild {name} got away."
+        self.log += f"\n\n{note}"
+        e = self.embed(discord.Color.gold() if winner is self.player else discord.Color.greyple())
+        if interaction:
+            await interaction.response.edit_message(embed=e, view=None)
+        elif self.message:
+            await self.message.edit(embed=e, view=None)
+
+
+async def start_wild_encounter(ctx: commands.Context, db, pet_id: str, owned: set[str]):
+    name, emoji, rarity = PETS[pet_id]
+    view = WildEncounterView(db, ctx.guild.id, ctx.author, owned, pet_id)
+    view.message = await ctx.send(content=ctx.author.mention, embed=view.embed(), view=view)
+    view.start_timer()
+
+
+# ---------- Rock paper scissors ----------
+
+BEATS = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
+EMOJI = {"rock": "🪨", "paper": "📄", "scissors": "✂️"}
+
+
+class RPSPlayView(discord.ui.View):
+    """Both players secretly lock in a choice; the result is revealed when both have."""
+
+    def __init__(self, db, guild_id: int, p1: discord.Member, p2: discord.Member, bet: int):
+        super().__init__(timeout=MULTI_SECONDS)
+        self.db, self.guild_id, self.p1, self.p2, self.bet = db, guild_id, p1, p2, bet
+        self.choices: dict[int, str] = {}
+        self.message: discord.Message | None = None
+        self.done = False
+        for p in (p1, p2):
+            track(guild_id, p.id, self)
+
+    def stop(self):
+        for p in (self.p1, self.p2):
+            untrack(self.guild_id, p.id, self)
+        super().stop()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.p1.id, self.p2.id):
+            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            return False
+        return True
+
+    async def pick(self, interaction: discord.Interaction, choice: str):
+        uid = interaction.user.id
+        if uid in self.choices:
+            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+        self.choices[uid] = choice
+        if len(self.choices) < 2:
+            return await interaction.response.send_message(
+                f"You locked in {EMOJI[choice]} **{choice}**. Waiting for your opponent...", ephemeral=True
+            )
+
+        await self.settle(interaction)
+
+    async def settle(self, interaction: discord.Interaction | None = None, quitter: int | None = None):
+        if self.done:
+            return
+        self.done = True
+        self.stop()
+        refund_both, winner = False, None
+        if quitter is not None:
+            winner = self.p2 if quitter == self.p1.id else self.p1
+            loser = self.p1 if winner is self.p2 else self.p2
+            line, color, fields = f"🚪 {loser.display_name} quit. 🏆 **{winner.display_name}** wins " \
+                                  f"**{fmt(self.bet * 2, self.guild_id)}**!", WIN, []
+        else:
+            c1, c2 = self.choices[self.p1.id], self.choices[self.p2.id]
+            fields = [(self.p1.display_name, EMOJI[c1]), (self.p2.display_name, EMOJI[c2])]
+            if c1 == c2:
+                refund_both = True
+                line, color = "🤝 Tie! Bets returned.", PUSH
+            else:
+                winner = self.p1 if BEATS[c1] == c2 else self.p2
+                line, color = f"🏆 **{winner.display_name}** wins **{fmt(self.bet * 2, self.guild_id)}**!", WIN
+        e = card(None, "✊ Rock paper scissors", line, fields, f"Pot {fmt(self.bet * 2, self.guild_id)}", color)
+        try:
+            # Show the result first so Discord gets its answer in time; the payout follows
+            if interaction:
+                await interaction.response.edit_message(content=None, embed=e, view=None)
+            elif self.message:
+                await self.message.edit(content=None, embed=e, view=None)
+        finally:
+            if refund_both:
+                await self.db.add(self.guild_id, self.p1.id, self.bet)
+                await self.db.add(self.guild_id, self.p2.id, self.bet)
+            else:
+                await self.db.add(self.guild_id, winner.id, self.bet * 2)
+
+    async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
+        if self.done or quitter not in (self.p1.id, self.p2.id):
+            return False
+        await self.settle(quitter=quitter)
+        return True
+
+    @discord.ui.button(label="Rock", emoji="🪨", style=discord.ButtonStyle.secondary)
+    async def rock(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.pick(interaction, "rock")
+
+    @discord.ui.button(label="Paper", emoji="📄", style=discord.ButtonStyle.secondary)
+    async def paper(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.pick(interaction, "paper")
+
+    @discord.ui.button(label="Scissors", emoji="✂️", style=discord.ButtonStyle.secondary)
+    async def scissors(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.pick(interaction, "scissors")
+
+    async def on_timeout(self):
+        """Too slow: a random pick is made for whoever hasn't locked one in."""
+        for p in (self.p1, self.p2):
+            self.choices.setdefault(p.id, random.choice(list(EMOJI)))
+        await self.settle()
+
+
+class RPSChallengeView(ChallengeView):
+    async def start(self, interaction: discord.Interaction):
+        play = RPSPlayView(self.db, self.guild_id, self.challenger, self.opponent, self.bet)
+        e = card(None, "✊ Rock paper scissors", f"{self.challenger.mention} vs {self.opponent.mention}",
+                 [("Pot", fmt(self.bet * 2, self.guild_id))], color=LIVE)
+        await interaction.response.edit_message(content=None, embed=e, view=play)
+        play.message = interaction.message
+
+
+async def start_challenge(bot, ctx: commands.Context, user: discord.Member, bet: int, view_cls, text: str):
+    """Post an Accept/Decline challenge to another member."""
+    if user.bot or user.id == ctx.author.id:
+        ctx.bot.cooldowns.reset(ctx)
+        return await ctx.send("Pick a different member.", ephemeral=True)
+    db, g = bot.db, ctx.guild.id
+    if await db.balance(g, ctx.author.id) < bet:
+        ctx.bot.cooldowns.reset(ctx)
+        return await ctx.send(NO_FUNDS, ephemeral=True)
+    view = view_cls(db, g, ctx.author, user, bet)
+    game = text.replace("**", "").rstrip("!")
+    view.message = await ctx.send(content=user.mention, view=view, embed=card(
+        ctx.author, game, f"{user.mention}, accept?", [("Bet each", fmt(bet, g))], color=INFO))
+
+
+class PvP(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def challenge(self, ctx: commands.Context, user: discord.Member, bet: int, view_cls, text: str):
+        await start_challenge(self.bot, ctx, user, bet, view_cls, text)
+
+    @commands.hybrid_command(description="Challenge a member to a turn based duel for coins")
+    @commands.guild_only()
+    @game_cooldown()
+    async def duel(self, ctx: commands.Context, user: discord.Member, bet: Bet):
+        await self.challenge(ctx, user, bet, DuelView, "⚔️ **Duel!**")
+
+    @commands.hybrid_group(name="rock", description="Rock games")
+    @commands.guild_only()
+    async def rock(self, ctx: commands.Context):
+        await group_help(ctx)
+
+    @rock.group(name="paper", description="Rock paper...")
+    @commands.guild_only()
+    async def rock_paper(self, ctx: commands.Context):
+        await group_help(ctx)
+
+    @rock_paper.command(name="scissors", description="Play rock paper scissors against another member")
+    @commands.guild_only()
+    @game_cooldown()
+    async def rock_paper_scissors(self, ctx: commands.Context, user: discord.Member, bet: Bet):
+        await self.challenge(ctx, user, bet, RPSChallengeView, "✊ **Rock Paper Scissors!**")
+
+
+async def setup(bot):
+    await bot.add_cog(PvP(bot))

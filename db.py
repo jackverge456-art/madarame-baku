@@ -1,0 +1,957 @@
+import asyncio
+import random
+import time
+
+import aiosqlite
+
+import activity
+import config
+
+SCHEMA = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        balance    INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+        bank       INTEGER NOT NULL DEFAULT 0 CHECK (bank >= 0),
+        debt       INTEGER NOT NULL DEFAULT 0 CHECK (debt >= 0),
+        last_daily REAL    NOT NULL DEFAULT 0,
+        last_work  REAL    NOT NULL DEFAULT 0,
+        last_rob   REAL    NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS shop (
+        guild_id INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        price    INTEGER NOT NULL CHECK (price > 0),
+        PRIMARY KEY (guild_id, role_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS aliases (
+        guild_id INTEGER NOT NULL,
+        alias    TEXT    NOT NULL,
+        target   TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, alias)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS command_cooldowns (
+        guild_id INTEGER NOT NULL,
+        command  TEXT    NOT NULL,
+        seconds  INTEGER NOT NULL CHECK (seconds >= 0),
+        PRIMARY KEY (guild_id, command)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS shop_prices (
+        guild_id INTEGER NOT NULL,
+        item_id  TEXT    NOT NULL,
+        price    INTEGER NOT NULL CHECK (price > 0),
+        PRIMARY KEY (guild_id, item_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS custom_pets (
+        guild_id INTEGER NOT NULL,
+        pet_id   TEXT    NOT NULL,
+        name     TEXT    NOT NULL,
+        emoji    TEXT    NOT NULL,
+        rarity   TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, pet_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pets (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        pet_id   TEXT    NOT NULL,
+        count    INTEGER NOT NULL DEFAULT 1,
+        level    INTEGER NOT NULL DEFAULT 1,
+        xp       INTEGER NOT NULL DEFAULT 0,
+        last_xp  REAL    NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id, pet_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pet_xp_settings (
+        guild_id INTEGER NOT NULL,
+        key      TEXT    NOT NULL,
+        value    REAL    NOT NULL,
+        PRIMARY KEY (guild_id, key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS item_wear (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        item_id  TEXT    NOT NULL,
+        uses     INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id, item_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS items (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        item_id  TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, user_id, item_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS guild_settings (
+        guild_id      INTEGER PRIMARY KEY,
+        currency      TEXT,
+        start_balance INTEGER,
+        max_cash      INTEGER,
+        max_bank      INTEGER,
+        audit_channel INTEGER,
+        base_rate     INTEGER,
+        prefix        TEXT,
+        max_bet       INTEGER
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS game_bet_limits (
+        guild_id INTEGER NOT NULL,
+        command  TEXT    NOT NULL,
+        amount   INTEGER NOT NULL CHECK (amount > 0),
+        PRIMARY KEY (guild_id, command)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS role_income (
+        guild_id INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        amount   INTEGER NOT NULL CHECK (amount > 0),
+        cooldown INTEGER NOT NULL CHECK (cooldown >= 0),
+        PRIMARY KEY (guild_id, role_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS role_income_claims (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        last     REAL    NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id, role_id)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS log_channels (
+        guild_id   INTEGER NOT NULL,
+        kind       TEXT    NOT NULL,
+        channel_id INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, kind)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS reminders (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL,
+        channel_id INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        command    TEXT    NOT NULL,
+        due        REAL    NOT NULL
+    )
+    """,
+]
+
+COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_adventure", "last_merchant",
+                    "last_exploration")
+SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_channel", "base_rate", "prefix", "max_bet")
+NO_CAP = 2**62
+
+
+class Database:
+    """Per-server balances (cash + bank). Every write goes through one lock so money can't be duplicated."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.conn: aiosqlite.Connection | None = None
+        self.lock = asyncio.Lock()
+        self._settings: dict[int, dict] = {}
+        self._aliases: dict[int, dict[str, str]] = {}
+        self._cooldowns: dict[int, dict[str, int]] = {}
+        self._bet_limits: dict[int, dict[str, int]] = {}
+        self._item_prices: dict[int, dict[str, int]] = {}
+        self._pet_xp: dict[int, dict[str, float]] = {}
+        self._log_channels: dict[int, dict[str, int]] = {}
+
+    # ----- setup -----
+
+    async def connect(self):
+        self.conn = await aiosqlite.connect(self.path)
+        await self.conn.execute("PRAGMA journal_mode=WAL")
+        for statement in SCHEMA:
+            await self.conn.execute(statement)
+        # Upgrade databases created by earlier versions of the bot
+        cur = await self.conn.execute("PRAGMA table_info(users)")
+        columns = {row[1] for row in await cur.fetchall()}
+        for name in ("last_rob", "last_crime", "last_adventure", "last_merchant", "last_exploration", "bank", "debt"):
+            if name not in columns:
+                kind = "INTEGER" if name in ("bank", "debt") else "REAL"
+                await self.conn.execute(f"ALTER TABLE users ADD COLUMN {name} {kind} NOT NULL DEFAULT 0")
+        cur = await self.conn.execute("PRAGMA table_info(pets)")
+        pet_columns = {row[1] for row in await cur.fetchall()}
+        for name, ddl in (("level", "INTEGER NOT NULL DEFAULT 1"), ("xp", "INTEGER NOT NULL DEFAULT 0"),
+                          ("last_xp", "REAL NOT NULL DEFAULT 0")):
+            if name not in pet_columns:
+                await self.conn.execute(f"ALTER TABLE pets ADD COLUMN {name} {ddl}")
+        cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
+        if "base_rate" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN base_rate INTEGER")
+        cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
+        if "prefix" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN prefix TEXT")
+        cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
+        if "max_bet" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN max_bet INTEGER")
+        await self.conn.commit()
+
+        cur = await self.conn.execute(
+            "SELECT guild_id, currency, start_balance, max_cash, max_bank, audit_channel, base_rate, prefix, max_bet FROM guild_settings"
+        )
+        for guild_id, *values in await cur.fetchall():
+            self._settings[guild_id] = {k: v for k, v in zip(SETTING_KEYS, values) if v is not None}
+            if self._settings[guild_id].get("currency"):
+                config.set_symbol(guild_id, self._settings[guild_id]["currency"])
+
+        cur = await self.conn.execute("SELECT guild_id, alias, target FROM aliases")
+        for guild_id, alias, target in await cur.fetchall():
+            self._aliases.setdefault(guild_id, {})[alias] = target
+
+        cur = await self.conn.execute("SELECT guild_id, kind, channel_id FROM log_channels")
+        for guild_id, kind, channel_id in await cur.fetchall():
+            self._log_channels.setdefault(guild_id, {})[kind] = channel_id
+
+        cur = await self.conn.execute("SELECT guild_id, key, value FROM pet_xp_settings")
+        for guild_id, key, value in await cur.fetchall():
+            self._pet_xp.setdefault(guild_id, {})[key] = value
+
+        cur = await self.conn.execute("SELECT guild_id, command, seconds FROM command_cooldowns")
+        for guild_id, command, seconds in await cur.fetchall():
+            self._cooldowns.setdefault(guild_id, {})[command] = seconds
+
+        cur = await self.conn.execute("SELECT guild_id, command, amount FROM game_bet_limits")
+        for guild_id, command, amount in await cur.fetchall():
+            self._bet_limits.setdefault(guild_id, {})[command] = amount
+
+        cur = await self.conn.execute("SELECT guild_id, item_id, price FROM shop_prices")
+        for guild_id, item_id, price in await cur.fetchall():
+            self._item_prices.setdefault(guild_id, {})[item_id] = price
+
+        cur = await self.conn.execute("SELECT pet_id, name, emoji, rarity FROM custom_pets")
+        for pet_id, name, emoji, rarity in await cur.fetchall():
+            config.PETS[pet_id] = (name, emoji, rarity)
+
+    async def close(self):
+        if self.conn:
+            await self.conn.close()
+
+    # ----- per-server settings -----
+
+    def settings(self, guild_id: int) -> dict:
+        s = {"currency": config.CURRENCY, "start_balance": config.STARTING_BALANCE,
+             "max_cash": None, "max_bank": None, "audit_channel": None, "base_rate": config.BASE_RATE,
+             "prefix": config.PREFIX, "max_bet": config.MAX_BET}
+        s.update(self._settings.get(guild_id, {}))
+        return s
+
+    def prefix(self, guild_id: int) -> str:
+        return self._settings.get(guild_id, {}).get("prefix") or config.PREFIX
+
+    async def set_setting(self, guild_id: int, key: str, value):
+        assert key in SETTING_KEYS
+        async with self.lock:
+            await self.conn.execute("INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)", (guild_id,))
+            await self.conn.execute(f"UPDATE guild_settings SET {key}=? WHERE guild_id=?", (value, guild_id))
+            await self.conn.commit()
+        cache = self._settings.setdefault(guild_id, {})
+        if value is None:
+            cache.pop(key, None)
+        else:
+            cache[key] = value
+        if key == "currency" and value:
+            config.set_symbol(guild_id, value)
+
+    # ----- 'remind me' reminders for cooldowns -----
+
+    async def reminder_add(self, guild_id: int, channel_id: int, user_id: int, command: str, due: float) -> int:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "INSERT INTO reminders (guild_id, channel_id, user_id, command, due) VALUES (?, ?, ?, ?, ?)",
+                (guild_id, channel_id, user_id, command, due))
+            await self.conn.commit()
+            return cur.lastrowid
+
+    async def reminder_exists(self, guild_id: int, user_id: int, command: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT 1 FROM reminders WHERE guild_id=? AND user_id=? AND command=?",
+                                          (guild_id, user_id, command))
+            return await cur.fetchone() is not None
+
+    async def reminder_delete(self, rid: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM reminders WHERE id=?", (rid,))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def reminders_all(self) -> list[tuple]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT id, guild_id, channel_id, user_id, command, due FROM reminders")
+            return await cur.fetchall()
+
+    # ----- activity log channels (set with ,log transactions / staff / other) -----
+
+    def log_channel(self, guild_id: int, kind: str) -> int | None:
+        return self._log_channels.get(guild_id, {}).get(kind)
+
+    async def log_channel_set(self, guild_id: int, kind: str, channel_id: int | None):
+        async with self.lock:
+            if channel_id is None:
+                await self.conn.execute("DELETE FROM log_channels WHERE guild_id=? AND kind=?", (guild_id, kind))
+            else:
+                await self.conn.execute("INSERT OR REPLACE INTO log_channels (guild_id, kind, channel_id) VALUES (?, ?, ?)",
+                                        (guild_id, kind, channel_id))
+            await self.conn.commit()
+        if channel_id is None:
+            self._log_channels.get(guild_id, {}).pop(kind, None)
+        else:
+            self._log_channels.setdefault(guild_id, {})[kind] = channel_id
+
+    # ----- custom command aliases -----
+
+    def aliases(self, guild_id: int) -> dict[str, str]:
+        return self._aliases.get(guild_id, {})
+
+    async def alias_set(self, guild_id: int, alias: str, target: str):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO aliases (guild_id, alias, target) VALUES (?, ?, ?)",
+                (guild_id, alias, target),
+            )
+            await self.conn.commit()
+        self._aliases.setdefault(guild_id, {})[alias] = target
+
+    async def alias_remove(self, guild_id: int, alias: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM aliases WHERE guild_id=? AND alias=?", (guild_id, alias))
+            await self.conn.commit()
+        return self._aliases.get(guild_id, {}).pop(alias, None) is not None
+
+    # ----- bet limits (set with /maximum bet and /maximum game) -----
+
+    def bet_limit(self, guild_id: int, command: str | None = None) -> int:
+        """The most one bet may be for this game: its own limit if an admin set one, else the server's, else the default."""
+        if command and command in self._bet_limits.get(guild_id, {}):
+            return self._bet_limits[guild_id][command]
+        return self._settings.get(guild_id, {}).get("max_bet") or config.MAX_BET
+
+    def game_bet_limit(self, guild_id: int, command: str) -> int | None:
+        """Only the limit an admin set for this game (None if it uses the server limit)."""
+        return self._bet_limits.get(guild_id, {}).get(command)
+
+    async def game_bet_set(self, guild_id: int, command: str, amount: int | None):
+        async with self.lock:
+            if amount is None:
+                await self.conn.execute("DELETE FROM game_bet_limits WHERE guild_id=? AND command=?", (guild_id, command))
+            else:
+                await self.conn.execute(
+                    "INSERT OR REPLACE INTO game_bet_limits (guild_id, command, amount) VALUES (?, ?, ?)",
+                    (guild_id, command, amount))
+            await self.conn.commit()
+        if amount is None:
+            self._bet_limits.get(guild_id, {}).pop(command, None)
+        else:
+            self._bet_limits.setdefault(guild_id, {})[command] = amount
+
+    # ----- per-command cooldown overrides (set with /cooldown set) -----
+
+    def cooldown_overrides(self, guild_id: int) -> dict[str, int]:
+        return self._cooldowns.get(guild_id, {})
+
+    async def cooldown_set(self, guild_id: int, command: str, seconds: int):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO command_cooldowns (guild_id, command, seconds) VALUES (?, ?, ?)",
+                (guild_id, command, seconds),
+            )
+            await self.conn.commit()
+        self._cooldowns.setdefault(guild_id, {})[command] = seconds
+
+    async def cooldown_set_many(self, guild_id: int, values: dict[str, int]):
+        async with self.lock:
+            await self.conn.executemany(
+                "INSERT OR REPLACE INTO command_cooldowns (guild_id, command, seconds) VALUES (?, ?, ?)",
+                [(guild_id, c, s) for c, s in values.items()])
+            await self.conn.commit()
+        self._cooldowns.setdefault(guild_id, {}).update(values)
+
+    async def cooldown_clear(self, guild_id: int):
+        async with self.lock:
+            await self.conn.execute("DELETE FROM command_cooldowns WHERE guild_id=?", (guild_id,))
+            await self.conn.commit()
+        self._cooldowns.pop(guild_id, None)
+
+    async def cooldown_remove(self, guild_id: int, command: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "DELETE FROM command_cooldowns WHERE guild_id=? AND command=?", (guild_id, command))
+            await self.conn.commit()
+        return self._cooldowns.get(guild_id, {}).pop(command, None) is not None
+
+    # ----- shop price overrides (set with /shop price) -----
+
+    def item_price_overrides(self, guild_id: int) -> dict[str, int]:
+        return self._item_prices.get(guild_id, {})
+
+    async def item_price_set(self, guild_id: int, item_id: str, price: int):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO shop_prices (guild_id, item_id, price) VALUES (?, ?, ?)",
+                (guild_id, item_id, price))
+            await self.conn.commit()
+        self._item_prices.setdefault(guild_id, {})[item_id] = price
+
+    async def item_price_reset(self, guild_id: int, item_id: str):
+        async with self.lock:
+            await self.conn.execute("DELETE FROM shop_prices WHERE guild_id=? AND item_id=?", (guild_id, item_id))
+            await self.conn.commit()
+        self._item_prices.get(guild_id, {}).pop(item_id, None)
+
+    # ----- accounts -----
+
+    async def _ensure(self, guild_id: int, user_id: int):
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO users (guild_id, user_id, balance) VALUES (?, ?, ?)",
+            (guild_id, user_id, self.settings(guild_id)["start_balance"]),
+        )
+
+    async def balance(self, guild_id: int, user_id: int) -> int:
+        """Cash on hand."""
+        return (await self.accounts(guild_id, user_id))[0]
+
+    async def accounts(self, guild_id: int, user_id: int) -> tuple[int, int]:
+        """(cash, bank)"""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute(
+                "SELECT balance, bank FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            row = await cur.fetchone()
+            await self.conn.commit()
+            return row[0], row[1]
+
+    async def _cash_locked(self, guild_id: int, user_id: int) -> int:
+        cur = await self.conn.execute("SELECT balance FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        return (await cur.fetchone())[0]
+
+    async def _adjust_locked(self, guild_id: int, user_id: int, delta: int, account: str) -> int:
+        """Add/remove money, respecting the max limit and never going below 0. Returns the change applied."""
+        col = "balance" if account == "cash" else "bank"
+        await self._ensure(guild_id, user_id)
+        cur = await self.conn.execute(
+            f"SELECT {col} FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+        )
+        current = (await cur.fetchone())[0]
+        cap = self.settings(guild_id)["max_cash" if account == "cash" else "max_bank"]
+        new = current + delta
+        if delta >= 0:
+            if cap is not None:
+                new = min(new, max(cap, current))
+        else:
+            new = max(new, 0)
+        await self.conn.execute(f"UPDATE users SET {col}=? WHERE guild_id=? AND user_id=?", (new, guild_id, user_id))
+        activity.record(guild_id, user_id, new - current, account)
+        return new - current
+
+    async def adjust(self, guild_id: int, user_id: int, delta: int, account: str = "cash") -> int:
+        async with self.lock:
+            applied = await self._adjust_locked(guild_id, user_id, delta, account)
+            await self.conn.commit()
+            return applied
+
+    async def bulk_adjust(self, guild_id: int, user_ids: list[int], delta: int, account: str = "cash"):
+        """Returns (members_changed, total_change_applied)."""
+        async with self.lock:
+            total, changed = 0, 0
+            for uid in user_ids:
+                applied = await self._adjust_locked(guild_id, uid, delta, account)
+                total += applied
+                changed += 1 if applied else 0
+            await self.conn.commit()
+            return changed, total
+
+    async def add(self, guild_id: int, user_id: int, amount: int) -> int:
+        """Pay out cash (capped by the server's max cash)."""
+        return await self.adjust(guild_id, user_id, amount, "cash")
+
+    async def remove(self, guild_id: int, user_id: int, amount: int) -> bool:
+        """Take cash if they have enough. Returns False if they can't afford it."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute(
+                "UPDATE users SET balance = balance - ? WHERE guild_id=? AND user_id=? AND balance >= ?",
+                (amount, guild_id, user_id, amount),
+            )
+            if cur.rowcount == 1:
+                activity.record(guild_id, user_id, -amount, "cash")
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def transfer(self, guild_id: int, sender: int, receiver: int, amount: int) -> bool:
+        """Cash to cash. Fails if the sender is short or the receiver would go over the max cash."""
+        async with self.lock:
+            await self._ensure(guild_id, sender)
+            await self._ensure(guild_id, receiver)
+            cap = self.settings(guild_id)["max_cash"]
+            if cap is not None:
+                cur = await self.conn.execute(
+                    "SELECT balance FROM users WHERE guild_id=? AND user_id=?", (guild_id, receiver)
+                )
+                if (await cur.fetchone())[0] + amount > cap:
+                    await self.conn.rollback()
+                    return False
+            cur = await self.conn.execute(
+                "UPDATE users SET balance = balance - ? WHERE guild_id=? AND user_id=? AND balance >= ?",
+                (amount, guild_id, sender, amount),
+            )
+            if cur.rowcount != 1:
+                await self.conn.rollback()
+                return False
+            await self.conn.execute(
+                "UPDATE users SET balance = balance + ? WHERE guild_id=? AND user_id=?",
+                (amount, guild_id, receiver),
+            )
+            activity.record(guild_id, sender, -amount, "cash")
+            activity.record(guild_id, receiver, amount, "cash")
+            await self.conn.commit()
+            return True
+
+    async def move(self, guild_id: int, user_id: int, amount: int | None, to_bank: bool):
+        """Deposit (to_bank=True) or withdraw. amount=None means 'all that fits'.
+        Returns (status, value): ok -> amount moved, insufficient -> what they have,
+        full -> room left in the destination, empty -> 0."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute(
+                "SELECT balance, bank FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            cash, bank = await cur.fetchone()
+            s = self.settings(guild_id)
+            if to_bank:
+                avail, held, cap = cash, bank, s["max_bank"]
+            else:
+                avail, held, cap = bank, cash, s["max_cash"]
+            room = None if cap is None else max(cap - held, 0)
+
+            if avail <= 0:
+                await self.conn.commit()
+                return "empty", 0
+            amt = (avail if room is None else min(avail, room)) if amount is None else amount
+            if amt > avail:
+                await self.conn.commit()
+                return "insufficient", avail
+            if amt <= 0 or (room is not None and amt > room):
+                await self.conn.commit()
+                return "full", room or 0
+            sign = 1 if to_bank else -1
+            await self.conn.execute(
+                "UPDATE users SET balance = balance - ?, bank = bank + ? WHERE guild_id=? AND user_id=?",
+                (sign * amt, sign * amt, guild_id, user_id),
+            )
+            activity.record(guild_id, user_id, -sign * amt, "cash")
+            activity.record(guild_id, user_id, sign * amt, "bank")
+            await self.conn.commit()
+            return "ok", amt
+
+    async def claim(self, guild_id: int, user_id: int, column: str, cooldown: int, amount: int = 0) -> float:
+        """Start a cooldown (optionally paying out `amount` of cash). Returns 0 on success, else seconds remaining."""
+        assert column in COOLDOWN_COLUMNS
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            now = time.time()
+            cap = self.settings(guild_id)["max_cash"]
+            cash_before = await self._cash_locked(guild_id, user_id)
+            cur = await self.conn.execute(
+                f"UPDATE users SET balance = MAX(balance, MIN(balance + ?, ?)), {column} = ? "
+                f"WHERE guild_id=? AND user_id=? AND {column} <= ?",
+                (amount, NO_CAP if cap is None else cap, now, guild_id, user_id, now - cooldown),
+            )
+            if cur.rowcount == 1:
+                if amount:
+                    activity.record(guild_id, user_id, await self._cash_locked(guild_id, user_id) - cash_before, "cash")
+                await self.conn.commit()
+                return 0
+            cur = await self.conn.execute(
+                f"SELECT {column} FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            last = (await cur.fetchone())[0]
+            await self.conn.commit()
+            return max(cooldown - (now - last), 1)
+
+    # ----- debt, fines and withdrawals -----
+
+    async def debt(self, guild_id: int, user_id: int) -> int:
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute("SELECT debt FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            row = await cur.fetchone()
+            await self.conn.commit()
+            return row[0]
+
+    async def max_withdraw(self, guild_id: int, user_id: int) -> int:
+        """The most they can move from bank to cash right now: their bank, limited by the max cash room."""
+        cash, bank = await self.accounts(guild_id, user_id)
+        cap = self.settings(guild_id)["max_cash"]
+        return bank if cap is None else min(bank, max(cap - cash, 0))
+
+    async def fine(self, guild_id: int, user_id: int, amount: int, debt_mult: float,
+                   victim: int | None = None) -> tuple[str, int]:
+        """Take a fine from cash (paid to `victim` if given). If they can't cover all of it, the fine goes on their
+        account as debt at debt_mult times the fine instead. Returns ("paid", amount taken) or ("debt", amount added)."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute("SELECT balance FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            cash = (await cur.fetchone())[0]
+            if cash >= amount:
+                gained = await self._adjust_locked(guild_id, victim, amount, "cash") if victim is not None else amount
+                await self._adjust_locked(guild_id, user_id, -gained, "cash")
+                await self.conn.commit()
+                return "paid", gained
+            owed = max(1, round(amount * debt_mult))
+            await self.conn.execute("UPDATE users SET debt = debt + ? WHERE guild_id=? AND user_id=?",
+                                    (owed, guild_id, user_id))
+            activity.record(guild_id, user_id, owed, "debt")
+            await self.conn.commit()
+            return "debt", owed
+
+    async def repay(self, guild_id: int, user_id: int, amount: int | None) -> tuple[str, int, int]:
+        """Pay debt from cash (amount=None means as much as they can). Returns (status, paid, debt left):
+        none = no debt, nocash = no cash to pay with, insufficient = (cash they have), ok = paid."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute("SELECT balance, debt FROM users WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            cash, debt = await cur.fetchone()
+            if debt <= 0:
+                await self.conn.commit()
+                return "none", 0, 0
+            if cash <= 0:
+                await self.conn.commit()
+                return "nocash", 0, debt
+            pay = min(debt, cash) if amount is None else amount
+            if pay > cash:
+                await self.conn.commit()
+                return "insufficient", cash, debt
+            pay = min(pay, debt)
+            await self.conn.execute(
+                "UPDATE users SET balance = balance - ?, debt = debt - ? WHERE guild_id=? AND user_id=?",
+                (pay, pay, guild_id, user_id))
+            activity.record(guild_id, user_id, -pay, "cash")
+            activity.record(guild_id, user_id, -pay, "debt")
+            await self.conn.commit()
+            return "ok", pay, debt - pay
+
+    # ----- role income (set with ,income set, collected with ,collect) -----
+
+    async def role_income(self, guild_id: int) -> dict[int, tuple[int, int]]:
+        """role id -> (amount, cooldown in seconds) for every role that pays income."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT role_id, amount, cooldown FROM role_income WHERE guild_id=?",
+                                          (guild_id,))
+            return {rid: (amt, cd) for rid, amt, cd in await cur.fetchall()}
+
+    async def role_income_set(self, guild_id: int, role_id: int, amount: int, cooldown: int):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO role_income (guild_id, role_id, amount, cooldown) VALUES (?, ?, ?, ?)",
+                (guild_id, role_id, amount, cooldown))
+            await self.conn.commit()
+
+    async def role_income_remove(self, guild_id: int, role_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM role_income WHERE guild_id=? AND role_id=?", (guild_id, role_id))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def role_collect(self, guild_id: int, user_id: int, roles: dict[int, tuple[int, int]]):
+        """Pay the income of each of these roles that is off cooldown. roles: role id -> (amount, cooldown).
+        Returns (cash actually added, [(role id, amount)] paid, [(role id, seconds left)] still cooling down)."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            now = time.time()
+            paid, waiting = [], []
+            for role_id, (amount, cooldown) in roles.items():
+                cur = await self.conn.execute(
+                    "SELECT last FROM role_income_claims WHERE guild_id=? AND user_id=? AND role_id=?",
+                    (guild_id, user_id, role_id))
+                row = await cur.fetchone()
+                if row and now - row[0] < cooldown:
+                    waiting.append((role_id, cooldown - (now - row[0])))
+                    continue
+                paid.append((role_id, amount))
+                await self.conn.execute(
+                    "INSERT OR REPLACE INTO role_income_claims (guild_id, user_id, role_id, last) VALUES (?, ?, ?, ?)",
+                    (guild_id, user_id, role_id, now))
+            total = sum(a for _, a in paid)
+            applied = await self._adjust_locked(guild_id, user_id, total, "cash") if total else 0
+            await self.conn.commit()
+            return applied, paid, waiting
+
+    # ----- leaderboard / stats -----
+
+    async def top(self, guild_id: int, limit: int = 10):
+        """Ranked by net worth (cash + bank)."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT user_id, balance + bank AS total FROM users WHERE guild_id=? "
+                "ORDER BY total DESC LIMIT ?",
+                (guild_id, limit),
+            )
+            return await cur.fetchall()
+
+    async def rank(self, guild_id: int, user_id: int) -> tuple[int, int]:
+        """(position on the leaderboard, number of accounts)"""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute(
+                "SELECT balance + bank FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            total = (await cur.fetchone())[0]
+            cur = await self.conn.execute(
+                "SELECT COUNT(*) FROM users WHERE guild_id=? AND balance + bank > ?", (guild_id, total)
+            )
+            ahead = (await cur.fetchone())[0]
+            cur = await self.conn.execute("SELECT COUNT(*) FROM users WHERE guild_id=?", (guild_id,))
+            count = (await cur.fetchone())[0]
+            await self.conn.commit()
+            return ahead + 1, count
+
+    async def stats(self, guild_id: int) -> dict:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(balance), 0), COALESCE(SUM(bank), 0), "
+                "COALESCE(MAX(balance + bank), 0) FROM users WHERE guild_id=?", (guild_id,)
+            )
+            accounts, cash, bank, richest_total = await cur.fetchone()
+            cur = await self.conn.execute(
+                "SELECT user_id FROM users WHERE guild_id=? ORDER BY balance + bank DESC LIMIT 1", (guild_id,)
+            )
+            row = await cur.fetchone()
+            return {"accounts": accounts, "cash": cash, "bank": bank,
+                    "richest_id": row[0] if row else None, "richest_total": richest_total}
+
+    # ----- admin tools -----
+
+    async def reset_user(self, guild_id: int, user_id: int):
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            await self.conn.execute(
+                "UPDATE users SET balance=?, bank=0, debt=0 WHERE guild_id=? AND user_id=?",
+                (self.settings(guild_id)["start_balance"], guild_id, user_id),
+            )
+            await self.conn.commit()
+
+    async def reset_all(self, guild_id: int) -> int:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM users WHERE guild_id=?", (guild_id,))
+            await self.conn.commit()
+            return cur.rowcount
+
+    async def all_user_ids(self, guild_id: int) -> list[int]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT user_id FROM users WHERE guild_id=?", (guild_id,))
+            return [r[0] for r in await cur.fetchall()]
+
+    async def delete_users(self, guild_id: int, user_ids: list[int]) -> int:
+        async with self.lock:
+            for uid in user_ids:
+                await self.conn.execute("DELETE FROM users WHERE guild_id=? AND user_id=?", (guild_id, uid))
+                await self.conn.execute("DELETE FROM pets WHERE guild_id=? AND user_id=?", (guild_id, uid))
+                await self.conn.execute("DELETE FROM items WHERE guild_id=? AND user_id=?", (guild_id, uid))
+                await self.conn.execute("DELETE FROM item_wear WHERE guild_id=? AND user_id=?", (guild_id, uid))
+                await self.conn.execute("DELETE FROM role_income_claims WHERE guild_id=? AND user_id=?", (guild_id, uid))
+            await self.conn.commit()
+            return len(user_ids)
+
+    # ----- custom pets (made with /pet add) -----
+
+    async def custom_pet_save(self, guild_id: int, pet_id: str, name: str, emoji: str, rarity: str):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO custom_pets (guild_id, pet_id, name, emoji, rarity) VALUES (?, ?, ?, ?, ?)",
+                (guild_id, pet_id, name, emoji, rarity))
+            await self.conn.commit()
+
+    async def custom_pet_delete(self, guild_id: int, pet_id: str):
+        async with self.lock:
+            await self.conn.execute("DELETE FROM custom_pets WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
+            await self.conn.execute("DELETE FROM pets WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
+            await self.conn.commit()
+
+    # ----- pets -----
+
+    async def pet_add(self, guild_id: int, user_id: int, pet_id: str, level: int = 1) -> int:
+        """Give someone a pet. Returns how many of that pet they own now. A pet they already have keeps its level
+        unless the new one is higher."""
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT INTO pets (guild_id, user_id, pet_id, count, level) VALUES (?, ?, ?, 1, ?) "
+                "ON CONFLICT(guild_id, user_id, pet_id) DO UPDATE SET count = count + 1, "
+                "xp = CASE WHEN excluded.level > level THEN 0 ELSE xp END, level = MAX(level, excluded.level)",
+                (guild_id, user_id, pet_id, level),
+            )
+            cur = await self.conn.execute(
+                "SELECT count FROM pets WHERE guild_id=? AND user_id=? AND pet_id=?", (guild_id, user_id, pet_id)
+            )
+            n = (await cur.fetchone())[0]
+            await self.conn.commit()
+            return n
+
+    async def pet_slots(self, guild_id: int, user_id: int) -> tuple[int, int]:
+        """(pets held, pet limit). Held counts every copy. The limit is PET_LIMIT plus any pet_slot items owned."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT COALESCE(SUM(count), 0) FROM pets WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            held = (await cur.fetchone())[0]
+        bonus = sum(config.SHOP_ITEMS[i][3] for i in await self.items_owned(guild_id, user_id)
+                    if i in config.SHOP_ITEMS and config.SHOP_ITEMS[i][2] == "pet_slot")
+        return held, config.PET_LIMIT + bonus
+
+    async def pet_collection(self, guild_id: int, user_id: int) -> dict[str, int]:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT pet_id, count FROM pets WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            return {pid: n for pid, n in await cur.fetchall()}
+
+    async def pet_levels(self, guild_id: int, user_id: int) -> dict[str, tuple[int, int, float]]:
+        """pet id -> (level, xp, time of the last XP gain)."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT pet_id, level, xp, last_xp FROM pets WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
+            return {pid: (lvl, xp, last) for pid, lvl, xp, last in await cur.fetchall()}
+
+    def pet_xp_settings(self, guild_id: int) -> dict[str, float]:
+        s = dict(config.PET_XP_DEFAULTS)
+        s.update(self._pet_xp.get(guild_id, {}))
+        return s
+
+    async def set_pet_xp_setting(self, guild_id: int, key: str, value: float):
+        assert key in config.PET_XP_DEFAULTS
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO pet_xp_settings (guild_id, key, value) VALUES (?, ?, ?)", (guild_id, key, value))
+            await self.conn.commit()
+        self._pet_xp.setdefault(guild_id, {})[key] = value
+
+    async def pet_gain_xp(self, guild_id: int, user_id: int, pet_id: str, won: bool) -> dict | None:
+        """Give a pet XP for taking part in a pet duel or race (double for a win). Returns None if it gets none:
+        it's still on its XP cooldown, already at its max level, or not owned."""
+        s = self.pet_xp_settings(guild_id)
+        max_level = config.pet_max_level(config.PETS[pet_id][2])
+        now = time.time()
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT level, xp, last_xp FROM pets WHERE guild_id=? AND user_id=? AND pet_id=?",
+                (guild_id, user_id, pet_id))
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            level, xp, last = row
+            level = min(level, max_level)
+            if level >= max_level or now - last < s["cooldown"] * 60:
+                return None
+            gained = max(1, round(s["gain"] * (s["win_multiplier"] if won else 1)))
+            xp += gained
+            start = level
+            while level < max_level and xp >= max(1, round(s["level_base"] * level)):
+                xp -= max(1, round(s["level_base"] * level))
+                level += 1
+            if level >= max_level:
+                xp = 0
+            await self.conn.execute(
+                "UPDATE pets SET level=?, xp=?, last_xp=? WHERE guild_id=? AND user_id=? AND pet_id=?",
+                (level, xp, now, guild_id, user_id, pet_id))
+            await self.conn.commit()
+        need = max(1, round(s["level_base"] * level))
+        return {"gained": gained, "level": level, "xp": xp, "need": need, "leveled": level > start,
+                "max": level >= max_level}
+
+    # ----- items (duel gear, lures) -----
+
+    async def items_owned(self, guild_id: int, user_id: int) -> set[str]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT item_id FROM items WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            return {row[0] for row in await cur.fetchall()}
+
+    async def item_add(self, guild_id: int, user_id: int, item_id: str) -> bool:
+        """Give someone an item. False if they already had it."""
+        async with self.lock:
+            cur = await self.conn.execute("INSERT OR IGNORE INTO items (guild_id, user_id, item_id) VALUES (?, ?, ?)",
+                                          (guild_id, user_id, item_id))
+            if cur.rowcount == 1:   # a new item starts with no wear
+                await self.conn.execute("DELETE FROM item_wear WHERE guild_id=? AND user_id=? AND item_id=?",
+                                        (guild_id, user_id, item_id))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def item_use(self, guild_id: int, user_id: int, item_id: str) -> str | None:
+        """Count one use of an item. Once it has had its guaranteed uses it has a growing chance to break each time, and
+        it always breaks at its last use. Returns "broke" (it is removed and has to be bought again), "worn" (it has just
+        reached its guaranteed uses, so it can break from now on: tell the player once), or None."""
+        if item_id not in config.DURABILITY:
+            return None
+        lo, hi = config.DURABILITY[item_id]
+        async with self.lock:
+            cur = await self.conn.execute("SELECT uses FROM item_wear WHERE guild_id=? AND user_id=? AND item_id=?",
+                                          (guild_id, user_id, item_id))
+            row = await cur.fetchone()
+            uses = (row[0] if row else 0) + 1
+            broke = uses >= lo and random.random() < (uses - lo + 1) / (hi - lo + 1)
+            if broke:
+                await self.conn.execute("DELETE FROM items WHERE guild_id=? AND user_id=? AND item_id=?",
+                                        (guild_id, user_id, item_id))
+                await self.conn.execute("DELETE FROM item_wear WHERE guild_id=? AND user_id=? AND item_id=?",
+                                        (guild_id, user_id, item_id))
+            else:
+                await self.conn.execute("INSERT OR REPLACE INTO item_wear (guild_id, user_id, item_id, uses) VALUES (?, ?, ?, ?)",
+                                        (guild_id, user_id, item_id, uses))
+            await self.conn.commit()
+        return "broke" if broke else "worn" if uses == lo else None
+
+    # ----- shop -----
+
+    async def shop_items(self, guild_id: int):
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT role_id, price FROM shop WHERE guild_id=? ORDER BY price", (guild_id,)
+            )
+            return await cur.fetchall()
+
+    async def shop_price(self, guild_id: int, role_id: int) -> int | None:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT price FROM shop WHERE guild_id=? AND role_id=?", (guild_id, role_id)
+            )
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def shop_set(self, guild_id: int, role_id: int, price: int):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO shop (guild_id, role_id, price) VALUES (?, ?, ?)",
+                (guild_id, role_id, price),
+            )
+            await self.conn.commit()
+
+    async def shop_remove(self, guild_id: int, role_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "DELETE FROM shop WHERE guild_id=? AND role_id=?", (guild_id, role_id)
+            )
+            await self.conn.commit()
+            return cur.rowcount == 1

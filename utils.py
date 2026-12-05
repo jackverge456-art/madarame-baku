@@ -1,0 +1,174 @@
+import activity
+import random
+import re
+
+import discord
+from discord.ext import commands
+
+import config
+from config import RACE_POWER, pet_level_mult, pet_max_level
+from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_BONUS_MAX_COPIES, EXPLORE_PET_CHANCE, PETS,
+                    RARITIES, SHOP_ITEMS, pets_for)
+
+Amount = commands.Range[int, 1, 10**12]
+NO_FUNDS = "You don't have enough coins for that bet."
+
+_AMOUNT_RE = re.compile(r"^(\d+(?:\.\d+)?)([km]?)$")
+
+
+def parse_amount(text: str) -> tuple[bool, int | None]:
+    """'all' -> (True, None); '500', '1,500', '2k', '1.5m' -> (True, n); anything else -> (False, None)."""
+    text = text.strip().lower().replace(",", "").replace("_", "")
+    if text == "all":
+        return True, None
+    m = _AMOUNT_RE.match(text)
+    if not m:
+        return False, None
+    n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2)])
+    return (True, n) if 0 < n <= 10**12 else (False, None)
+
+
+def roll_pet(guild_id: int, lure: bool = False) -> str | None:
+    """Roll for a pet this server can find. Returns a pet id, or None if nothing was found.
+    A lure makes the Epic and Legendary tiers more likely."""
+    if random.random() >= EXPLORE_PET_CHANCE:
+        return None
+    pool = pets_for(guild_id)
+    tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
+    if not tiers:
+        return None
+    boost = SHOP_ITEMS["mythic_lure"][3] if lure else 1
+    weights = [RARITIES[r][0] * (boost if r in LURE_RARITIES else 1) for r in tiers]
+    tier = random.choices(tiers, weights=weights)[0]
+    return random.choice([pid for pid, p in pool.items() if p[2] == tier])
+
+
+def roll_pet_bonuses(owned: dict[str, int], base: int) -> list[tuple[str, int]]:
+    """Every pet copy you own rolls for a cash bonus. Returns (pet_id, amount) for each one that paid out."""
+    wins = []
+    for pet_id, count in owned.items():
+        if pet_id not in PETS:
+            continue
+        chance, multiple = PET_BONUS[PETS[pet_id][2]]
+        for _ in range(min(count, PET_BONUS_MAX_COPIES)):
+            if random.random() < chance:
+                wins.append((pet_id, max(1, round(base * multiple * random.uniform(0.5, 1.0)))))
+    return wins
+
+
+def game_cooldown():
+    """Decorator: marks a command as a game, so it defaults to GAME_COOLDOWN seconds instead of DEFAULT_COOLDOWN.
+    Admins can change it per server with /cooldown set (see cooldowns.py)."""
+    def mark(func):
+        func.is_game = True
+        return func
+    return mark
+
+
+async def group_help(ctx: commands.Context):
+    """Callback for command groups that are only containers, e.g. ',dice' on its own."""
+    names = sorted({c.qualified_name for c in ctx.command.walk_commands() if not isinstance(c, commands.Group)
+                    or getattr(c, "fallback", None)})
+    names = [n for n in names if not lacks_permission(ctx.author, n)]   # don't list staff commands to members
+    p = ctx.bot.db.prefix(ctx.guild.id)
+    text = ", ".join(f"`{p}{n}`" for n in names)
+    await ctx.send(f"Try one of: {text}", ephemeral=True)
+
+
+class BetConverter(commands.Converter):
+    """A bet like 500, 2k or 'all' (your whole cash balance)."""
+
+    async def convert(self, ctx: commands.Context, argument: str) -> int:
+        ok, value = parse_amount(argument)
+        if not ok:
+            raise commands.BadArgument("Enter a bet like `500`, `2k` or `all`.")
+        if value is None:
+            value = await ctx.bot.db.balance(ctx.guild.id, ctx.author.id)
+            if value < 1:
+                raise commands.BadArgument("You don't have any cash to bet.")
+        else:
+            limit = ctx.bot.db.bet_limit(ctx.guild.id, ctx.command.qualified_name if ctx.command else None)
+            if value > limit:
+                raise commands.BadArgument(f"The maximum bet is {limit:,}. Use `all` to bet everything.")
+        return value
+
+
+Bet = BetConverter
+
+
+PERMISSION_ATTRS = {"Manage Server": "manage_guild", "Manage Roles": "manage_roles", "Administrator": "administrator"}
+
+
+def has_perm(member, perm: str | None) -> bool:
+    """True if the member has this restricted command's permission (None means no permission is needed)."""
+    if perm is None:
+        return True
+    perms = member.guild_permissions
+    return bool(perms.administrator or getattr(perms, PERMISSION_ATTRS.get(perm, "administrator"), False))
+
+
+def lacks_permission(member, command_name: str) -> bool:
+    """True if this command is restricted and the member doesn't have the permission it needs."""
+    return not has_perm(member, config.required_permission(command_name))
+
+
+def best_gear_ids(owned: set[str], pet: bool = False) -> dict[str, str | None]:
+    """The item id of the strongest owned weapon and armour (or None). pet=True looks at pet gear instead."""
+    ids = {}
+    for slot in ("weapon", "armour"):
+        kind = f"pet_{slot}" if pet else slot
+        found = [(v[3], k) for k, v in SHOP_ITEMS.items() if v[2] == kind and k in owned]
+        ids[slot] = max(found)[1] if found else None
+    return ids
+
+
+def best_gear(owned: set[str], pet: bool = False) -> dict[str, tuple | None]:
+    """Strongest owned weapon and armour as (name, emoji, value), or None. pet=True looks at pet gear instead."""
+    gear = {}
+    for slot in ("weapon", "armour"):
+        kind = f"pet_{slot}" if pet else slot
+        found = [(v[3], v[0], v[1]) for k, v in SHOP_ITEMS.items() if v[2] == kind and k in owned]
+        best = max(found, default=None)
+        gear[slot] = (best[1], best[2], best[0]) if best else None
+    return gear
+
+
+async def best_pet_level(db, guild_id: int, user_id: int) -> tuple[str, int] | None:
+    """Your strongest pet as (pet id, level): rarity and level together decide (a random one on a tie)."""
+    owned = {p: v for p, v in (await db.pet_levels(guild_id, user_id)).items() if p in PETS}
+    if not owned:
+        return None
+
+    def level_of(p: str) -> int:
+        return max(1, min(owned[p][0], pet_max_level(PETS[p][2])))
+
+    def strength(p: str) -> float:
+        return RACE_POWER[PETS[p][2]] * pet_level_mult(level_of(p))
+
+    top = max(strength(p) for p in owned)
+    pet_id = random.choice([p for p in owned if strength(p) == top])
+    return pet_id, level_of(pet_id)
+
+
+async def best_pet(db, guild_id: int, user_id: int) -> str | None:
+    """Your strongest pet (rarity and level), or None if you have none."""
+    best = await best_pet_level(db, guild_id, user_id)
+    return best[0] if best else None
+
+
+async def award_pet_xp(db, guild_id: int, user_id: int, pet_id: str, won: bool, owner: str | None = None) -> str | None:
+    """Give a pet its XP for a pet duel or race. Returns a line to show, or None if it got none (on cooldown or maxed)."""
+    r = await db.pet_gain_xp(guild_id, user_id, pet_id, won)
+    if r is None:
+        return None
+    name, emoji, _ = PETS[pet_id]
+    text = f"{emoji} " + (f"{owner}'s " if owner else "") + f"**{name}** +{r['gained']} XP" + (" (win)" if won else "")
+    if r["max"]:
+        text += f", it reached the max level **{r['level']}**! ⭐"
+    elif r["leveled"]:
+        text += f", it reached **level {r['level']}**! ⬆️"
+    else:
+        text += f" ({r['xp']}/{r['need']} to level {r['level'] + 1})"
+    activity.other(guild_id, text)
+    return text
+

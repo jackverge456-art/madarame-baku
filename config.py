@@ -1,0 +1,287 @@
+"""Tweak the economy here."""
+
+# Text commands work as ,work ,money ,blackjack 500 ... (only staff commands also have / versions)
+PREFIX = ","
+
+CURRENCY = "🪙"   # default; each server can change it with /set currency
+STARTING_BALANCE = 1000   # default; each server can change it with /set start balance
+MAX_BET = 100_000
+
+# Economy base rate: work, daily and pet bonuses all scale from this one number.
+# Each server can change it with /rate change. Defaults below give the same rewards as before.
+BASE_RATE = 100
+DAILY_MULTIPLIER = 5                                  # daily = base x 5 (500 at base 100)
+WORK_MIN_MULTIPLIER, WORK_MAX_MULTIPLIER = 0.5, 2.0   # work = base x 0.5 to 2 (50-200 at base 100)
+DAILY_COOLDOWN = 24 * 60 * 60
+WORK_COOLDOWN = 60 * 60
+
+# /crime: like /work but riskier and better paid (rewards and fines are multiples of the base rate)
+CRIME_COOLDOWN = 60 * 60
+CRIME_SUCCESS_CHANCE = 0.50
+CRIME_REWARD_MULT = (3.0, 8.0)
+CRIME_FINE_MULT = (1.5, 3.0)
+
+# Fines and damages you can't cover in cash go on your account as debt at this multiple of the fine.
+# Clear debt with ,repay. Crime and rob fines are never skipped: a broke player goes into debt instead.
+DEBT_MULT = 1.5
+
+# /adventure: no pet needed. Pays 1.8x what /work pays, and waits twice as long between trips
+ADVENTURE_COOLDOWN = 2 * WORK_COOLDOWN
+ADVENTURE_PAY_MULT = 1.8
+
+# Shop items. Price = base rate x ITEM_BASE_MULTIPLE x the item's price multiple, so prices follow /rate change.
+# id -> (name, emoji, kind, value, price multiple, description). Duel gear: you use your best weapon and best armour.
+ITEM_BASE_MULTIPLE = 100
+SHOP_ITEMS = {
+    # duel gear for you
+    "iron_sword":     ("Iron Sword", "🗡️", "weapon", 2, 0.10, "+2 damage on every duel attack"),
+    "spear":          ("Spear", "🔱", "weapon", 3, 0.15, "+3 damage on every duel attack"),
+    "steel_axe":      ("Steel Axe", "🪓", "weapon", 4, 0.25, "+4 damage on every duel attack"),
+    "war_hammer":     ("War Hammer", "🔨", "weapon", 5, 0.35, "+5 damage on every duel attack"),
+    "dragon_blade":   ("Dragon Blade", "⚔️", "weapon", 7, 0.50, "+7 damage on every duel attack"),
+    "leather_armour": ("Leather Armour", "🥋", "armour", 2, 0.10, "-2 damage from every duel attack"),
+    "scale_mail":     ("Scale Mail", "🦺", "armour", 3, 0.15, "-3 damage from every duel attack"),
+    "chainmail":      ("Chainmail", "⛓️", "armour", 4, 0.25, "-4 damage from every duel attack"),
+    "mithril_armour": ("Mithril Armour", "💠", "armour", 5, 0.35, "-5 damage from every duel attack"),
+    "plate_armour":   ("Plate Armour", "🛡️", "armour", 6, 0.50, "-6 damage from every duel attack"),
+    # pet gear: used by your highest rarity pet in /pet duel
+    "sharp_claws":    ("Sharpened Claws", "🦷", "pet_weapon", 2, 0.10, "+2 damage for your pet in pet duels"),
+    "steel_fangs":    ("Steel Fangs", "🦴", "pet_weapon", 4, 0.25, "+4 damage for your pet in pet duels"),
+    "dragon_talons":  ("Dragon Talons", "🔥", "pet_weapon", 7, 0.50, "+7 damage for your pet in pet duels"),
+    "padded_collar":  ("Padded Collar", "📿", "pet_armour", 2, 0.10, "-2 damage to your pet in pet duels"),
+    "chain_barding":  ("Chain Barding", "🔗", "pet_armour", 4, 0.25, "-4 damage to your pet in pet duels"),
+    "plate_barding":  ("Plate Barding", "🪖", "pet_armour", 6, 0.50, "-6 damage to your pet in pet duels"),
+    # pet slots: adds to the pet limit (PET_LIMIT)
+    "pet_pouch":     ("Pet Pouch", "🎒", "pet_slot", 2, 0.50, "Hold 2 more pets (5 in total)"),
+    # pet finding
+    "mythic_lure":    ("Mythic Lure", "🎣", "lure", 3, 1.20,
+                       "Epic and Legendary pets are 3x more likely when you explore and find a wild pet"),
+}
+LURE_RARITIES = ("Epic", "Legendary")
+
+# Durability (hidden from players): (guaranteed uses, most uses). A weapon is used each time its owner does a strike or heavy
+# strike, armour each time its owner takes one, and the lure each time you explore. Once an item has had its guaranteed uses the
+# player is told (once) that it is worn, and every further use has a growing random chance to break it. It always breaks by
+# the last use. A broken item is gone and has to be bought again.
+DURABILITY = {
+    "iron_sword": (2, 5), "spear": (3, 7), "steel_axe": (4, 10), "war_hammer": (30, 36), "dragon_blade": (12, 24),
+    "leather_armour": (2, 5), "scale_mail": (3, 7), "chainmail": (4, 10), "mithril_armour": (30, 36), "plate_armour": (12, 24),
+    "sharp_claws": (2, 5), "steel_fangs": (4, 10), "dragon_talons": (12, 24),
+    "padded_collar": (2, 5), "chain_barding": (4, 10), "plate_barding": (12, 24),
+    "mythic_lure": (3, 5),
+}
+
+
+
+def item_price(item_id: str, base: int) -> int:
+    return max(1, round(base * ITEM_BASE_MULTIPLE * SHOP_ITEMS[item_id][4]))
+
+
+# Commands that need a special permission. They are left out of help and listed by referee help instead.
+# Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
+RESTRICTED_COMMANDS = {
+    "set": "Manage Server", "maximum": "Manage Server", "add": "Manage Server", "remove": "Manage Server",
+    "economy": "Manage Server", "clean": "Manage Server", "reset": "Manage Server",
+    "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "prefix set": "Administrator", "rate change": "Manage Server", "income": "Manage Server", "log": "Manage Server",
+    "money audit": "Manage Server", "forcequit": "Manage Server", "shop add": "Manage Roles", "shop remove": "Manage Roles", "shop price": "Manage Roles", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Manage Server", "pet spawn": "Administrator",
+}
+
+
+def required_permission(command_name: str) -> str | None:
+    best = None
+    for key, perm in RESTRICTED_COMMANDS.items():
+        if (command_name == key or command_name.startswith(key + " ")) and (best is None or len(key) > len(best[0])):
+            best = (key, perm)
+    return best[1] if best else None
+
+
+# Pet races: how strong each rarity is. A runner's chance to win = its power / total power of the 6 runners,
+# and bets pay HOUSE_EDGE / that chance, so the odds always match the real chances.
+RACE_POWER = {"Common": 10, "Uncommon": 14, "Rare": 20, "Epic": 30, "Legendary": 45}
+RACE_LOBBY_SECONDS = 30
+RACE_BET_SECONDS = 25
+RACE_WIN_PURSE_MULT = 5      # the owner of the winning pet earns base rate x this (0 = off)
+
+# /pet duel: your highest rarity pet fights with these base stats (health, attack bonus, armour) plus any pet gear
+PET_DUEL_STATS = {"Common": (60, 0, 0), "Uncommon": (65, 1, 1), "Rare": (70, 2, 2), "Epic": (80, 3, 3),
+                  "Legendary": (90, 5, 4)}
+
+# /pet merchant: 3 random Rare+ pets for sale. Price = base rate x multiple. Tier odds match the exploration find rates.
+MERCHANT_COOLDOWN = 36 * 60 * 60
+MERCHANT_OFFERS = 3
+MERCHANT_PRICE_MULT = {"Rare": 15, "Epic": 50, "Legendary": 75}
+
+# Default per-user cooldowns in seconds. Admins can change any command's cooldown per server with /cooldown set.
+GAME_COOLDOWN = 30      # every game command (blackjack, crash, duel...)
+DEFAULT_COOLDOWN = 3    # every other command (balance, help, shop...)
+
+# Game lobbies: every bet game lets other players join before it starts
+GAME_LOBBY_SECONDS = 30
+GAME_LOBBY_MAX = 8
+
+
+def daily_amount(base: int) -> int:
+    return max(1, round(base * DAILY_MULTIPLIER))
+
+
+def work_range(base: int) -> tuple[int, int]:
+    low = max(1, round(base * WORK_MIN_MULTIPLIER))
+    return low, max(low, round(base * WORK_MAX_MULTIPLIER))
+
+# Exploration (/exploration): same pay and cooldown as work. Each one has this chance to run into a wild pet.
+# You must duel the wild pet and win to catch it. Set to 1 while testing, then back down.
+# Pets a member can hold at once (duplicates count). Shop items of kind "pet_slot" add to this.
+PET_LIMIT = 3
+EXPLORE_PET_CHANCE = 0.20
+# Wild pets are this much stronger (health, attack and armour) than the same rarity in a pet duel.
+WILD_PET_BOOST = 1.25
+
+
+# Pet levels. The stats in PET_DUEL_STATS and RACE_POWER are those of a pet at PET_REFERENCE_LEVEL, the max level of
+# every rarity except Legendary. Every level below it takes PET_LEVEL_STAT_STEP off, so a level 1 pet has 52.5% of them.
+PET_MAX_LEVEL = 20
+PET_REFERENCE_LEVEL = 20
+PET_LEGENDARY_EXTRA_LEVELS = 5        # Legendary pets can reach level 25, with 12.5% more than the base stats
+PET_LEVEL_STAT_STEP = 0.025           # 2.5% of the base stats per level
+# Wild pet spawns: a wild pet wanders into a channel that is chatting. Each check, an active channel has
+# SPAWN_CHANCE to spawn one, so about once a day per channel on average. SPAWN_RARE_BOOST multiplies the odds of
+# every rarity above Common, so rarer pets come up more often than they do when exploring.
+SPAWN_CHECK_SECONDS = 600             # how often channels are checked
+SPAWN_CHANCE = 1 / 144                # 144 checks a day (10 minute checks), so about once a day
+SPAWN_ACTIVE_MESSAGES = 10            # a channel counts as active after this many messages...
+SPAWN_ACTIVE_WINDOW = 30 * 60         # ...within this many seconds
+SPAWN_LIFETIME_SECONDS = 15 * 60      # how long a spawn waits to be fought
+SPAWN_RARE_BOOST = 2
+
+WILD_PET_MAX_LEVEL = 5                # a wild pet you tame starts at a random level from 1 to this.
+                                      # Wild pets themselves fight and race at their max level stats.
+
+# Pet XP. A pet earns XP when it takes part in a pet duel or a race (double for a win), at most once per cooldown.
+# Admins change these per server with /pet xpset. XP to go from level L to L+1 = level_base x L.
+PET_XP_DEFAULTS = {"gain": 10, "win_multiplier": 2, "cooldown": 15, "level_base": 30}     # cooldown is in minutes
+PET_XP_LIMITS = {"gain": (1, 1000), "win_multiplier": (1, 10), "cooldown": (0, 1440), "level_base": (1, 10000)}
+
+
+def pet_max_level(rarity: str) -> int:
+    return PET_MAX_LEVEL + (PET_LEGENDARY_EXTRA_LEVELS if rarity == "Legendary" else 0)
+
+
+def pet_level_mult(level: int) -> float:
+    """Share of the base stats a pet of this level has (1.0 at level 20, 0.525 at level 1, 1.125 at level 25)."""
+    return 1 + PET_LEVEL_STAT_STEP * (level - PET_REFERENCE_LEVEL)
+
+
+def _scaled_stats(rarity: str, level: int, boost: float = 1.0) -> tuple[int, int, int]:
+    level = max(1, min(level, pet_max_level(rarity)))
+    m = pet_level_mult(level) * boost
+    hp, atk, arm = PET_DUEL_STATS[rarity]
+    return max(1, int(hp * m + 0.5)), int(atk * m + 0.5), int(arm * m + 0.5)
+
+
+def pet_stats_at(rarity: str, level: int) -> tuple[int, int, int]:
+    """(health, attack bonus, armour) of a pet of this rarity and level in a pet duel."""
+    return _scaled_stats(rarity, level)
+
+
+def wild_pet_stats(rarity: str, level: int | None = None) -> tuple[int, int, int]:
+    """Stats of a wild pet: its max level stats (or those of a given level), plus WILD_PET_BOOST."""
+    return _scaled_stats(rarity, pet_max_level(rarity) if level is None else level, WILD_PET_BOOST)
+
+# Rarity tiers: name -> (weight, emoji). A find picks a tier by weight, then a random pet from that tier.
+RARITIES = {
+    "Common":    (60, "⚪"),
+    "Uncommon":  (25, "🟢"),
+    "Rare":      (10, "🔵"),
+    "Epic":      (4,  "🟣"),
+    "Legendary": (1,  "🟡"),
+}
+# id -> (name, emoji, rarity). Add as many as you like (don't change an id once people own it).
+PETS = {
+    "mouse":    ("Mouse",    "🐭", "Common"),
+    "goldfish": ("Goldfish", "🐟", "Common"),
+    "hamster":  ("Hamster",  "🐹", "Common"),
+    "frog":     ("Frog",     "🐸", "Common"),
+    "cat":      ("Cat",      "🐱", "Uncommon"),
+    "dog":      ("Dog",      "🐶", "Uncommon"),
+    "rabbit":   ("Rabbit",   "🐰", "Uncommon"),
+    "parrot":   ("Parrot",   "🦜", "Uncommon"),
+    "fox":      ("Fox",      "🦊", "Rare"),
+    "owl":      ("Owl",      "🦉", "Rare"),
+    "raccoon":  ("Raccoon",  "🦝", "Rare"),
+    "penguin":  ("Penguin",  "🐧", "Rare"),
+    "panda":    ("Panda",    "🐼", "Epic"),
+    "tiger":    ("Tiger",    "🐯", "Epic"),
+    "wolf":     ("Wolf",     "🐺", "Epic"),
+    "unicorn":  ("Unicorn",  "🦄", "Legendary"),
+    "dragon":   ("Dragon",   "🐉", "Legendary"),
+    "phoenix":  ("Phoenix",  "🦅", "Legendary"),
+}
+
+# Custom pets are made by admins with /pet add. Their ids look like c<server id>:<name>, so they only belong to that server.
+MAX_CUSTOM_PETS = 20
+
+
+def custom_guild(pet_id: str) -> int | None:
+    """The server a custom pet belongs to, or None for a built-in pet."""
+    if pet_id.startswith("c") and ":" in pet_id:
+        return int(pet_id[1:].split(":", 1)[0])
+    return None
+
+
+def pets_for(guild_id: int) -> dict:
+    """The pets a server can find: the built-in ones plus that server's custom pets."""
+    return {p: v for p, v in PETS.items() if custom_guild(p) in (None, guild_id)}
+
+
+# Pets pay bonuses: each pet you own gets a roll on every /work and /daily.
+# rarity -> (chance per pet, max bonus as a multiple of the base rate). The bonus is 50-100% of that maximum.
+PET_BONUS = {
+    "Common":    (0.05, 0.10),
+    "Uncommon":  (0.08, 0.20),
+    "Rare":      (0.12, 0.40),
+    "Epic":      (0.18, 0.75),
+    "Legendary": (0.25, 1.50),
+}
+PET_BONUS_MAX_COPIES = 5   # duplicates of one pet each roll, up to this many
+
+# Typed shortcuts for multi word commands (prefix only), e.g. ",hl 100" runs ",higher lower 100"
+SHORTCUTS = {
+    "slots": "slot machine", "hl": "higher lower", "rr": "russian roulette", "rps": "rock paper scissors",
+    "ou": "dice over under", "hld": "high low dice", "pd": "poker dice", "sb": "sic bo",
+    "tcp": "three card poker", "wof": "wheel of fortune",
+    "rd": "red dog", "gn": "guess number",
+}
+
+# Higher-lower and russian roulette pay out at fair odds times this (0.95 = 5% house edge)
+HOUSE_EDGE = 0.95
+
+# /rob
+ROB_COOLDOWN = 60 * 60
+ROB_SUCCESS_CHANCE = 0.40
+ROB_STEAL_MIN, ROB_STEAL_MAX = 0.10, 0.30   # share of the victim's balance
+ROB_FINE = 0.15                              # share of YOUR balance paid to the victim if caught
+ROB_MIN_VICTIM = 100                         # can't rob people with less than this
+
+# Commands whose cooldown is stored in the database (so it survives restarts and pays out safely). Command name -> default seconds.
+NO_COOLDOWN = {"quit", "forcequit"}      # leaving a game is never rate limited (admins can still set one)
+
+COMMAND_COOLDOWNS = {
+    "daily": DAILY_COOLDOWN, "work": WORK_COOLDOWN, "crime": CRIME_COOLDOWN, "rob": ROB_COOLDOWN,
+    "adventure": ADVENTURE_COOLDOWN, "pet merchant": MERCHANT_COOLDOWN, "exploration": WORK_COOLDOWN,
+}
+
+
+# Per-server currency symbols (filled from the database at startup, changed by /set currency)
+_symbols: dict[int, str] = {}
+
+
+def set_symbol(guild_id: int, symbol: str):
+    _symbols[guild_id] = symbol
+
+
+def symbol(guild_id: int | None = None) -> str:
+    return _symbols.get(guild_id, CURRENCY)
+
+
+def fmt(n: int, guild_id: int | None = None) -> str:
+    return f"{_symbols.get(guild_id, CURRENCY)} {n:,}"

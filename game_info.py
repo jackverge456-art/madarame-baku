@@ -1,0 +1,353 @@
+"""Rules and payouts for every game, shown by the info command. Numbers come from the game code so they stay in sync.
+x = what you get back per coin bet (your bet included), so 2x doubles it."""
+from collections import Counter
+
+import config
+from config import daily_amount, work_range
+from casino_logic import (GUESS_MAX, GUESS_MAX_WIDTH, KENO_DRAWN, KENO_MAX_PICKS, KENO_POOL, KENO_TABLES, PAIR_PLUS_RETURN,
+                          PLINKO_ROWS, PLINKO_TABLES, POKER_HANDS, SCRATCH_PRIZES, SICBO_TOTALS, TCP_NAMES, WHEEL,
+                          mines_multiplier, poker_dice_multiplier, red_dog_odds)
+from duel_logic import HELP as DUEL_HELP, MAX_ENERGY, MAX_ROUNDS, START_HEALS, START_HP
+
+E = config.HOUSE_EDGE
+SAME, CHAMBERS = 13, 6
+
+
+def _x(n: float) -> str:
+    return f"{n:g}x"
+
+
+def _rr() -> str:
+    lines = []
+    for k in range(1, CHAMBERS):
+        parts, chance = [], 1.0
+        for n in range(1, CHAMBERS - k + 1):
+            chance *= (CHAMBERS - k - (n - 1)) / (CHAMBERS - (n - 1))
+            parts.append(f"{E / chance:.2f}x")
+        lines.append(f"{k} bullet{'s' if k > 1 else ''}: " + ", ".join(parts))
+    return "\n".join(lines)
+
+
+def _wheel() -> str:
+    counts = Counter(WHEEL)
+    return ", ".join(f"{_x(m)} ×{counts[m]}" for m in sorted(counts)) + f" ({len(WHEEL)} slices)"
+
+
+def _keno() -> str:
+    return "\n".join(f"{n} pick{'s' if n > 1 else ''}: " + ", ".join(f"{h} hit{'s' if h > 1 else ''} {_x(m)}"
+                                                                for h, m in sorted(t.items(), reverse=True))
+                     for n, t in KENO_TABLES.items())
+
+
+def _sicbo_totals() -> str:
+    by_pay: dict[int, list[int]] = {}
+    for total, pay in SICBO_TOTALS.items():
+        by_pay.setdefault(pay + 1, []).append(total)
+    return "; ".join(f"{'/'.join(map(str, sorted(t)))} = {_x(p)}" for p, t in sorted(by_pay.items(), reverse=True))
+
+
+def _hours(seconds: int) -> str:
+    h = seconds / 3600
+    return f"{h:g} hour{'s' if h != 1 else ''}"
+
+
+def _rarity_total(only=None) -> int:
+    return sum(w for r, (w, _) in config.RARITIES.items() if only is None or r in only)
+
+
+# key = the command's full name. fields: title, usage, about, payouts (optional)
+GAMES = {
+    "coinflip": dict(
+        title="🪙 Coin flip", usage="coinflip <bet> <heads|tails>",
+        about="Pick a side and flip. It's a 50/50 call.",
+        payouts="Right call: 2x. Wrong call: you lose your bet."),
+    "slot machine": dict(
+        title="🎰 Slot machine", usage="slot machine <bet>   (shortcut: slots)",
+        about="Three reels spin once.",
+        payouts="Three 7️⃣: 20x\nAny other three of a kind: 8x\nTwo of a kind: 1.5x\nNo match: you lose your bet."),
+    "blackjack": dict(
+        title="🃏 Blackjack", usage="blackjack <bet>   (alias: bj)",
+        about="Get closer to 21 than the dealer without going over. Aces count 1 or 11, face cards 10. The dealer draws "
+              "until 17 and checks for blackjack before you start.\n"
+              "**Hit** draws a card. **Stand** stops.\n"
+              "**Double down** (first two cards of a hand): doubles that hand's bet, you get one card and stand.\n"
+              "**Split** (two cards of the same value): matches your bet and plays them as two hands. Split aces get one card each.\n"
+              "**Surrender** (very first move only): give up and get half your bet back.",
+        payouts="Win: 2x\nBlackjack (21 on your first two cards, not after a split): 2.5x (pays 3:2)\nPush (same total): your bet back\n"
+                "Doubled and split hands pay on their own bet.\nDealer blackjack: you lose, unless you have one too (push).\n"
+                "Bust or dealer wins: you lose that hand's bet."),
+    "higher lower": dict(
+        title="🔼 Higher or lower", usage="higher lower <bet>   (shortcut: hl)",
+        about="A card from Ace (low) to King (high) is shown. Guess if the next card is higher or lower; ties lose. "
+              "Every correct guess grows your pot and you can cash out any time. A wrong guess loses the lot.",
+        payouts=f"Higher / lower: {E}x divided by the real chance, shown on the button (safer guesses pay less)\n"
+                f"Same card: {SAME}x"),
+    "russian roulette": dict(
+        title="🔫 Russian roulette", usage="russian roulette <bet> [bullets 1-5]   (shortcut: rr)",
+        about=f"{CHAMBERS} chambers hold 1 to 5 bullets (1 by default). Each pull that survives raises your cash out value. "
+              f"Cash out after any pull, or keep going. A bullet means you lose your bet. Pulling every safe chamber "
+              f"pays out automatically. More bullets means a bigger payout per pull and a bigger risk.",
+        payouts=f"Cash out value = {E} ÷ your chance of surviving that many pulls. After pull 1, 2, 3...\n" + _rr()),
+    "roulette": dict(
+        title="🎡 Roulette", usage="roulette <bet> <bet on> [number]",
+        about="A single zero wheel, 0 to 36. Zero is green and loses on everything except green and its own number. "
+              "Bet on red, black, even, odd, low (1-18), high (19-36), a dozen (1st12 is 1-12, 2nd12 is 13-24, 3rd12 is 25-36), "
+              "a column (a third of the numbers, see below), green (0), or number (give a number 0-36).",
+        payouts="Red, black, even, odd, low, high: 2x\nDozens (1st12, 2nd12, 3rd12): 3x\n"
+                "Columns (column1: 1, 4, 7...34, column2: 2, 5, 8...35, column3: 3, 6, 9...36): 3x\n"
+                "Green (0) or an exact number: 36x"),
+    "dice over under": dict(
+        title="🎲 Dice over/under", usage="dice over under <bet> <over|under> <target 2-12>   (shortcut: ou)",
+        about="Two dice are rolled. Bet the total lands over or under your target. Landing exactly on the target loses. "
+              "Bets that would pay less than 1.05x are refused.",
+        payouts=f"{E}x divided by your real chance, so tighter targets pay more. Example: over 7 pays "
+                f"{E / (15 / 36):.2f}x, over 10 pays {E / (3 / 36):.2f}x."),
+    "poker dice": dict(
+        title="🎲 Poker dice", usage="poker dice <bet> <hand>",
+        about="Five dice are rolled. Bet on the exact poker hand you will get: " + ", ".join(POKER_HANDS) + ". "
+              "Only that exact hand wins, so rarer hands pay more.",
+        payouts=", ".join(f"{h} {poker_dice_multiplier(h):.2f}x" for h in POKER_HANDS)),
+    "sic bo": dict(
+        title="🎲 Sic bo", usage="sic bo <bet> <big|small|total|single|double|triple|any-triple> [number]",
+        about="Three dice are rolled. Big is a total of 11-17 and small is 4-10 (both lose to any triple). Total bets "
+              "on the exact total. Single, double and triple bet on a die number (1-6).",
+        payouts=f"Big or small: 2x\nTotal: {_sicbo_totals()}\nSingle: 2x, 3x or 4x for one, two or three dice showing "
+                f"your number\nDouble: 11x (two or more dice show it)\nTriple: 181x (all three show it)\n"
+                f"Any triple: 31x"),
+    "three card poker": dict(
+        title="🃏 Three card poker", usage="three card poker <bet> <dealer|pair-plus>   (shortcut: tcp)",
+        about="**Dealer mode (ante and play):** your bet is the ante. You see your three cards, then press Play (match your ante) "
+              "or Fold (lose the ante). The dealer needs Queen high or better to qualify.\n"
+              "**Pair-plus mode:** paid on your hand alone, no decision to make.\n"
+              "Hands from best: straight flush, three of a kind, straight, flush, pair, high card.",
+        payouts="**Dealer mode**\nDealer doesn't qualify: ante pays 1:1, play pushes\nYou beat the dealer: ante and play both pay 1:1\n"
+                "Tie: both push\nDealer wins: you lose both bets\n"
+                "Ante bonus (paid whenever you play, even if you lose): straight 1:1, three of a kind 4:1, straight flush 5:1\n"
+                "**Pair-plus:** " + ", ".join(f"{TCP_NAMES[r]} {_x(m)}" for r, m in sorted(PAIR_PLUS_RETURN.items()))
+                + "\nHigh card loses."),
+    "baccarat": dict(
+        title="🃏 Baccarat", usage="baccarat <bet> <player|banker|tie>   (alias: bac)",
+        about="Player and banker each get cards by the standard punto banco rules, closest to 9 wins. Bet on who wins.",
+        payouts="Player: 2x\nBanker: 1.95x (5% commission)\nTie: 9x\nPlayer and banker bets push (bet back) on a tie."),
+    "keno": dict(
+        title="🔢 Keno", usage="keno <bet> <numbers>   or   keno <bet> random <how many>   (alias: kn)",
+        about=f"Pick 1-{KENO_MAX_PICKS} numbers from 1-{KENO_POOL}. {KENO_DRAWN} numbers are drawn and you are paid by "
+              f"how many of yours were drawn.",
+        payouts=_keno()),
+    "limbo": dict(
+        title="🚀 Limbo", usage="limbo <bet> <target 1.01-1000>",
+        about="Choose a target multiplier. A random result is rolled and you win if it reaches your target. "
+              "The chance of winning is about {:.0%} ÷ target.".format(E),
+        payouts="Win: your bet × your target. Higher targets pay more but hit less often."),
+    "wheel of fortune": dict(
+        title="🎡 Wheel of fortune", usage="wheel of fortune <bet>",
+        about="Spin the wheel. You get back the multiplier it lands on, and you see the slices around it.",
+        payouts="Slices: " + _wheel()),
+    "plinko": dict(
+        title="⚪ Plinko", usage="plinko <bet> [low|medium|high]",
+        about=f"A ball drops through {PLINKO_ROWS} rows of pegs into a multiplier slot. The middle slots are the most "
+              f"likely. Higher risk means bigger edges and a worse middle.",
+        payouts="\n".join(f"{risk}: " + " ".join(_x(m) for m in table) for risk, table in PLINKO_TABLES.items())),
+    "guess number": dict(
+        title="🔮 Guess the number", usage="guess number <bet> <number or range>",
+        about=f"A secret number from 1-{GUESS_MAX} is picked. Guess one number (like 42) or a range of up to "
+              f"{GUESS_MAX_WIDTH} numbers (like 40-60). The smaller your guess, the more it pays.",
+        payouts=f"{E}x × {GUESS_MAX} ÷ how many numbers you cover. One number {E * GUESS_MAX:g}x, ten numbers "
+                f"{E * GUESS_MAX / 10:g}x, fifty numbers {E * GUESS_MAX / 50:g}x."),
+    "high low dice": dict(
+        title="🎲 High-low dice", usage="high low dice <bet>   (shortcut: hld)",
+        about="One die is rolled and shown. Guess if the next roll is higher or lower. Ties lose.",
+        payouts=f"{E}x divided by the real chance, shown on each button."),
+    "mines": dict(
+        title="💣 Mines", usage="mines <bet> [mines 1-10]",
+        about="A board of 20 tiles hides mines (3 by default, up to 10). Reveal safe tiles to raise your multiplier and "
+              "cash out any time. Hitting a mine loses your bet.",
+        payouts="With 3 mines: " + ", ".join(f"{n} safe {mines_multiplier(3, n):.2f}x" for n in (1, 3, 5, 8, 12))
+                + "\nMore mines means faster growth."),
+    "crash": dict(
+        title="📈 Crash", usage="crash <bet> [auto cashout 1.01-100]",
+        about="A multiplier climbs. Press Cash out before it crashes. Set an auto cash out and it cashes out for you "
+              "when the multiplier gets there. If it crashes first you lose your bet.",
+        payouts=f"Cash out: your bet × the multiplier. The chance of reaching x is about {E} ÷ x, up to a cap of "
+                f"{config.CRASH_CAP:g}x." if hasattr(config, "CRASH_CAP") else
+                f"Cash out: your bet × the multiplier. The chance of reaching x is about {E} ÷ x, up to a cap of 100x."),
+    "scratch": dict(
+        title="🎟️ Scratch card", usage="scratch <bet>",
+        about="Nine hidden cells. Scratch them and match three of the same symbol to win. Only the winning symbol can "
+              "appear three times.",
+        payouts="\n".join(f"{s} {_x(m)} ({p * 100:g}% of cards)" for s, m, p in SCRATCH_PRIZES)),
+    "war": dict(
+        title="⚔️ Casino war", usage="war <bet>",
+        about="You and the dealer each draw a card and the higher card wins. On a tie you can go to war or surrender.",
+        payouts="Win: 2x\nGo to war on a tie: match your bet. Win and you get 3x your first bet back, lose and you lose "
+                "both bets.\nSurrender on a tie: half your bet back."),
+    "red dog": dict(
+        title="🐕 Red dog", usage="red dog <bet>   (shortcut: rd)",
+        about="Two cards are dealt. Bet that a third card lands between them. The wider the spread, the lower the "
+              "payout. With a wide spread you can raise (double your bet) before the third card.",
+        payouts="Spread of 1: " + _x(red_dog_odds(1) + 1) + ", 2: " + _x(red_dog_odds(2) + 1) + ", 3: "
+                + _x(red_dog_odds(3) + 1) + ", 4 or more: " + _x(red_dog_odds(4) + 1)
+                + "\nConsecutive cards: push (bet back).\nPair: the third card decides. Three of a kind pays 12x, "
+                  "anything else pushes."),
+    "duel": dict(
+        title="⚔️ Duel", usage="duel <member> <bet>",
+        about=f"Challenge a member to a turn based fight. You both bet the same amount and the winner takes the pot. "
+              f"Both players pick a move each round. {START_HP} HP, {MAX_ENERGY} max energy, {START_HEALS} heals, "
+              f"{MAX_ROUNDS} rounds. Your best owned weapon adds damage and your best armour reduces damage "
+              f"(buy them in the shop). Gear wears out: a weapon each time you strike or heavy strike, armour each time you are "
+              f"struck. You are warned once when an item is badly worn, after that it can break at any time, even mid fight. "
+              f"If it breaks you switch to your next best item. Picks stay hidden until you've both picked, and a round "
+              f"times out after 30s (a random move is played for whoever is too slow).\n\n{DUEL_HELP}",
+        payouts="Winner: both bets (2x). A tie or a timeout returns both bets."),
+    "rock paper scissors": dict(
+        title="✊ Rock paper scissors", usage="rock paper scissors <member> <bet>   (shortcut: rps)",
+        about="Challenge a member. You both lock in rock, paper or scissors. Your pick stays hidden until you've both locked in. "
+              "After 30s a random pick is made for whoever is too slow.",
+        payouts="Winner: both bets (2x). A tie or a timeout returns both bets."),
+    "race": dict(
+        title="🏁 Pet race", usage="race",
+        about=f"Join the lobby with your best pet (up to 6 players, wild pets fill the open lanes), then everyone bets "
+              f"on the winner. The race starts after {config.RACE_LOBBY_SECONDS}s or when the host presses Start, "
+              f"and betting stays open for {config.RACE_BET_SECONDS}s. Rarer pets are faster: "
+              + ", ".join(f"{r} {p}" for r, p in config.RACE_POWER.items())
+              + f" power at level {config.PET_MAX_LEVEL}, and a lower level pet is slower. You race with your strongest "
+                f"pet (rarity and level). Open lanes get wild pets at their max level. Every "
+                f"racing pet earns XP, double for the winner.",
+        payouts=f"A pet's chance is its power ÷ the total power. Bets pay {E}x ÷ that chance, shown on the bet screen.\n"
+                f"If your pet wins you also earn the base rate × {config.RACE_WIN_PURSE_MULT}."),
+    "pet duel": dict(
+        title="🐾 Pet duel", usage="pet duel <member> <bet>",
+        about="Your strongest pet (rarity and level) fights theirs, with the same moves as a duel. Stats come from the "
+              "pet's rarity and level plus any pet gear from the shop. Both pets earn XP, double for the winner.\n"
+              f"Stats at level {config.PET_MAX_LEVEL} (a level 1 pet has {config.pet_level_mult(1):.1%} of these, each "
+              f"level adds {config.PET_LEVEL_STAT_STEP:.1%}):\n" + "\n".join(
+                  f"{r}: {hp} HP, +{atk} attack, {arm} armour" for r, (hp, atk, arm) in config.PET_DUEL_STATS.items())
+              + f"\n\nPicks stay hidden until you've both picked, and a round times out after 30s (a random move is played for whoever is too slow).\n\n{DUEL_HELP}",
+        payouts="Winner: both bets (2x). A tie or a timeout returns both bets."),
+    # ----- economy and pet commands (not games, but explained the same way) -----
+    "work": dict(
+        title="💼 Work", usage="work",
+        about="Work a quick job for coins. Your pets also roll for a cash bonus each time you work.",
+        payouts=f"Base rate × {config.WORK_MIN_MULTIPLIER} to × {config.WORK_MAX_MULTIPLIER}. At the default base rate "
+                f"of {config.BASE_RATE} that is {work_range(config.BASE_RATE)[0]} to {work_range(config.BASE_RATE)[1]}. "
+                f"Cooldown: {_hours(config.WORK_COOLDOWN)}. Check this server's base rate with `rate`."),
+    "daily": dict(
+        title="🎁 Daily", usage="daily",
+        about="Claim your daily coins once a day. Your pets also roll for a cash bonus.",
+        payouts=f"Base rate × {config.DAILY_MULTIPLIER}. At the default base rate that is {daily_amount(config.BASE_RATE)}. "
+                f"Cooldown: {_hours(config.DAILY_COOLDOWN)}."),
+    "exploration": dict(
+        title="🧭 Exploration", usage="exploration",
+        about=f"Explore the area for coins, with the same pay and cooldown as work. Each exploration has a "
+              f"{config.EXPLORE_PET_CHANCE:.0%} chance to run into a wild pet. You must fight it and win to catch it: "
+              f"you fight with your own weapon and armour, and the wild pet has {config.WILD_PET_BOOST - 1:.0%} more "
+              f"health, attack and armour than a pet of the same rarity at its max level. If you tame it, it starts at a random "
+              f"level from 1 to {config.WILD_PET_MAX_LEVEL}. If you lose or draw, it gets away. You pick a move each round like a "
+              f"duel (60s per round, or it gets away). If your pets are full, it wanders off before the fight. "
+              f"Rarer pets are less likely to show up. A Mythic Lure makes Epic and Legendary pets more likely, "
+              f"and it wears out with each exploration.",
+        payouts="Pay: base rate × " + f"{config.WORK_MIN_MULTIPLIER} to × {config.WORK_MAX_MULTIPLIER}"
+                + f" (same as work). Cooldown: {_hours(config.WORK_COOLDOWN)}.\nWild pet odds: "
+                + " ".join(f"{r} {w / _rarity_total():.1%}" for r, (w, _) in config.RARITIES.items())),
+    "adventure": dict(
+        title="🗺️ Adventure", usage="adventure",
+        about="Go on an adventure for coins. You don't need a pet. It pays more than work but takes longer.",
+        payouts=f"Work pay × {config.ADVENTURE_PAY_MULT} (base rate × {config.WORK_MIN_MULTIPLIER} to × "
+                f"{config.WORK_MAX_MULTIPLIER}, then × {config.ADVENTURE_PAY_MULT}). "
+                f"Cooldown: {_hours(config.ADVENTURE_COOLDOWN)}."),
+    "crime": dict(
+        title="🦹 Crime", usage="crime",
+        about="Commit a crime for big money, but you might get caught.",
+        payouts=f"Success ({config.CRIME_SUCCESS_CHANCE:.0%}): base rate × {config.CRIME_REWARD_MULT[0]:g} to "
+                f"× {config.CRIME_REWARD_MULT[1]:g}. Caught: a fine of base rate × {config.CRIME_FINE_MULT[0]:g} to "
+                f"× {config.CRIME_FINE_MULT[1]:g} (if you can't cover it, it goes on your debt at {config.DEBT_MULT:g}x). Cooldown: {_hours(config.CRIME_COOLDOWN)}."),
+    "rob": dict(
+        title="🕵️ Rob", usage="rob <member>",
+        about=f"Try to steal coins from another member. They need at least {config.ROB_MIN_VICTIM} cash.",
+        payouts=f"Success ({config.ROB_SUCCESS_CHANCE:.0%}): you take {config.ROB_STEAL_MIN:.0%} to "
+                f"{config.ROB_STEAL_MAX:.0%} of their cash. Caught: you pay them {config.ROB_FINE:.0%} of your cash (at least the base rate), "
+                f"or it goes on your debt at {config.DEBT_MULT:g}x if you can't cover it. "
+                f"Cooldown: {_hours(config.ROB_COOLDOWN)}."),
+    "pets": dict(
+        title="🐾 Pets", usage="pets [member]",
+        about="Shows the pets you own (or someone else's) grouped by rarity, with each pet's level. Each pet you own can "
+              f"pay a cash bonus on work, daily and crime. You can hold {config.PET_LIMIT} pets at once (duplicates count). "
+              "A Pet Pouch from the shop adds 2 slots.",
+        payouts="Bonus chance per pet and maximum bonus (× base rate): " + ", ".join(
+            f"{config.RARITIES[r][1]} {r} {c:.0%} up to × {m:g}" for r, (c, m) in config.PET_BONUS.items())),
+    "petdex": dict(
+        title="📖 Petdex", usage="petdex",
+        about="Lists every pet that can be found, grouped by rarity, and shows which ones you have. Pets are found "
+              "while exploring."),
+    "pet xp": dict(
+        title="⭐ Pet levels", usage="pet xp",
+        about=f"Pets level up from 1 to {config.PET_MAX_LEVEL} (Legendary pets to {config.pet_max_level('Legendary')}). "
+              f"Each level adds {config.PET_LEVEL_STAT_STEP:.1%} of the level {config.PET_MAX_LEVEL} stats in pet duels and "
+              f"races, so a level 1 pet has {config.pet_level_mult(1):.1%} of them. A pet earns XP when it takes part in a "
+              f"pet duel or a race (double for a win), at most once per cooldown. Admins change the XP rates and "
+              f"requirements with `pet xpset`.",
+        payouts=f"Defaults: {config.PET_XP_DEFAULTS['gain']} XP ({config.PET_XP_DEFAULTS['gain'] * config.PET_XP_DEFAULTS['win_multiplier']:g} "
+                f"for a win) every {config.PET_XP_DEFAULTS['cooldown']} minutes. Level L to L+1 needs "
+                f"{config.PET_XP_DEFAULTS['level_base']} × L XP. `pet xp` shows this server's values."),
+    "pet merchant": dict(
+        title="🐾 Pet merchant", usage="pet merchant",
+        about=f"A traveling merchant offers {config.MERCHANT_OFFERS} random Rare, Epic or Legendary pets. Each pet "
+              f"can be bought once. He comes back after {_hours(config.MERCHANT_COOLDOWN)}.",
+        payouts="Price: base rate × " + ", ".join(f"{r} {m}" for r, m in config.MERCHANT_PRICE_MULT.items())
+                + ". Offer odds: " + " ".join(f"{r} {w / _rarity_total(list(config.MERCHANT_PRICE_MULT)):.1%}"
+                                              for r, (w, _) in config.RARITIES.items() if r in config.MERCHANT_PRICE_MULT)),
+    "quit": dict(
+        title="🚪 Quit", usage="quit",
+        about="Leave the game you're in. The game is aborted and your bet is lost. In a duel or rock paper scissors the "
+              "other player wins the pot, and in a wild pet fight the pet gets away. In a lobby the host cancels the game "
+              "and anyone else leaves it (nothing is lost, no bet was taken yet)."),
+    "forcequit": dict(
+        title="🚪 Force quit", usage="forcequit <member>",
+        about="Staff only (Manage Server). Forces a member out of the game they are in, exactly as if they used quit: "
+              "their bet is lost, and in a duel the other player wins the pot."),
+}
+
+GAMES.update({
+    "diceduel": dict(
+        title="🎲 Dice duel", usage="diceduel <member> <bet>",
+        about="Challenge a member. Once they accept, you both roll 2d6 and the higher total wins the pot. A tie returns both bets."),
+    "carduel": dict(
+        title="🃏 Card duel", usage="carduel <member> <bet>",
+        about="Challenge a member. Once they accept, you both draw a card and the higher rank wins the pot. Ace is high. "
+              "Same rank returns both bets."),
+    "oddeven": dict(
+        title="🔢 Odd or even", usage="oddeven <member> <bet>",
+        about="Challenge a member. Once they accept, you each secretly pick odd or even. Then 2d6 is rolled, and whoever's "
+              "pick matches the total wins the pot. If you both pick the same, the bets are returned. After 30s a random pick "
+              "is made for whoever is too slow."),
+    "gauntlet": dict(
+        title="👑 PvP gauntlet", usage="gauntlet <bet>",
+        about="A lobby of 3 to 8 players, one bet each. A random player becomes the boss with extra HP and gear bonus. "
+              "Everyone else duels the boss at the same time. Whoever beats the boss enters a bracket of slayers, and the "
+              "slayers duel each other until one is left. If nobody beats the boss, the boss takes the whole pot. "
+              "Otherwise the champion gets 60% and the other slayers split the rest. Losing to the boss means losing your bet. "
+              "Quit ends only your current duel."),
+    "nim": dict(
+        title="🪵 Nim", usage="nim <member> <bet>",
+        about="Challenge a member. There are 15 sticks, and you take turns taking 1 to 3. Whoever takes the last stick loses "
+              "and the other player wins the pot. Each turn has 30s, and a random take is made if you're too slow."),
+    "closest": dict(
+        title="🎯 Closest", usage="closest <member> <bet>",
+        about="Challenge a member. Once they accept, you each secretly pick a number from 1 to 5. Then a hidden target from "
+              "1 to 5 is rolled and the pick closest to it wins the pot. Equal distance returns both bets. After 30s a random "
+              "pick is made for whoever is too slow."),
+    "quickdraw": dict(
+        title="🔫 Quick draw", usage="quickdraw <member> <bet>",
+        about="Challenge a member. Once they accept, the button says Wait. After a few seconds it changes to DRAW. Press it "
+              "first to win the pot. Pressing before DRAW appears loses. If nobody presses within 10s, the bets are returned."),
+})
+
+CATEGORIES = {
+    "Economy": ["work", "daily", "exploration", "adventure", "crime", "rob"],
+    "Pets": ["pets", "petdex", "pet xp", "pet merchant"],
+    "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
+    "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
+    "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],
+    "Risk": ["russian roulette", "mines", "crash"],
+    "Against others": ["duel", "rock paper scissors", "race", "pet duel", "diceduel", "carduel", "oddeven", "quickdraw", "gauntlet", "nim", "closest", "quit"],
+}

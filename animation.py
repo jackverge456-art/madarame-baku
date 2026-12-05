@@ -1,0 +1,44 @@
+"""Little animations for the games: a frame or two edited into one message, then the result."""
+import asyncio
+import random
+
+import discord
+
+from casino_logic import dice_text
+from gamefmt import LIVE, card, shade
+
+DELAY = 0.6
+
+
+async def swap(ctx, message: discord.Message | None, **kwargs) -> discord.Message:
+    """Edit the message into something new. If it can't be edited (deleted...), send a fresh one instead."""
+    if message is not None:
+        try:
+            await message.edit(**kwargs)
+            return message
+        except discord.HTTPException:
+            pass
+    return await ctx.send(**kwargs)
+
+
+async def intro(ctx, game: str, frames: list[str], delay: float = DELAY) -> discord.Message:
+    """Play the frames, then return the message so the game can be edited into it."""
+    message = None
+    for i, frame in enumerate(frames):
+        if i:
+            await asyncio.sleep(delay)
+        message = await swap(ctx, message, embed=card(ctx.author, game, frame, color=LIVE))
+    await asyncio.sleep(delay)
+    return message
+
+
+async def reveal(ctx, game: str, frames: list[str], line: str, net: int, fields=(), footer: str | None = None,
+                 delay: float = DELAY) -> discord.Message:
+    """For games that resolve instantly: play the frames, then show the result (green win, red loss, grey push)."""
+    message = await intro(ctx, game, frames, delay) if frames else None
+    return await swap(ctx, message, embed=card(ctx.author, game, line, fields, footer, shade(net)))
+
+
+def dice_frames(count: int, label: str = "", rounds: int = 1) -> list[str]:
+    """Dice that tumble to random faces before the real roll appears."""
+    return [f"🎲 {dice_text([random.randint(1, 6) for _ in range(count)])}" for _ in range(rounds)]

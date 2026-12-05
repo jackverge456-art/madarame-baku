@@ -1,0 +1,197 @@
+import logging
+import os
+import re
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+from dotenv import load_dotenv
+
+import activity
+import config
+import reminders
+from cooldowns import Cooldowns, retry_text
+from db import Database
+from utils import lacks_permission
+from gamefmt import ColorContext, install as install_embed_replies
+
+install_embed_replies()
+
+load_dotenv()
+SOLO_HINT = re.compile(r"\s*\[solo=False\]")   # the internal solo flag isn't shown in usage text
+logging.basicConfig(level=logging.INFO)
+
+EXTENSIONS = (
+    "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels",
+)
+
+
+def server_prefix(bot, message: discord.Message):
+    """Each server has its own prefix (set with /prefix set). Mentioning the bot always works."""
+    prefix = bot.db.prefix(message.guild.id) if message.guild else config.PREFIX
+    return commands.when_mentioned_or(prefix)(bot, message)
+
+
+class NoPermission(commands.CheckFailure):
+    """Raised when a member runs a command that needs a permission they don't have."""
+
+
+class CurrencyBot(commands.Bot):
+    def __init__(self):
+        intents = discord.Intents.default()
+        # Both are privileged intents: enable them in the Developer Portal (Bot tab).
+        intents.members = True          # /add money role, /remove money role, /clean leaderboard
+        intents.message_content = True  # reading ",work" style commands
+        super().__init__(
+            command_prefix=server_prefix,
+            intents=intents,
+            help_command=None,          # we have our own help
+            case_insensitive=True,
+        )
+        self.db = Database(os.getenv("DB_PATH", "economy.db"))
+        activity.setup(self)
+        self.cooldowns = Cooldowns(self)
+        self.solo_ids: set[int] = set()   # typed messages that asked for a solo game
+        self.add_check(self._permission_check)   # members without the permission can't run staff commands at all
+        self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
+        self.after_invoke(self._activity_after)
+
+    async def setup_hook(self):
+        await self.db.connect()
+        for ext in EXTENSIONS:
+            await self.load_extension(ext)
+
+        await reminders.resume(self)
+        self.prune_free_slash_commands()
+        guild_id = os.getenv("GUILD_ID")
+        if guild_id:
+            guild = discord.Object(id=int(guild_id))
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+            # Remove any global copies registered earlier, otherwise every command shows up twice
+            self.tree.clear_commands(guild=None)
+            await self.tree.sync()
+        else:
+            await self.tree.sync()
+
+    def prune_free_slash_commands(self):
+        """Remove the / version of every command that needs no permission, so those are text-only (,work).
+        Staff commands keep their / versions. Runs before the tree is synced, so Discord drops the removed ones."""
+        def prune(group: app_commands.Group):
+            for child in list(group.commands):
+                if isinstance(child, app_commands.Group):
+                    prune(child)
+                    if not child.commands and config.required_permission(child.qualified_name) is None:
+                        group.remove_command(child.name)
+                elif config.required_permission(child.qualified_name) is None:
+                    group.remove_command(child.name)
+
+        for top in list(self.tree.get_commands()):
+            if isinstance(top, app_commands.Group):
+                prune(top)
+                if not top.commands and config.required_permission(top.qualified_name) is None:
+                    self.tree.remove_command(top.name)
+            elif config.required_permission(top.qualified_name) is None:
+                self.tree.remove_command(top.name)
+
+    async def on_ready(self):
+        logging.info("Logged in as %s", self.user)
+
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or message.guild is None:
+            return
+        # Shortcuts (",hl 100") and custom aliases (made with /alias): swap in the real command before processing
+        prefix = self.db.prefix(message.guild.id)
+        if message.content.startswith(prefix):
+            parts = message.content[len(prefix):].split(None, 1)
+            if parts:
+                name = parts[0].lower()
+                target = self.db.aliases(message.guild.id).get(name) or config.SHORTCUTS.get(name)
+                if target and self.get_command(name) is None:
+                    rest = parts[1] if len(parts) > 1 else ""
+                    message.content = f"{prefix}{target} {rest}".strip()
+            self.strip_solo(message, prefix)
+        await self.process_commands(message)
+
+    def strip_solo(self, message: discord.Message, prefix: str):
+        """'blackjack solo 100' skips the game lobby: drop the word "solo" and remember the message."""
+        words = message.content[len(prefix):].split()
+        for n in range(1, min(len(words), 5)):
+            cmd = self.get_command(" ".join(words[:n]))
+            if cmd and words[n].lower() == "solo" and getattr(cmd.callback, "has_lobby", False):
+                del words[n]
+                message.content = prefix + " ".join(words)
+                if len(self.solo_ids) > 500:
+                    self.solo_ids.clear()
+                self.solo_ids.add(message.id)
+                return
+
+    async def get_context(self, origin, *, cls=ColorContext):
+        return await super().get_context(origin, cls=cls)
+
+    def _permission_check(self, ctx: commands.Context) -> bool:
+        if ctx.guild is not None and ctx.command is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
+            raise NoPermission(ctx.command.qualified_name)
+        return True
+
+    async def on_command_error(self, ctx: commands.Context, error: Exception):
+        error = getattr(error, "original", error)
+        if isinstance(error, commands.CommandNotFound):
+            return
+        # Checked before anything else, so a member who can't use a staff command never sees its usage text
+        if ctx.command is not None and ctx.guild is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
+            return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=True)
+        if isinstance(error, commands.NoPrivateMessage):
+            return await ctx.send("Use this command in a server.", ephemeral=True)
+        if isinstance(error, commands.CommandOnCooldown):
+            return await ctx.send(view=reminders.remind_card(
+                ctx, f"Slow down! You can use `{ctx.command.qualified_name}` again in "
+                     f"**{retry_text(error.retry_after)}**.", error.retry_after), ephemeral=True)
+        if isinstance(error, commands.UserInputError) and ctx.command:
+            self.cooldowns.reset(ctx)   # a typo shouldn't use up the cooldown
+            usage = f"{self.db.prefix(ctx.guild.id) if ctx.guild else config.PREFIX}{ctx.command.qualified_name} {SOLO_HINT.sub('', ctx.command.signature)}".strip()
+            reason = f"{error}\n" if isinstance(error, commands.BadArgument) else ""
+            return await ctx.send(f"{reason}Usage: `{usage}`", ephemeral=True)
+        logging.error("Error in command %s", ctx.command, exc_info=error)
+        try:
+            await ctx.send("Something went wrong running that command.", ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+    async def _activity_before(self, ctx: commands.Context):
+        await self.cooldowns.before_invoke(ctx)
+        if ctx.guild is None or ctx.command is None:
+            return
+        if not self.cooldowns._runs_subcommand(ctx):   # log a typed group once, not once per level
+            if config.required_permission(ctx.command.qualified_name) is not None:
+                activity.staff(ctx.guild.id, activity.staff_text(ctx))
+        activity.begin(ctx)
+
+    async def _activity_after(self, ctx: commands.Context):
+        await activity.end(ctx)
+
+    async def audit(self, guild_id: int, text: str):
+        """Post a line to the server's money audit log channel, if one is set."""
+        channel_id = self.db.settings(guild_id)["audit_channel"]
+        if not channel_id:
+            return
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            return
+        embed = discord.Embed(description=text, timestamp=discord.utils.utcnow(), color=discord.Color.blurple())
+        try:
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            logging.warning("Couldn't write to the audit log channel in guild %s", guild_id)
+
+    async def close(self):
+        await self.db.close()
+        await super().close()
+
+
+if __name__ == "__main__":
+    token = os.getenv("DISCORD_TOKEN")
+    if not token:
+        raise SystemExit("Set DISCORD_TOKEN in your .env file.")
+    CurrencyBot().run(token)
