@@ -260,13 +260,13 @@ GAMES = {
         about="Commit a crime for big money, but you might get caught.",
         payouts=f"Success ({config.CRIME_SUCCESS_CHANCE:.0%}): base rate × {config.CRIME_REWARD_MULT[0]:g} to "
                 f"× {config.CRIME_REWARD_MULT[1]:g}. Caught: a fine of base rate × {config.CRIME_FINE_MULT[0]:g} to "
-                f"× {config.CRIME_FINE_MULT[1]:g} (if you can't cover it, it goes on your debt at {config.DEBT_MULT:g}x). Cooldown: {_hours(config.CRIME_COOLDOWN)}."),
+                f"× {config.CRIME_FINE_MULT[1]:g} (anything you can't cover from cash and bank goes on your debt at {config.DEBT_MULT:g}x, repaid from future earnings). Cooldown: {_hours(config.CRIME_COOLDOWN)}."),
     "rob": dict(
         title="🕵️ Rob", usage="rob <member>",
         about=f"Try to steal coins from another member. They need at least {config.ROB_MIN_VICTIM} cash.",
         payouts=f"Success ({config.ROB_SUCCESS_CHANCE:.0%}): you take {config.ROB_STEAL_MIN:.0%} to "
                 f"{config.ROB_STEAL_MAX:.0%} of their cash. Caught: you pay them {config.ROB_FINE:.0%} of your cash (at least the base rate), "
-                f"or it goes on your debt at {config.DEBT_MULT:g}x if you can't cover it. "
+                f"anything you can't cover from cash and bank goes on your debt at {config.DEBT_MULT:g}x. "
                 f"Cooldown: {_hours(config.ROB_COOLDOWN)}."),
     "pets": dict(
         title="🐾 Pets", usage="pets [member]",
@@ -303,7 +303,7 @@ GAMES = {
               "and anyone else leaves it (nothing is lost, no bet was taken yet)."),
     "forcequit": dict(
         title="🚪 Force quit", usage="forcequit <member>",
-        about="Staff only (Manage Server). Forces a member out of the game they are in, exactly as if they used quit: "
+        about="Staff only (Administrator). Forces a member out of the game they are in, exactly as if they used quit: "
               "their bet is lost, and in a duel the other player wins the pot."),
 }
 

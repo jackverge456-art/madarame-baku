@@ -46,12 +46,13 @@ The leaderboard ranks by net worth (cash + bank).
 | ,deposit, ,withdraw | Move money between cash and bank (`500`, `2k`, `1.5m`, `all`). Too much? It tells you the max you can withdraw. The cash cap is set with /maximum balance |
 | ,give coins user amount, ,give money user amount | Give cash to a member (`,give @user 500`, `,give money @user 2k`) |
 | ,daily, ,work | Earn coins |
+| ,train [pet] | Train your strongest (or a named) pet to earn: 60% of work for a common pet, 100% for a legendary |
 | ,collect | Collect income from your roles. Each role has its own cooldown (set by admins with ,income set) |
 | ,exploration | Same pay and cooldown as work, but 20% chance to run into a wild pet. Beat it in a duel to catch it |
 | ,crime | Like work but riskier: 50% to win 3x-8x the base rate, otherwise a 1.5x-3x fine (1 hour cooldown) |
 | ,adventure | No pet needed. Pays 1.8x what work pays, 2 hour cooldown (twice work's) |
-| ,rob user | Steal cash (risky). Can't cover the fine? It goes on your debt at 1.5x |
-| ,repay [amount] | Pay off debt from cash (failed crimes and robs). Shown in ,money |
+| ,rob user | Steal cash (risky). Fines come out of your cash and bank; anything left goes on your debt at 1.5x, repaid from future earnings |
+| ,permit add forcequit @role | Admin: let a role use ,forcequit (,permit remove takes it back) |
 | ,leaderboard | Top 10 by net worth |
 | ,shop view | Opens the store: every item and role with a green button showing its price, click to buy |
 | ,buy, ,item buy name | Buy by name instead of the button |

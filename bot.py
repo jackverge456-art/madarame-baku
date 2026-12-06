@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 import activity
 import config
 import reminders
+from cogs.eternal import resume_eternal
 from cooldowns import Cooldowns, retry_text
 from db import Database
 from utils import lacks_permission
@@ -23,7 +24,7 @@ logging.basicConfig(level=logging.INFO)
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.eternal",
 )
 
 
@@ -63,6 +64,7 @@ class CurrencyBot(commands.Bot):
             await self.load_extension(ext)
 
         await reminders.resume(self)
+        await resume_eternal(self)
         self.prune_free_slash_commands()
         guild_id = os.getenv("GUILD_ID")
         if guild_id:
@@ -141,21 +143,21 @@ class CurrencyBot(commands.Bot):
             return
         # Checked before anything else, so a member who can't use a staff command never sees its usage text
         if ctx.command is not None and ctx.guild is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
-            return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=True)
+            return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=False)
         if isinstance(error, commands.NoPrivateMessage):
-            return await ctx.send("Use this command in a server.", ephemeral=True)
+            return await ctx.send("Use this command in a server.", ephemeral=False)
         if isinstance(error, commands.CommandOnCooldown):
             return await ctx.send(view=reminders.remind_card(
                 ctx, f"Slow down! You can use `{ctx.command.qualified_name}` again in "
-                     f"**{retry_text(error.retry_after)}**.", error.retry_after), ephemeral=True)
+                     f"**{retry_text(error.retry_after)}**.", error.retry_after), ephemeral=False)
         if isinstance(error, commands.UserInputError) and ctx.command:
             self.cooldowns.reset(ctx)   # a typo shouldn't use up the cooldown
             usage = f"{self.db.prefix(ctx.guild.id) if ctx.guild else config.PREFIX}{ctx.command.qualified_name} {SOLO_HINT.sub('', ctx.command.signature)}".strip()
             reason = f"{error}\n" if isinstance(error, commands.BadArgument) else ""
-            return await ctx.send(f"{reason}Usage: `{usage}`", ephemeral=True)
+            return await ctx.send(f"{reason}Usage: `{usage}`", ephemeral=False)
         logging.error("Error in command %s", ctx.command, exc_info=error)
         try:
-            await ctx.send("Something went wrong running that command.", ephemeral=True)
+            await ctx.send("Something went wrong running that command.", ephemeral=False)
         except discord.HTTPException:
             pass
 

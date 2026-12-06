@@ -1,4 +1,7 @@
 from reminders import remind_card
+from favourites import ping_favourites
+import config
+from config import pet_sell_value
 import activity
 import random
 import re
@@ -11,10 +14,10 @@ from discord.ext import commands
 from cogs.economy import human_time
 from cogs.pvp import PetDuelView, start_challenge
 from cogs.shop import price_button
-from config import (ADVENTURE_PAY_MULT, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
+from config import (ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
-from utils import Bet, best_pet, game_cooldown, group_help
+from utils import Bet, best_pet, game_cooldown, group_help, parse_amount
 
 
 RarityName = Literal["Common", "Uncommon", "Rare", "Epic", "Legendary"]
@@ -42,14 +45,18 @@ def new_pet_id(guild_id: int, name: str) -> str:
     return pid
 
 
-def roll_offers(guild_id: int, count: int = MERCHANT_OFFERS) -> list[str]:
-    """Random Rare or better pets. Tier odds are the same weights as finding a pet while working."""
+def roll_offers(guild_id: int, count: int = MERCHANT_OFFERS, boost: dict | None = None) -> list[str]:
+    """Random Rare or better pets. Tier odds are the same weights as finding a pet while working.
+    boost multiplies the odds of a tier (the roaming merchant uses it to favour higher tiers a little)."""
     tiers = list(MERCHANT_PRICE_MULT)
-    weights = [RARITIES[t][0] for t in tiers]
+    weights = [RARITIES[t][0] * (boost or {}).get(t, 1) for t in tiers]
+    known = pets_for(guild_id)
     offers: list[str] = []
-    while len(offers) < count:
+    for _ in range(count * 50):                                   # bounded, so an empty tier can't hang the command
+        if len(offers) >= count:
+            break
         tier = random.choices(tiers, weights=weights)[0]          # exact tier odds, as when finding a pet
-        pool = [p for p, v in pets_for(guild_id).items() if v[2] == tier and p not in offers]
+        pool = [p for p, v in known.items() if v[2] == tier and p not in offers]
         if pool:
             offers.append(random.choice(pool))
     return offers
@@ -61,7 +68,7 @@ class MerchantView(discord.ui.LayoutView):
     def __init__(self, db, guild_id: int, user: discord.Member, offers: list[str], base: int):
         super().__init__(timeout=900)
         self.db, self.g, self.user, self.offers = db, guild_id, user, offers
-        self.prices = {p: max(1, round(base * MERCHANT_PRICE_MULT[PETS[p][2]])) for p in offers}
+        self.prices = {p: db.merchant_price(guild_id, p) for p in offers}
         self.sold: set[str] = set()
         self.expired = False
         self.message: discord.Message | None = None
@@ -91,7 +98,7 @@ class MerchantView(discord.ui.LayoutView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
             await interaction.response.send_message("This stock was brought out for someone else. "
-                                                    "Use `pet merchant` yourself.", ephemeral=True)
+                                                    "Use `pet merchant` yourself.", ephemeral=False)
             return False
         return True
 
@@ -100,15 +107,15 @@ class MerchantView(discord.ui.LayoutView):
             name, emoji, rarity = PETS[pet_id]
             price = self.prices[pet_id]
             if pet_id in self.sold:
-                return await interaction.response.send_message("That one is already sold.", ephemeral=True)
+                return await interaction.response.send_message("That one is already sold.", ephemeral=False)
             held, limit = await self.db.pet_slots(self.g, self.user.id)
             if held >= limit:
                 return await interaction.response.send_message(
                     f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more.",
-                    ephemeral=True)
+                    ephemeral=False)
             if not await self.db.remove(self.g, self.user.id, price):
                 return await interaction.response.send_message(
-                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=True)
+                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False)
             owned = await self.db.pet_add(self.g, self.user.id, pet_id)
             activity.other(self.g, f"🛒 {self.user.mention} bought a {RARITIES[rarity][1]} **{name}** from the pet merchant")
             self.sold.add(pet_id)
@@ -116,7 +123,7 @@ class MerchantView(discord.ui.LayoutView):
             await interaction.response.edit_message(view=self)
             extra = f" You now have **{owned}**." if owned > 1 else ""
             await interaction.followup.send(f"{emoji} You bought a {RARITIES[rarity][1]} **{name}** for "
-                                            f"{fmt(price, self.g)}!{extra}", ephemeral=True)
+                                            f"{fmt(price, self.g)}!{extra}", ephemeral=False)
         return callback
 
     async def on_timeout(self):
@@ -125,6 +132,64 @@ class MerchantView(discord.ui.LayoutView):
         if self.message:
             try:
                 await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+
+class SellView(discord.ui.LayoutView):
+    """Asked before selling a pet. Nothing is sold until the Sell button is pressed."""
+
+    def __init__(self, db, guild_id: int, user: discord.Member, pet_id: str, level: int, value: int):
+        super().__init__(timeout=60)
+        self.db, self.g, self.user = db, guild_id, user
+        self.pet_id, self.level, self.value = pet_id, level, value
+        self.done = False
+        self.message: discord.Message | None = None
+        name, emoji, rarity = PETS[pet_id]
+        text = (f"## Sell a pet?\n{emoji} **{name}** (level {level}, {RARITIES[rarity][1]} {rarity})\n"
+                f"You'll get **{fmt(value, guild_id)}** for one copy. This can't be undone.")
+        sell = discord.ui.Button(label=f"Sell for {fmt(value, guild_id)}", style=discord.ButtonStyle.danger)
+        cancel = discord.ui.Button(label="Keep it", style=discord.ButtonStyle.secondary)
+        sell.callback = self._sell
+        cancel.callback = self._cancel
+        self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), discord.ui.ActionRow(sell, cancel),
+                                           accent_colour=discord.Colour.red()))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("This sale is for someone else.", ephemeral=False)
+            return False
+        return True
+
+    async def _finish(self, interaction: discord.Interaction, text: str):
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(view=None)
+        await interaction.followup.send(text, ephemeral=False)
+
+    async def _sell(self, interaction: discord.Interaction):
+        if self.done:
+            return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        # check again: the pet may have been favourited or sold since the prompt
+        rows = [r for r in await self.db.pet_list(self.g, self.user.id) if r[0] == self.pet_id]
+        if not rows or self.pet_id in await self.db.user_favourites(self.g, self.user.id):
+            return await self._finish(interaction, "You can't sell that one any more.")
+        await self.db.pet_remove_one(self.g, self.user.id, self.pet_id)
+        await self.db.add(self.g, self.user.id, self.value)
+        name, emoji, _ = PETS[self.pet_id]
+        activity.other(self.g, f"💰 {self.user.mention} sold a level {self.level} {name} for {fmt(self.value, self.g)}")
+        await self._finish(interaction, f"💰 Sold {emoji} **{name}** for **{fmt(self.value, self.g)}**.")
+
+    async def _cancel(self, interaction: discord.Interaction):
+        if self.done:
+            return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        await self._finish(interaction, "👋 Kept it.")
+
+    async def on_timeout(self):
+        self.done = True
+        if self.message:
+            try:
+                await self.message.edit(view=None)
             except discord.HTTPException:
                 pass
 
@@ -158,7 +223,8 @@ class Pets(commands.Cog):
     @commands.hybrid_group(name="pet", description="Pet duels and the pet merchant")
     @commands.guild_only()
     async def pet(self, ctx: commands.Context):
-        await group_help(ctx)
+        # ,pet on its own shows your collection; subcommands (,pet add, ,pet duel...) are handled by discord.py
+        await ctx.invoke(self.pets)
 
     @pet.command(name="duel", description="Challenge a member to a duel between your pets for coins")
     @commands.guild_only()
@@ -167,10 +233,10 @@ class Pets(commands.Cog):
         db, g = self.bot.db, ctx.guild.id
         if await best_pet(db, g, ctx.author.id) is None:
             ctx.bot.cooldowns.reset(ctx)
-            return await ctx.send("You need a pet to pet duel. You can find one while exploring.", ephemeral=True)
+            return await ctx.send("You need a pet to pet duel. You can find one while exploring.", ephemeral=False)
         if not user.bot and await best_pet(db, g, user.id) is None:
             ctx.bot.cooldowns.reset(ctx)
-            return await ctx.send(f"**{user.display_name}** doesn't have a pet yet.", ephemeral=True)
+            return await ctx.send(f"**{user.display_name}** doesn't have a pet yet.", ephemeral=False)
         await start_challenge(self.bot, ctx, user, bet, PetDuelView, "🐾 **Pet Duel!**")
 
     @pet.command(name="merchant", description="Buy a rare, epic or legendary pet from the traveling merchant")
@@ -179,9 +245,91 @@ class Pets(commands.Cog):
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         left = await db.claim(g, uid, "last_merchant", self.bot.cooldowns.seconds(g, "pet merchant"))
         if left:
-            return await ctx.send(view=remind_card(ctx, f"The merchant has moved on. He'll be back in **{human_time(left)}**.", left), ephemeral=True)
-        view = MerchantView(db, g, ctx.author, roll_offers(), db.settings(g)["base_rate"])
+            return await ctx.send(view=remind_card(ctx, f"The merchant has moved on. He'll be back in **{human_time(left)}**.", left), ephemeral=False)
+        view = MerchantView(db, g, ctx.author, roll_offers(g), db.settings(g)["base_rate"])
         view.message = await ctx.send(view=view)
+
+    @pet.command(name="favourite", description="Favourite a pet you own. It can't be swapped out, and you're pinged when it appears")
+    @commands.guild_only()
+    @app_commands.describe(name="The pet's name")
+    async def pet_favourite(self, ctx: commands.Context, *, name: str):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        pid = find_pet(g, name)
+        if pid is None:
+            return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        if (await db.pet_collection(g, uid)).get(pid, 0) < 1:
+            return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)
+        on = await db.pet_favourite_toggle(g, uid, pid)
+        emoji, pname = PETS[pid][1], PETS[pid][0]
+        if on:
+            await ctx.send(f"⭐ {emoji} **{pname}** is a favourite now. It won't be swapped out, and you'll be pinged when one appears.", ephemeral=False)
+        else:
+            await ctx.send(f"{emoji} **{pname}** is no longer a favourite.", ephemeral=False)
+
+    @pet.command(name="sell", description="Sell one of your pets for coins (based on its rarity and level)")
+    @commands.guild_only()
+    @app_commands.describe(name="The pet to sell")
+    async def pet_sell(self, ctx: commands.Context, *, name: str):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        pid = find_pet(g, name)
+        if pid is None:
+            return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        rows = [r for r in await db.pet_list(g, uid) if r[0] == pid]
+        if not rows:
+            return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)
+        if pid in await db.user_favourites(g, uid):
+            return await ctx.send(f"**{PETS[pid][0]}** is a favourite. Unfavourite it with `{db.prefix(g)}pet favourite {PETS[pid][0]}` first.",
+                                  ephemeral=False)
+        _, _, level = rows[0]
+        value = pet_sell_value(db.settings(g)["base_rate"], pid, level, db.merchant_price(g, pid))
+        view = SellView(db, g, ctx.author, pid, level, value)
+        view.message = await ctx.send(view=view)
+
+    @pet.command(name="price", description="Admin: set what the pet merchant charges for a pet (or 'reset')")
+    @commands.guild_only()
+    @app_commands.describe(text="The pet's name, then the new price (or 'reset'), e.g. Dragon 5000")
+    async def pet_price(self, ctx: commands.Context, *, text: str):
+        g, db = ctx.guild.id, self.bot.db
+        name, _, price_text = text.strip().rpartition(" ")
+        pid = find_pet(g, name) if name else None
+        if pid is None:
+            return await ctx.send("Use `pet price <pet name> <price>` or `pet price <pet name> reset`.", ephemeral=False)
+        default = config.merchant_base_price(db.settings(g)["base_rate"], pid)
+        if price_text.lower() == "reset":
+            await db.pet_price_set(g, pid, None)
+            return await ctx.send(f"{PETS[pid][1]} **{PETS[pid][0]}** is back to the default price of "
+                                  f"{fmt(default, g)}.", ephemeral=False)
+        ok, value = parse_amount(price_text)
+        if not ok or value is None or value < 1:
+            return await ctx.send("The price has to be a whole number of at least 1 (2k and 1.5m work too).",
+                                  ephemeral=False)
+        await db.pet_price_set(g, pid, value)
+        await ctx.send(f"The merchant now charges {fmt(value, g)} for {PETS[pid][1]} **{PETS[pid][0]}** "
+                       f"(default {fmt(default, g)}).", ephemeral=False)
+
+    @commands.hybrid_command(description="Train a pet to earn coins: a common pet pays 60% of work, a legendary 100%")
+    @commands.guild_only()
+    @app_commands.describe(name="The pet to train (your strongest if you leave it out)")
+    async def train(self, ctx: commands.Context, *, name: str = ""):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        if name.strip():
+            pid = find_pet(g, name)
+            if pid is None or (await db.pet_collection(g, uid)).get(pid, 0) < 1:
+                return await ctx.send(f"You don't have a pet called **{name.strip()}**.", ephemeral=False)
+        else:
+            pid = await best_pet(db, g, uid)
+            if pid is None:
+                return await ctx.send("You don't have a pet to train yet. Find one while exploring or buy one "
+                                      "from the merchant.", ephemeral=False)
+        emoji, pname, rarity = PETS[pid][1], PETS[pid][0], PETS[pid][2]
+        base = db.settings(g)["base_rate"]
+        pay = max(1, round(random.randint(*work_range(base)) * TRAIN_FACTOR.get(rarity, 0.6)))
+        left = await db.claim(g, uid, "last_train", self.bot.cooldowns.seconds(g, "train"), pay)
+        if left:
+            return await ctx.send(view=remind_card(ctx, f"Your pets need a rest. Train again in **{human_time(left)}**.",
+                                                   left), ephemeral=False)
+        await ctx.send(f"🏋️ You trained your {emoji} **{pname}** ({RARITIES[rarity][1]} {rarity}) and earned "
+                       f"**{fmt(pay, g)}**.", ephemeral=False)
 
     @pet.command(name="xp", description="How pets level up: XP rates and what each level needs")
     @commands.guild_only()
@@ -215,11 +363,11 @@ class Pets(commands.Cog):
                            value="The new value")
     async def pet_xpset(self, ctx: commands.Context,
                         setting: Literal["gain", "win_multiplier", "cooldown", "level_base"], value: float):
-        if not ctx.author.guild_permissions.manage_guild:
-            return await ctx.send("You need the Manage Server permission to change pet XP.", ephemeral=True)
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to change pet XP.", ephemeral=False)
         lo, hi = PET_XP_LIMITS[setting]
         if not lo <= value <= hi:
-            return await ctx.send(f"`{setting}` has to be between {lo:g} and {hi:g}.", ephemeral=True)
+            return await ctx.send(f"`{setting}` has to be between {lo:g} and {hi:g}.", ephemeral=False)
         await self.bot.db.set_pet_xp_setting(ctx.guild.id, setting, value)
         await ctx.send(f"Pet XP `{setting}` is now **{value:g}**. Use `pet xp` to see how it adds up.")
 
@@ -232,7 +380,7 @@ class Pets(commands.Cog):
         left = await db.claim(g, uid, "last_adventure", self.bot.cooldowns.seconds(g, "adventure"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're still recovering from your last adventure. Try again in "
-                                  f"**{human_time(left)}**.", left), ephemeral=True)
+                                  f"**{human_time(left)}**.", left), ephemeral=False)
         place = random.choice(["a dark forest", "an abandoned mine", "a sunken ship", "a mountain pass",
                                "a hidden cave", "a ruined castle"])
         await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!")
@@ -242,74 +390,74 @@ class Pets(commands.Cog):
     @app_commands.describe(rarity="The rarity it's found in", emoji="The pet's emoji", name="The pet's name")
     async def pet_add(self, ctx: commands.Context, rarity: RarityName, emoji: str, *, name: str):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to make pets.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to make pets.", ephemeral=False)
         g, name, emoji = ctx.guild.id, name.strip(), emoji.strip()
         if not 1 <= len(name) <= 32 or not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
-            return await ctx.send("The name must be 1-32 characters and the emoji 1-16 characters with no spaces.", ephemeral=True)
+            return await ctx.send("The name must be 1-32 characters and the emoji 1-16 characters with no spaces.", ephemeral=False)
         if find_pet(g, name) or len(custom_pets_of(g)) >= MAX_CUSTOM_PETS:
-            return await ctx.send("That name is taken, or the server already has 20 custom pets.", ephemeral=True)
+            return await ctx.send(f"That name is taken, or the server already has {MAX_CUSTOM_PETS} custom pets.", ephemeral=False)
         pid = new_pet_id(g, name)
         PETS[pid] = (name, emoji, rarity)
         await self.bot.db.custom_pet_save(g, pid, name, emoji, rarity)
-        await ctx.send(f"Added {emoji} **{name}** as a {rarity} pet. It can now be found while exploring.", ephemeral=True)
+        await ctx.send(f"Added {emoji} **{name}** as a {rarity} pet. It can now be found while exploring.", ephemeral=False)
 
     @pet.command(name="remove", description="Admin: delete a custom pet (anyone who owns it loses it)")
     @commands.guild_only()
     @app_commands.describe(name="The custom pet's name")
     async def pet_remove(self, ctx: commands.Context, *, name: str):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to remove pets.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to remove pets.", ephemeral=False)
         g = ctx.guild.id
         pid = find_custom(g, name)
         if pid is None:
-            return await ctx.send("There's no custom pet with that name.", ephemeral=True)
+            return await ctx.send("There's no custom pet with that name.", ephemeral=False)
         pname = PETS.pop(pid)[0]
         await self.bot.db.custom_pet_delete(g, pid)
-        await ctx.send(f"Removed **{pname}**. Anyone who owned one has lost it.", ephemeral=True)
+        await ctx.send(f"Removed **{pname}**. Anyone who owned one has lost it.", ephemeral=False)
 
     @pet.command(name="move", description="Admin: move a custom pet to a different rarity")
     @commands.guild_only()
     @app_commands.describe(rarity="The new rarity", name="The custom pet's name")
     async def pet_move(self, ctx: commands.Context, rarity: RarityName, *, name: str):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to move pets.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to move pets.", ephemeral=False)
         g = ctx.guild.id
         pid = find_custom(g, name)
         if pid is None:
-            return await ctx.send("There's no custom pet with that name.", ephemeral=True)
+            return await ctx.send("There's no custom pet with that name.", ephemeral=False)
         pname, emoji, _ = PETS[pid]
         PETS[pid] = (pname, emoji, rarity)
         await self.bot.db.custom_pet_save(g, pid, pname, emoji, rarity)
-        await ctx.send(f"{emoji} **{pname}** is now a {rarity} pet.", ephemeral=True)
+        await ctx.send(f"{emoji} **{pname}** is now a {rarity} pet.", ephemeral=False)
 
     @pet.command(name="give", description="Admin: give a member a pet (built-in or custom)")
     @commands.guild_only()
     @app_commands.describe(user="The member to give it to", name="The pet's name")
     async def pet_give(self, ctx: commands.Context, user: discord.Member, *, name: str):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to give pets.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to give pets.", ephemeral=False)
         g = ctx.guild.id
         pid = find_pet(g, name)
         if pid is None or user.bot:
-            return await ctx.send("I couldn't find that pet, or that member is a bot.", ephemeral=True)
+            return await ctx.send("I couldn't find that pet, or that member is a bot.", ephemeral=False)
         await self.bot.db.pet_add(g, user.id, pid)   # admins can give past the limit
-        await ctx.send(f"Gave {user.display_name} a {PETS[pid][1]} **{PETS[pid][0]}**.", ephemeral=True)
+        await ctx.send(f"Gave {user.display_name} a {PETS[pid][1]} **{PETS[pid][0]}**.", ephemeral=False)
 
     @pet.command(name="spawn", description="Admin: make a wild pet appear in this channel right now")
     @commands.guild_only()
     @app_commands.describe(rarity="Force this rarity (leave empty for a normal spawn roll)")
     async def pet_spawn(self, ctx: commands.Context, rarity: Optional[RarityName] = None):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to spawn pets.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to spawn pets.", ephemeral=False)
         spawns = self.bot.get_cog("Spawns")
         if spawns is None:
-            return await ctx.send("The spawn system isn't loaded.", ephemeral=True)
+            return await ctx.send("The spawn system isn't loaded.", ephemeral=False)
         if ctx.channel.id in spawns.live:
             return await ctx.send("A wild pet is already waiting in this channel. Let it be fought or wait for it to wander off.",
-                                  ephemeral=True)
+                                  ephemeral=False)
         if await spawns.spawn(ctx.channel, rarity) is None:
-            return await ctx.send("No pet could spawn. Check that the server has a pet of that rarity.", ephemeral=True)
-        await ctx.send("Spawned.", ephemeral=True)
+            return await ctx.send("No pet could spawn. Check that the server has a pet of that rarity.", ephemeral=False)
+        await ctx.send("Spawned.", ephemeral=False)
 
     @commands.hybrid_command(description="List every pet you can find and which ones you have")
     @commands.guild_only()

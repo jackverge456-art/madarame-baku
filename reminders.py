@@ -30,16 +30,16 @@ class RemindCard(discord.ui.LayoutView):
 
     async def _remind(self, interaction: discord.Interaction):
         if interaction.user.id != self.user_id:
-            return await interaction.response.send_message("That cooldown isn't yours.", ephemeral=True)
+            return await interaction.response.send_message("That cooldown isn't yours.", ephemeral=False)
         self.button.disabled = True
         await interaction.response.edit_message(view=self)
         db = self.bot.db
         if await db.reminder_exists(self.guild_id, self.user_id, self.command):
-            return await interaction.followup.send(f"You already have a reminder for `{self.command}`.", ephemeral=True)
+            return await interaction.followup.send(f"You already have a reminder for `{self.command}`.", ephemeral=False)
         due = time.time() + self.seconds
         rid = await db.reminder_add(self.guild_id, self.channel_id, self.user_id, self.command, due)
         schedule(self.bot, rid, self.guild_id, self.channel_id, self.user_id, self.command, due)
-        await interaction.followup.send(f"⏰ I'll ping you when `{self.command}` is ready.", ephemeral=True)
+        await interaction.followup.send(f"⏰ I'll ping you when `{self.command}` is ready.", ephemeral=False)
 
 
 def cooldown_card(bot, guild_id: int, channel_id: int, user_id: int, command: str, seconds: float,

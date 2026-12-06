@@ -110,7 +110,7 @@ class StoreView(discord.ui.LayoutView):
     def buy_callback(self, key: str):
         async def callback(interaction: discord.Interaction):
             _, text = await self.cog.purchase(interaction.guild, interaction.user, key)
-            await interaction.response.send_message(text, ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await interaction.response.send_message(text, ephemeral=False, allowed_mentions=NO_MENTIONS)
         return callback
 
     def page_callback(self, step: int):
@@ -122,7 +122,7 @@ class StoreView(discord.ui.LayoutView):
 
 
 class Shop(commands.Cog):
-    """Members spend coins on roles and items. Admins (Manage Roles) stock the shop."""
+    """Members spend coins on roles and items. Admins stock the shop."""
 
     def __init__(self, bot):
         self.bot = bot
@@ -213,7 +213,7 @@ class Shop(commands.Cog):
     async def do_buy(self, ctx: commands.Context, text: str):
         key = await self.resolve(ctx.guild, text)
         if key is None:
-            return await ctx.send("That isn't in the shop. Check the shop command for what's for sale.", ephemeral=True)
+            return await ctx.send("That isn't in the shop. Check the shop command for what's for sale.", ephemeral=False)
         ok, msg = await self.purchase(ctx.guild, ctx.author, key)
         await ctx.send(msg, ephemeral=not ok, allowed_mentions=NO_MENTIONS)
 
@@ -238,7 +238,7 @@ class Shop(commands.Cog):
         key = await self.resolve(ctx.guild, name)
         entry = next((e for e in await self.entries(ctx.guild) if e["key"] == key), None)
         if entry is None:
-            return await ctx.send("I couldn't find that item or role in the shop.", ephemeral=True)
+            return await ctx.send("I couldn't find that item or role in the shop.", ephemeral=False)
         owned = ""
         if key.startswith("item:"):
             kind = SHOP_ITEMS[key[5:]][2]
@@ -256,22 +256,22 @@ class Shop(commands.Cog):
     @app_commands.describe(price="New price, e.g. 5000 or 2k. Type reset to go back to the default",
                            item="The item (pick from the list)")
     async def shop_price(self, ctx: commands.Context, price: str, *, item: str):
-        if not ctx.author.guild_permissions.manage_roles:
-            return await ctx.send("You need the Manage Roles permission to change shop prices.", ephemeral=True)
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to change shop prices.", ephemeral=False)
         g = ctx.guild.id
         ident = find_item(item)
         if ident is None:
-            return await ctx.send("I couldn't find that item. Pick one from the list.", ephemeral=True)
+            return await ctx.send("I couldn't find that item. Pick one from the list.", ephemeral=False)
         name, emoji = SHOP_ITEMS[ident][0], SHOP_ITEMS[ident][1]
         if price.strip().lower() == "reset":
             await self.bot.db.item_price_reset(g, ident)
             return await ctx.send(f"{emoji} **{name}** is back to its default price of "
-                                  f"{fmt(self.price_of(g, ident), g)}.", ephemeral=True)
+                                  f"{fmt(self.price_of(g, ident), g)}.", ephemeral=False)
         ok, value = parse_amount(price)
         if not ok or value is None:
-            return await ctx.send("The price must be a number like 5000 or 2k, or reset.", ephemeral=True)
+            return await ctx.send("The price must be a number like 5000 or 2k, or reset.", ephemeral=False)
         await self.bot.db.item_price_set(g, ident, value)
-        await ctx.send(f"{emoji} **{name}** now costs {fmt(value, g)}.", ephemeral=True)
+        await ctx.send(f"{emoji} **{name}** now costs {fmt(value, g)}.", ephemeral=False)
 
     async def item_autocomplete(self, interaction: discord.Interaction, current: str):
         return [app_commands.Choice(name=f"{v[0]} ({self.price_of(interaction.guild.id, k):,})", value=k)
@@ -282,22 +282,22 @@ class Shop(commands.Cog):
     @shop.command(name="add", description="Admin: add or reprice a role in the shop")
     @commands.guild_only()
     async def shop_add(self, ctx: commands.Context, role: discord.Role, price: commands.Range[int, 1, 10**12]):
-        if not ctx.author.guild_permissions.manage_roles:
-            return await ctx.send("You need Manage Roles for that.", ephemeral=True)
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need Administrator for that.", ephemeral=False)
         if role.is_default() or role.managed:
-            return await ctx.send("That role can't be sold.", ephemeral=True)
+            return await ctx.send("That role can't be sold.", ephemeral=False)
         await self.bot.db.shop_set(ctx.guild.id, role.id, price)
         await ctx.send(f"Added {role.mention} to the shop for {fmt(price, ctx.guild.id)}.",
-                       ephemeral=True, allowed_mentions=NO_MENTIONS)
+                       ephemeral=False, allowed_mentions=NO_MENTIONS)
 
     @shop.command(name="remove", description="Admin: remove a role from the shop")
     @commands.guild_only()
     async def shop_remove(self, ctx: commands.Context, role: discord.Role):
-        if not ctx.author.guild_permissions.manage_roles:
-            return await ctx.send("You need Manage Roles for that.", ephemeral=True)
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need Administrator for that.", ephemeral=False)
         removed = await self.bot.db.shop_remove(ctx.guild.id, role.id)
         msg = f"Removed **{role.name}** from the shop." if removed else "That role wasn't in the shop."
-        await ctx.send(msg, ephemeral=True)
+        await ctx.send(msg, ephemeral=False)
 
 
 async def setup(bot):

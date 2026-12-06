@@ -154,7 +154,7 @@ class BlackjackView(OwnedView):
     async def double(self, interaction: discord.Interaction, button: discord.ui.Button):
         h = self.hand
         if not await self.db.remove(self.guild_id, self.user.id, h["bet"]):
-            return await interaction.response.send_message("You can't afford to double down.", ephemeral=True)
+            return await interaction.response.send_message("You can't afford to double down.", ephemeral=False)
         h["bet"] *= 2
         h["doubled"] = True
         h["cards"].append(self.deck.pop())
@@ -165,7 +165,7 @@ class BlackjackView(OwnedView):
     async def split(self, interaction: discord.Interaction, button: discord.ui.Button):
         h = self.hand
         if not await self.db.remove(self.guild_id, self.user.id, h["bet"]):
-            return await interaction.response.send_message("You can't afford to split.", ephemeral=True)
+            return await interaction.response.send_message("You can't afford to split.", ephemeral=False)
         a, b = h["cards"]
         self.hands = [{"cards": [a, self.deck.pop()], "bet": h["bet"], "state": "play"},
                       {"cards": [b, self.deck.pop()], "bet": h["bet"], "state": "play"}]
@@ -366,7 +366,7 @@ class Games(commands.Cog):
         if await self.bot.db.remove(ctx.guild.id, ctx.author.id, bet):
             return True
         ctx.bot.cooldowns.reset(ctx)
-        await ctx.send(NO_FUNDS, ephemeral=True)
+        await ctx.send(NO_FUNDS, ephemeral=False)
         return False
 
     @commands.hybrid_command(description="Bet on a coin flip (2x payout)", aliases=["cf"])
@@ -472,7 +472,7 @@ class Games(commands.Cog):
                        number: Optional[commands.Range[int, 0, 36]] = None, solo: bool = False):
         if bet_on == "number" and number is None:
             return await ctx.send("Add the number (0-36) you're betting on, e.g. `roulette 100 number 17`.",
-                                  ephemeral=True)
+                                  ephemeral=False)
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
         if not await self.take_bet(ctx, bet):
             return
@@ -501,7 +501,7 @@ class Games(commands.Cog):
         if options:
             choices = [o.strip() for o in options.split(",") if o.strip()]
             if len(choices) < 2:
-                return await ctx.send("Give me at least two options separated by commas.", ephemeral=True)
+                return await ctx.send("Give me at least two options separated by commas.", ephemeral=False)
             pick = discord.utils.escape_markdown(random.choice(choices))
             return await ctx.send(embed=card(ctx.author, "🎲 Pick", f"**{pick}**", color=discord.Color.blurple()),
                                   allowed_mentions=discord.AllowedMentions.none())
@@ -509,11 +509,11 @@ class Games(commands.Cog):
         m = DICE_RE.match(dice)
         if not m:
             return await ctx.send("Use dice notation like `d20`, `2d6` or `3d8+2`, "
-                                  "or give options separated by commas.", ephemeral=True)
+                                  "or give options separated by commas.", ephemeral=False)
         count, sides = int(m.group(1) or 1), int(m.group(2))
         mod = int((m.group(3) or "0").replace(" ", ""))
         if not (1 <= count <= 20 and 2 <= sides <= 1000):
-            return await ctx.send("Roll 1-20 dice with 2-1000 sides each.", ephemeral=True)
+            return await ctx.send("Roll 1-20 dice with 2-1000 sides each.", ephemeral=False)
         rolls = [random.randint(1, sides) for _ in range(count)]
         total = sum(rolls) + mod
         mod_text = f"{mod:+d}" if mod else ""

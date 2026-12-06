@@ -40,7 +40,7 @@ class OwnedView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
-            await interaction.response.send_message("This isn't your game.", ephemeral=True)
+            await interaction.response.send_message("This isn't your game.", ephemeral=False)
             return False
         self.touch()        # a move restarts the idle timer
         return True
@@ -118,7 +118,7 @@ async def take_bet(bot, ctx, amount: int) -> bool:
     if await bot.db.remove(ctx.guild.id, ctx.author.id, amount):
         return True
     ctx.bot.cooldowns.reset(ctx)
-    await ctx.send(NO_FUNDS, ephemeral=True)
+    await ctx.send(NO_FUNDS, ephemeral=False)
     return False
 
 

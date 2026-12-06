@@ -7,7 +7,7 @@ from discord.ext import commands
 from casino_logic import payout
 from config import (MAX_BET, PETS, RACE_BET_SECONDS, RACE_LOBBY_SECONDS, RACE_WIN_PURSE_MULT, RARITIES, fmt)
 from race_logic import LANES, TRACK, fill_lineup, finishing_order, multipliers, race_frames, win_chances
-from utils import NO_FUNDS, award_pet_xp, best_pet_level, game_cooldown, parse_amount
+from utils import NO_FUNDS, award_pet_xp, best_pet_level, game_cooldown, parse_amount, resolve_amount
 
 DIGITS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -43,13 +43,13 @@ class LobbyView(discord.ui.View):
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in self.joined:
-            return await interaction.response.send_message("You're already in this race.", ephemeral=True)
+            return await interaction.response.send_message("You're already in this race.", ephemeral=False)
         if len(self.joined) >= LANES:
-            return await interaction.response.send_message("The race is full.", ephemeral=True)
+            return await interaction.response.send_message("The race is full.", ephemeral=False)
         best = await best_pet_level(self.db, self.g, uid)
         if best is None:
             return await interaction.response.send_message(
-                "You need a pet to race. You can still bet once the race opens.", ephemeral=True)
+                "You need a pet to race. You can still bet once the race opens.", ephemeral=False)
         self.joined[uid] = (best[0], interaction.user.display_name, best[1])
         await interaction.response.edit_message(embed=self.embed())
         if len(self.joined) >= LANES:
@@ -58,7 +58,7 @@ class LobbyView(discord.ui.View):
     @discord.ui.button(label="Start now", style=discord.ButtonStyle.primary)
     async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
-            return await interaction.response.send_message("Only the host can start the race early.", ephemeral=True)
+            return await interaction.response.send_message("Only the host can start the race early.", ephemeral=False)
         await interaction.response.defer()
         self.stop()
 
@@ -75,7 +75,7 @@ class RunnerSelect(discord.ui.Select):
 
 
 class AmountModal(discord.ui.Modal):
-    amount = discord.ui.TextInput(label="Bet amount", placeholder="500, 2k or all", max_length=12)
+    amount = discord.ui.TextInput(label="Bet amount", placeholder="500, 2k, half or all", max_length=12)
 
     def __init__(self, race: "BetView", lane: int):
         super().__init__(title=f"Bet on lane {lane + 1}")
@@ -84,26 +84,26 @@ class AmountModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         r, uid = self.race, interaction.user.id
         if not r.open:
-            return await interaction.response.send_message("Betting is closed.", ephemeral=True)
+            return await interaction.response.send_message("Betting is closed.", ephemeral=False)
         if uid in r.bets:
-            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=True)
-        ok, value = parse_amount(self.amount.value)
+            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=False)
+        ok, value = await resolve_amount(r.db, r.g, uid, self.amount.value)
         if not ok:
-            return await interaction.response.send_message("Enter a bet like `500`, `2k` or `all`.", ephemeral=True)
+            return await interaction.response.send_message("Enter a bet like `500`, `2k`, `half` or `all`.", ephemeral=False)
         if value is None:
             value = await r.db.balance(r.g, uid)
             if value < 1:
-                return await interaction.response.send_message("You don't have any cash to bet.", ephemeral=True)
+                return await interaction.response.send_message("You don't have any cash to bet.", ephemeral=False)
         elif value > r.db.bet_limit(r.g, "race"):
             return await interaction.response.send_message(
-                f"The maximum bet is {r.db.bet_limit(r.g, 'race'):,}. Use `all` to bet everything.", ephemeral=True)
+                f"The maximum bet is {r.db.bet_limit(r.g, 'race'):,}. Use `all` to bet everything.", ephemeral=False)
         if not await r.db.remove(r.g, uid, value):
-            return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
+            return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
         r.bets[uid] = (self.lane, value)
         pet_id, _, level = r.lineup[self.lane]
         await interaction.response.send_message(
             f"Bet {fmt(value, r.g)} on {pet_label(pet_id, level)}. It pays {fmt(payout(value, r.mults[self.lane]), r.g)} "
-            f"if it wins.", ephemeral=True)
+            f"if it wins.", ephemeral=False)
         if r.message:
             await r.message.edit(embed=r.embed())
 
@@ -136,10 +136,10 @@ class BetView(discord.ui.View):
     @discord.ui.button(label="Place bet", emoji="💰", style=discord.ButtonStyle.success)
     async def place(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id in self.bets:
-            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=True)
+            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=False)
         picker = discord.ui.View(timeout=60)
         picker.add_item(RunnerSelect(self))
-        await interaction.response.send_message("Pick the pet you think will win:", view=picker, ephemeral=True)
+        await interaction.response.send_message("Pick the pet you think will win:", view=picker, ephemeral=False)
 
 
 class Race(commands.Cog):
@@ -165,7 +165,7 @@ class Race(commands.Cog):
     async def race(self, ctx: commands.Context):
         if ctx.channel.id in self.active:
             ctx.bot.cooldowns.reset(ctx)
-            return await ctx.send("A race is already running in this channel.", ephemeral=True)
+            return await ctx.send("A race is already running in this channel.", ephemeral=False)
         self.active.add(ctx.channel.id)
         try:
             await self.run(ctx)

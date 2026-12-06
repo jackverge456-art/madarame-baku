@@ -277,7 +277,7 @@ class WarView(OwnedView):
     @discord.ui.button(label="Go to war", style=discord.ButtonStyle.danger)
     async def war(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self.db.remove(self.g, self.user.id, self.bet):
-            return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
+            return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
         self.done = True
         self.stop()
         for _ in range(3):
@@ -327,7 +327,7 @@ class RedDogView(OwnedView):
         stake = self.bet
         if raised:
             if not await self.db.remove(self.g, self.user.id, self.bet):
-                return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
+                return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
             stake = self.bet * 2
         await self.resolve(interaction, stake)
 

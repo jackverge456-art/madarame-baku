@@ -11,9 +11,19 @@ MAX_BET = 100_000
 # Each server can change it with /rate change. Defaults below give the same rewards as before.
 BASE_RATE = 100
 DAILY_MULTIPLIER = 5                                  # daily = base x 5 (500 at base 100)
-WORK_MIN_MULTIPLIER, WORK_MAX_MULTIPLIER = 0.5, 2.0   # work = base x 0.5 to 2 (50-200 at base 100)
+WORK_MIN_MULTIPLIER, WORK_MAX_MULTIPLIER = 1.75, 2.0   # work = base x 1.75 to 2 (175-200 at base 100)
 DAILY_COOLDOWN = 24 * 60 * 60
 WORK_COOLDOWN = 60 * 60
+# fish, dig and hunt: earn like work, each with its own cooldown and pay range (multiples of the base rate)
+FISH_COOLDOWN = 45 * 60
+DIG_COOLDOWN = 75 * 60
+HUNT_COOLDOWN = 90 * 60
+FISH_MULT = (1.225, 1.4)
+DIG_MULT = (1.75, 2.0)
+HUNT_MULT = (0.3, 2.5)
+# train (pets cog): work pay times this, by the pet's rarity. A common pet trains for 60%, a legendary for 100%.
+TRAIN_COOLDOWN = 60 * 60
+TRAIN_FACTOR = {"Common": 0.6, "Uncommon": 0.7, "Rare": 0.8, "Epic": 0.9, "Legendary": 1.0}
 
 # /crime: like /work but riskier and better paid (rewards and fines are multiples of the base rate)
 CRIME_COOLDOWN = 60 * 60
@@ -21,9 +31,11 @@ CRIME_SUCCESS_CHANCE = 0.50
 CRIME_REWARD_MULT = (3.0, 8.0)
 CRIME_FINE_MULT = (1.5, 3.0)
 
-# Fines and damages you can't cover in cash go on your account as debt at this multiple of the fine.
-# Clear debt with ,repay. Crime and rob fines are never skipped: a broke player goes into debt instead.
+# Fines are taken from a member's cash and bank. Whatever they can't cover goes on their debt at this multiple of the
+# shortfall, and is repaid automatically from their future earnings.
 DEBT_MULT = 1.5
+# Failing a crime puts this much less debt on you (70% less) than the full DEBT_MULT would.
+CRIME_DEBT_REDUCTION = 0.70
 
 # /adventure: no pet needed. Pays 1.8x what /work pays, and waits twice as long between trips
 ADVENTURE_COOLDOWN = 2 * WORK_COOLDOWN
@@ -80,11 +92,17 @@ def item_price(item_id: str, base: int) -> int:
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
 RESTRICTED_COMMANDS = {
-    "set": "Manage Server", "maximum": "Manage Server", "add": "Manage Server", "remove": "Manage Server",
-    "economy": "Manage Server", "clean": "Manage Server", "reset": "Manage Server",
-    "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "prefix set": "Administrator", "rate change": "Manage Server", "income": "Manage Server", "log": "Manage Server",
-    "money audit": "Manage Server", "forcequit": "Manage Server", "shop add": "Manage Roles", "shop remove": "Manage Roles", "shop price": "Manage Roles", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Manage Server", "pet spawn": "Administrator",
+    "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
+    "economy": "Administrator", "clean": "Administrator", "reset": "Administrator",
+    "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
+    "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
 }
+
+
+# Extra roles allowed to use a command that normally needs Administrator: (guild id, command) -> role ids.
+# Filled from the database; set with ,permit add.
+COMMAND_GRANTS: dict[tuple[int, str], set[int]] = {}
+GRANTABLE_COMMANDS = ("forcequit",)
 
 
 def required_permission(command_name: str) -> str | None:
@@ -109,6 +127,16 @@ PET_DUEL_STATS = {"Common": (60, 0, 0), "Uncommon": (65, 1, 1), "Rare": (70, 2, 
 # /pet merchant: 3 random Rare+ pets for sale. Price = base rate x multiple. Tier odds match the exploration find rates.
 MERCHANT_COOLDOWN = 36 * 60 * 60
 MERCHANT_OFFERS = 3
+# The merchant that roams into channels (like wild pets) has a bigger stock, and its odds for higher tiers are a
+# little better than the ,pet merchant's. MERCHANT_SPAWN_SHARE is how often a spawn is the merchant instead of a pet.
+NATURAL_MERCHANT_OFFERS = 6
+NATURAL_MERCHANT_SECONDS = 15 * 60     # the roaming merchant stays this long
+NATURAL_MERCHANT_TIER_BOOST = {"Rare": 1.1, "Epic": 1.25, "Legendary": 1.25}
+MERCHANT_SPAWN_SHARE = 0.25
+# The eternal merchant: one designated channel, a fresh stock of this many pets every day (UTC) at twice the price.
+ETERNAL_MERCHANT_OFFERS = 3
+ETERNAL_MERCHANT_PRICE_MULT = 2
+ETERNAL_CHECK_SECONDS = 600
 MERCHANT_PRICE_MULT = {"Rare": 15, "Epic": 50, "Legendary": 75}
 
 # Default per-user cooldowns in seconds. Admins can change any command's cooldown per server with /cooldown set.
@@ -132,6 +160,9 @@ def work_range(base: int) -> tuple[int, int]:
 # You must duel the wild pet and win to catch it. Set to 1 while testing, then back down.
 # Pets a member can hold at once (duplicates count). Shop items of kind "pet_slot" add to this.
 PET_LIMIT = 3
+# Chat money: members earn this much for a message, once per cooldown (set with ,chatmoney set; 0 turns it off).
+CHAT_MONEY_AMOUNT = 5
+CHAT_MONEY_COOLDOWN = 60
 EXPLORE_PET_CHANCE = 0.20
 # Wild pets are this much stronger (health, attack and armour) than the same rarity in a pet duel.
 WILD_PET_BOOST = 1.25
@@ -218,7 +249,7 @@ PETS = {
 }
 
 # Custom pets are made by admins with /pet add. Their ids look like c<server id>:<name>, so they only belong to that server.
-MAX_CUSTOM_PETS = 20
+MAX_CUSTOM_PETS = 100
 
 
 def custom_guild(pet_id: str) -> int | None:
@@ -226,6 +257,28 @@ def custom_guild(pet_id: str) -> int | None:
     if pet_id.startswith("c") and ":" in pet_id:
         return int(pet_id[1:].split(":", 1)[0])
     return None
+
+
+# Selling a pet (pet sell): PET_SELL_RATE of its merchant price, plus PET_SELL_LEVEL_BONUS for every level above 1.
+# The merchant only sells Rare, Epic and Legendary, so Common and Uncommon use these multiples of the base rate instead.
+PET_SELL_RATE = 0.20
+PET_SELL_LEVEL_BONUS = 0.05
+PET_SELL_LOW_MULT = {"Common": 1, "Uncommon": 3}
+
+
+def merchant_base_price(base_rate: int, pet_id: str) -> int:
+    """The default merchant price for a pet (admins can change it with ,pet price)."""
+    rarity = PETS[pet_id][2]
+    mult = MERCHANT_PRICE_MULT.get(rarity, PET_SELL_LOW_MULT.get(rarity, 1))
+    return max(1, round(base_rate * mult))
+
+
+def pet_sell_value(base_rate: int, pet_id: str, level: int, merchant_price: int | None = None) -> int:
+    """What a pet sells for: 20% of its merchant price, plus 5% for every level above 1."""
+    if merchant_price is None:
+        merchant_price = merchant_base_price(base_rate, pet_id)
+    bonus = 1 + PET_SELL_LEVEL_BONUS * (max(level, 1) - 1)
+    return max(1, round(merchant_price * PET_SELL_RATE * bonus))
 
 
 def pets_for(guild_id: int) -> dict:
@@ -268,6 +321,7 @@ NO_COOLDOWN = {"quit", "forcequit"}      # leaving a game is never rate limited 
 COMMAND_COOLDOWNS = {
     "daily": DAILY_COOLDOWN, "work": WORK_COOLDOWN, "crime": CRIME_COOLDOWN, "rob": ROB_COOLDOWN,
     "adventure": ADVENTURE_COOLDOWN, "pet merchant": MERCHANT_COOLDOWN, "exploration": WORK_COOLDOWN,
+    "fish": FISH_COOLDOWN, "dig": DIG_COOLDOWN, "hunt": HUNT_COOLDOWN, "train": TRAIN_COOLDOWN,
 }
 
 

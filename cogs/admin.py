@@ -7,7 +7,7 @@ from discord.ext import commands
 from config import fmt
 from utils import Amount, group_help
 
-NO_PERM = "You need the Manage Server permission to use that."
+NO_PERM = "You need the Administrator permission to use that."
 NO_MENTIONS = discord.AllowedMentions.none()
 Account = Optional[Literal["cash", "bank"]]
 
@@ -20,7 +20,7 @@ class ConfirmView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
-            await interaction.response.send_message("This isn't for you.", ephemeral=True)
+            await interaction.response.send_message("This isn't for you.", ephemeral=False)
             return False
         return True
 
@@ -41,23 +41,23 @@ def limit_text(value: Optional[int], g: int) -> str:
 
 
 class Admin(commands.Cog):
-    """Server-management commands. Everything here needs Manage Server (reset economy needs Administrator)."""
+    """Server-management commands. Everything here needs Administrator."""
 
     def __init__(self, bot):
         self.bot = bot
 
     async def check(self, ctx: commands.Context, admin_only: bool = False) -> bool:
         perms = ctx.author.guild_permissions
-        ok = perms.administrator if admin_only else (perms.administrator or perms.manage_guild)
+        ok = perms.administrator if admin_only else (perms.administrator)
         if not ok:
             msg = "You need the Administrator permission to use that." if admin_only else NO_PERM
-            await ctx.send(msg, ephemeral=True)
+            await ctx.send(msg, ephemeral=False)
         return ok
 
     async def confirm(self, ctx: commands.Context, text: str):
         """Returns (confirmed, message). The message can be edited with the final result."""
         view = ConfirmView(ctx.author)
-        msg = await ctx.send(text, view=view, ephemeral=True)
+        msg = await ctx.send(text, view=view, ephemeral=False)
         await view.wait()
         if not view.confirmed:
             await msg.edit(content="Cancelled.", view=None)
@@ -67,7 +67,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="set", description="Change server settings")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def set_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -100,7 +100,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="maximum", description="Balance limits")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def maximum_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -158,7 +158,7 @@ class Admin(commands.Cog):
             return
         name = self.bettable_command(game)
         if name is None:
-            return await ctx.send(f"`{game}` isn't a game with a bet. Start typing its name to see the list.", ephemeral=True)
+            return await ctx.send(f"`{game}` isn't a game with a bet. Start typing its name to see the list.", ephemeral=False)
         db, g = self.bot.db, ctx.guild.id
         if amount is not None:
             await db.game_bet_set(g, name, amount or None)
@@ -179,7 +179,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="add", description="Add money")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def add_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -190,7 +190,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="remove", description="Remove money")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def remove_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -204,7 +204,7 @@ class Admin(commands.Cog):
         if not await self.check(ctx):
             return
         if user.bot:
-            return await ctx.send("Bots don't have accounts.", ephemeral=True)
+            return await ctx.send("Bots don't have accounts.", ephemeral=False)
         g, acct = ctx.guild.id, account or "cash"
         applied = abs(await self.bot.db.adjust(g, user.id, sign * amount, acct))
         verb, prep = ("Added", "to") if sign > 0 else ("Removed", "from")
@@ -251,7 +251,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="economy", description="Economy tools")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def economy_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -279,7 +279,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="clean", description="Clean up data")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def clean_group(self, ctx: commands.Context):
         await group_help(ctx)
 
@@ -293,11 +293,11 @@ class Admin(commands.Cog):
         if guild.member_count and len(guild.members) < guild.member_count * 0.9:
             return await ctx.send(
                 "I can't see the full member list right now. Make sure the **Server Members Intent** is "
-                "enabled for the bot in the Developer Portal, then try again in a minute.", ephemeral=True
+                "enabled for the bot in the Developer Portal, then try again in a minute.", ephemeral=False
             )
         left = [uid for uid in await self.bot.db.all_user_ids(g) if guild.get_member(uid) is None]
         if not left:
-            return await ctx.send("Nobody on the leaderboard has left.", ephemeral=True)
+            return await ctx.send("Nobody on the leaderboard has left.", ephemeral=False)
         confirmed, msg = await self.confirm(
             ctx, f"Remove **{len(left)}** account(s) of members who left? Their money is deleted."
         )
@@ -310,7 +310,7 @@ class Admin(commands.Cog):
 
     @commands.hybrid_group(name="reset", description="Reset balances")
     @commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     async def reset_group(self, ctx: commands.Context):
         await group_help(ctx)
 

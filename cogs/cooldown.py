@@ -15,7 +15,7 @@ class Cooldown(commands.Cog):
     async def check(self, ctx: commands.Context) -> bool:
         if ctx.author.guild_permissions.administrator:
             return True
-        await ctx.send("You need the Administrator permission to manage cooldowns.", ephemeral=True)
+        await ctx.send("You need the Administrator permission to manage cooldowns.", ephemeral=False)
         return False
 
     def resolve(self, text: str, prefix: str = config.PREFIX) -> commands.Command | None:
@@ -39,10 +39,10 @@ class Cooldown(commands.Cog):
             cmd = self.resolve(alias, p) if alias else None
         if cmd is None:
             await ctx.send(f"I couldn't find a command called `{text.strip()}`. Use the exact name, e.g. `work` or "
-                           f"`slot machine`.", ephemeral=True)
+                           f"`slot machine`.", ephemeral=False)
         elif not trackable(cmd):
             await ctx.send(f"`{cmd.qualified_name}` can't have a cooldown. Pick a command under it instead.",
-                           ephemeral=True)
+                           ephemeral=False)
         else:
             return cmd
         return None
@@ -65,7 +65,7 @@ class Cooldown(commands.Cog):
             f"`{p}cooldown all <duration>`: the same cooldown for every command (not work, exploration, daily, crime, rob, adventure, pet merchant)\n"
             f"`{p}cooldown reset <command>`: back to the default (`all` resets everything)\n"
             f"`{p}cooldown list`: every command's cooldown",
-            ephemeral=True,
+            ephemeral=False,
         )
 
     @cooldown.command(name="set", description="Set the cooldown for a command")
@@ -80,12 +80,12 @@ class Cooldown(commands.Cog):
         secs = parse_duration(duration)
         if secs is None:
             return await ctx.send("Use a duration like `30s`, `5m`, `1h30m` or `2d` (or `0` for no cooldown).",
-                                  ephemeral=True)
+                                  ephemeral=False)
         if secs > MAX_COOLDOWN:
-            return await ctx.send("The longest cooldown is 30 days.", ephemeral=True)
+            return await ctx.send("The longest cooldown is 30 days.", ephemeral=False)
         await self.bot.db.cooldown_set(ctx.guild.id, cmd.qualified_name, secs)
         shown = "no cooldown" if secs == 0 else f"**{fmt_duration(secs)}**"
-        await ctx.send(f"`{cmd.qualified_name}` now has {shown}.", ephemeral=True)
+        await ctx.send(f"`{cmd.qualified_name}` now has {shown}.", ephemeral=False)
 
     @cooldown_set.autocomplete("command")
     async def set_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -99,15 +99,15 @@ class Cooldown(commands.Cog):
         secs = parse_duration(duration)
         if secs is None:
             return await ctx.send("Use a duration like `30s`, `5m`, `1h30m` or `2d` (or `0` for no cooldown).",
-                                  ephemeral=True)
+                                  ephemeral=False)
         if secs > MAX_COOLDOWN:
-            return await ctx.send("The longest cooldown is 30 days.", ephemeral=True)
+            return await ctx.send("The longest cooldown is 30 days.", ephemeral=False)
         names = [c.qualified_name for c in self.bot.walk_commands()
                  if trackable(c) and c.qualified_name not in config.COMMAND_COOLDOWNS]
         await self.bot.db.cooldown_set_many(ctx.guild.id, {n: secs for n in names})
         shown = "no cooldown" if secs == 0 else f"**{fmt_duration(secs)}**"
         left = ", ".join(f"`{n}`" for n in config.COMMAND_COOLDOWNS)
-        await ctx.send(f"{len(names)} commands now have {shown}. Left alone: {left}.", ephemeral=True)
+        await ctx.send(f"{len(names)} commands now have {shown}. Left alone: {left}.", ephemeral=False)
 
     @cooldown.command(name="reset", description="Put a command's cooldown back to the default")
     @app_commands.describe(command="The command, e.g. work or slot machine")
@@ -116,13 +116,13 @@ class Cooldown(commands.Cog):
             return
         if command.strip().lower() == "all":
             await self.bot.db.cooldown_clear(ctx.guild.id)
-            return await ctx.send("Every cooldown is back to its default.", ephemeral=True)
+            return await ctx.send("Every cooldown is back to its default.", ephemeral=False)
         cmd = await self.find(ctx, command)
         if cmd is None:
             return
         await self.bot.db.cooldown_remove(ctx.guild.id, cmd.qualified_name)
         await ctx.send(f"`{cmd.qualified_name}` is back to the default: **{fmt_duration(self.bot.cooldowns.default(cmd))}**.",
-                       ephemeral=True)
+                       ephemeral=False)
 
     @cooldown_reset.autocomplete("command")
     async def reset_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -150,7 +150,7 @@ class Cooldown(commands.Cog):
                     break
                 value += line + "\n"
             embed.add_field(name=cog, value=value, inline=True)
-        await ctx.send(embed=embed, ephemeral=True)
+        await ctx.send(embed=embed, ephemeral=False)
 
 
 async def setup(bot):

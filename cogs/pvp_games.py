@@ -101,18 +101,18 @@ class OddEvenPlayView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in (self.p1.id, self.p2.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            await interaction.response.send_message("You're not in this match.", ephemeral=False)
             return False
         return True
 
     async def pick(self, interaction: discord.Interaction, choice: str):
         uid = interaction.user.id
         if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+            return await interaction.response.send_message("You already locked in your pick.", ephemeral=False)
         self.choices[uid] = choice
         if len(self.choices) < 2:
             return await interaction.response.send_message(
-                f"You locked in **{choice}**. Waiting for your opponent...", ephemeral=True)
+                f"You locked in **{choice}**. Waiting for your opponent...", ephemeral=False)
         await self.settle(interaction)
 
     async def settle(self, interaction: discord.Interaction | None = None, quitter: int | None = None):
@@ -209,7 +209,7 @@ class QuickDrawView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in (self.p1.id, self.p2.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            await interaction.response.send_message("You're not in this match.", ephemeral=False)
             return False
         return True
 
@@ -264,7 +264,7 @@ class QuickDrawView(discord.ui.View):
     @discord.ui.button(label="Wait…", emoji="⏳", style=discord.ButtonStyle.secondary)
     async def draw_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.done:
-            return await interaction.response.send_message("Too late.", ephemeral=True)
+            return await interaction.response.send_message("Too late.", ephemeral=False)
         uid = interaction.user.id
         if not self.live:
             loser = interaction.user
@@ -322,17 +322,17 @@ class NimView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in (self.p1.id, self.p2.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            await interaction.response.send_message("You're not in this match.", ephemeral=False)
             return False
         if interaction.user.id != self.turn.id:
-            await interaction.response.send_message("Not your turn.", ephemeral=True)
+            await interaction.response.send_message("Not your turn.", ephemeral=False)
             return False
         return True
 
     async def take(self, interaction, n: int):
         if self.done:
             if interaction:
-                await interaction.response.send_message("This game is over.", ephemeral=True)
+                await interaction.response.send_message("This game is over.", ephemeral=False)
             return
         mover = self.turn
         self.sticks -= n
@@ -422,18 +422,18 @@ class ClosestPlayView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in (self.p1.id, self.p2.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            await interaction.response.send_message("You're not in this match.", ephemeral=False)
             return False
         return True
 
     async def pick(self, interaction, n: int):
         uid = interaction.user.id
         if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+            return await interaction.response.send_message("You already locked in your pick.", ephemeral=False)
         self.choices[uid] = n
         if len(self.choices) < 2:
             return await interaction.response.send_message(f"You locked in **{n}**. Waiting for your opponent...",
-                                                           ephemeral=True)
+                                                           ephemeral=False)
         await self.settle(interaction)
 
     async def settle(self, interaction=None, quitter: int | None = None):
@@ -555,7 +555,7 @@ class PvPGames(commands.Cog):
     async def pvp_gauntlet(self, ctx: commands.Context, bet: Bet):
         if await self.bot.db.balance(ctx.guild.id, ctx.author.id) < bet:
             ctx.bot.cooldowns.reset(ctx)
-            return await ctx.send(NO_FUNDS, ephemeral=True)
+            return await ctx.send(NO_FUNDS, ephemeral=False)
         view = GameLobby(ctx, "PvP gauntlet", bet, min_players=3, solo_ok=False)
         view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
         await view.wait()

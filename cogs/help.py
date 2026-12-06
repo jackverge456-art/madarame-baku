@@ -8,7 +8,7 @@ from utils import has_perm
 
 # Help shows commands under these categories. A cog with fewer than 3 commands is merged into a similar one.
 CATEGORY = {"Casino": "Gambling", "Arcade": "Gambling", "Race": "Pets", "Help": "Info", "QuitGame": "Info", "PvP": "PvP", "PvPGames": "PvP"}
-STAFF_PERMS = ("Manage Server", "Manage Roles", "Administrator")
+STAFF_PERMS = ("Administrator",)
 
 
 class Help(commands.Cog):
@@ -57,7 +57,7 @@ class Help(commands.Cog):
                 by_perm.setdefault(perm, []).append(f"`/{c.qualified_name}`: {c.description or c.short_doc or ''}")
         if not by_perm:
             return await ctx.send("Referee help lists staff commands, and you don't have the permission for any of them "
-                                  "(Manage Server, Manage Roles or Administrator).", ephemeral=True)
+                                  "(Administrator).", ephemeral=False)
         parts = [discord.ui.TextDisplay("## Referee help: staff commands\nThese need special permissions, so they aren't in "
                                         "the main help list. Use the prefix or `/`, e.g. `,add money role @Members 500`.")]
         for perm in STAFF_PERMS:

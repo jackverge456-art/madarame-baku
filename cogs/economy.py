@@ -1,4 +1,5 @@
 from reminders import remind_card
+from favourites import ping_favourites
 import activity
 import random
 from typing import Optional
@@ -8,7 +9,8 @@ from discord.ext import commands
 
 from discord import app_commands
 
-from config import (CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT, PET_BONUS, PETS, RARITIES,
+from config import (CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
+                    DIG_MULT, FISH_MULT, HUNT_MULT, PET_BONUS, PETS, RARITIES,
                     ROB_FINE, ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration
@@ -24,6 +26,21 @@ def human_time(seconds: float) -> str:
 
 
 # Flavour lines for /work and /exploration. {} is the amount earned.
+FISH_LINES = [
+    "You reeled in a big one and sold it for {}",
+    "Quiet morning on the pier, and the catch was worth {}",
+    "You sold a bucket of fish for {}",
+]
+DIG_LINES = [
+    "You struck a vein of ore worth {}",
+    "A dig under the old bridge turned up {} worth of gems",
+    "You sold a sack of rocks, and something shiny, for {}",
+]
+HUNT_LINES = [
+    "You tracked a deer through the woods and sold the hide for {}",
+    "A quick hunt in the hills brought in {}",
+    "You bagged a boar worth {}",
+]
 WORK_LINES = [
     "You fixed a leaky pipe and got paid {}",
     "You delivered parcels across town and earned {}",
@@ -67,7 +84,7 @@ class Economy(commands.Cog):
         amount = daily_amount(base)
         left = await self.bot.db.claim(g, ctx.author.id, "last_daily", self.bot.cooldowns.seconds(g, "daily"), amount)
         if left:
-            return await ctx.send(view=remind_card(ctx, f"Come back in **{human_time(left)}** for your next daily.", left), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"Come back in **{human_time(left)}** for your next daily.", left), ephemeral=False)
         msg = f"🎁 **Daily claimed!** You got **{fmt(amount, g)}**."
         await ctx.send(msg + await self.pet_bonus_text(g, ctx.author.id, base))
 
@@ -79,10 +96,36 @@ class Economy(commands.Cog):
         pay = random.randint(*work_range(base))
         left = await self.bot.db.claim(g, ctx.author.id, "last_work", self.bot.cooldowns.seconds(g, "work"), pay)
         if left:
-            return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
         msg = "💼 " + random.choice(WORK_LINES).format(f"**{fmt(pay, g)}**") + "."
         msg += await self.pet_bonus_text(g, ctx.author.id, base)
         await ctx.send(msg)
+
+    async def _earn(self, ctx: commands.Context, column: str, name: str, mult: tuple[float, float], lines: list[str]):
+        """Pay out for a quick earning command (fish, dig, hunt), once per cooldown."""
+        g = ctx.guild.id
+        base = self.bot.db.settings(g)["base_rate"]
+        pay = random.randint(max(1, round(base * mult[0])), max(1, round(base * mult[1])))
+        left = await self.bot.db.claim(g, ctx.author.id, column, self.bot.cooldowns.seconds(g, name), pay)
+        if left:
+            return await ctx.send(view=remind_card(ctx, f"You can {name} again in **{human_time(left)}**.", left),
+                                  ephemeral=False)
+        await ctx.send(random.choice(lines).format(f"**{fmt(pay, g)}**"), ephemeral=False)
+
+    @commands.hybrid_command(description="Go fishing and sell your catch")
+    @commands.guild_only()
+    async def fish(self, ctx: commands.Context):
+        await self._earn(ctx, "last_fish", "fish", FISH_MULT, FISH_LINES)
+
+    @commands.hybrid_command(description="Dig for ore and treasure")
+    @commands.guild_only()
+    async def dig(self, ctx: commands.Context):
+        await self._earn(ctx, "last_dig", "dig", DIG_MULT, DIG_LINES)
+
+    @commands.hybrid_command(description="Go hunting and sell what you catch")
+    @commands.guild_only()
+    async def hunt(self, ctx: commands.Context):
+        await self._earn(ctx, "last_hunt", "hunt", HUNT_MULT, HUNT_LINES)
 
     @commands.hybrid_command(description="Explore for coins. You might run into a wild pet you have to beat")
     @commands.guild_only()
@@ -92,7 +135,7 @@ class Economy(commands.Cog):
         pay = random.randint(*work_range(base))
         left = await db.claim(g, uid, "last_exploration", self.bot.cooldowns.seconds(g, "exploration"), pay)
         if left:
-            return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
         msg = "🧭 " + random.choice(EXPLORE_LINES).format(f"**{fmt(pay, g)}**") + "."
         msg += await self.pet_bonus_text(g, uid, base)
         owned_items = await db.items_owned(g, uid)
@@ -108,6 +151,7 @@ class Economy(commands.Cog):
         await ctx.send(msg)
         if pet_id:
             activity.other(g, f"🧭 {ctx.author.mention} found a wild {PETS[pet_id][1]} **{PETS[pet_id][0]}** while exploring")
+            await ping_favourites(ctx.channel, db, g, pet_id)
             held, limit = await db.pet_slots(g, uid)
             if held >= limit:
                 return await ctx.send(f"🐾 You spot a wild {PETS[pet_id][1]} **{PETS[pet_id][0]}**, but your pets are "
@@ -120,7 +164,7 @@ class Economy(commands.Cog):
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         left = await db.claim(g, uid, "last_crime", self.bot.cooldowns.seconds(g, "crime"))
         if left:
-            return await ctx.send(view=remind_card(ctx, f"The cops are still looking for you. Lay low for **{human_time(left)}**.", left), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"The cops are still looking for you. Lay low for **{human_time(left)}**.", left), ephemeral=False)
         base = db.settings(g)["base_rate"]
         if random.random() < CRIME_SUCCESS_CHANCE:
             reward = max(1, round(base * random.uniform(*CRIME_REWARD_MULT)))
@@ -130,11 +174,11 @@ class Economy(commands.Cog):
             msg = f"🦹 **Score!** You {deed} and got away with **{fmt(reward, g)}**!"
             return await ctx.send(msg + await self.pet_bonus_text(g, uid, base))
         fine = max(1, round(base * random.uniform(*CRIME_FINE_MULT)))
-        status, amount = await db.fine(g, uid, fine, DEBT_MULT)
-        if status == "paid":
-            return await ctx.send(f"🚔 **Busted!** You got caught and paid a **{fmt(amount, g)}** fine.")
-        await ctx.send(f"🚔 **Busted!** You couldn't cover the **{fmt(fine, g)}** fine, so **{fmt(amount, g)}** was "
-                       f"added to your debt. Clear it with `{db.prefix(g)}repay`.")
+        taken, owed = await db.fine(g, uid, fine, DEBT_MULT * (1 - CRIME_DEBT_REDUCTION))
+        if not owed:
+            return await ctx.send(f"🚔 **Busted!** You got caught and paid a **{fmt(taken, g)}** fine.")
+        await ctx.send(f"🚔 **Busted!** You paid **{fmt(taken, g)}** of your **{fmt(fine, g)}** fine. The other "
+                       f"**{fmt(owed, g)}** went on your debt, and will be repaid from your future earnings.")
 
     @commands.hybrid_group(name="rate", description="See the economy base rate that rewards scale from",
                            fallback="view")
@@ -159,8 +203,8 @@ class Economy(commands.Cog):
     @app_commands.describe(amount="New base rate (default 100). Daily is 5x, work is 0.5x to 2x this")
     async def rate_change(self, ctx: commands.Context, amount: commands.Range[int, 1, 1_000_000]):
         perms = ctx.author.guild_permissions
-        if not (perms.administrator or perms.manage_guild):
-            return await ctx.send("You need the Manage Server permission to use that.", ephemeral=True)
+        if not (perms.administrator):
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         g = ctx.guild.id
         await self.bot.db.set_setting(g, "base_rate", amount)
         low, high = work_range(amount)
@@ -173,14 +217,14 @@ class Economy(commands.Cog):
     async def rob(self, ctx: commands.Context, user: discord.Member):
         db, g, me = self.bot.db, ctx.guild.id, ctx.author
         if user.bot or user.id == me.id:
-            return await ctx.send("Pick a different target.", ephemeral=True)
+            return await ctx.send("Pick a different target.", ephemeral=False)
 
         victim_bal = await db.balance(g, user.id)
         if victim_bal < ROB_MIN_VICTIM:
-            return await ctx.send(f"{user.display_name} is too broke to be worth robbing.", ephemeral=True)
+            return await ctx.send(f"{user.display_name} is too broke to be worth robbing.", ephemeral=False)
         left = await db.claim(g, me.id, "last_rob", self.bot.cooldowns.seconds(g, "rob"))
         if left:
-            return await ctx.send(view=remind_card(ctx, f"The cops are watching you. Try again in **{human_time(left)}**.", left), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"The cops are watching you. Try again in **{human_time(left)}**.", left), ephemeral=False)
 
         if random.random() < ROB_SUCCESS_CHANCE:
             amount = max(1, int(victim_bal * random.uniform(ROB_STEAL_MIN, ROB_STEAL_MAX)))
@@ -191,11 +235,11 @@ class Economy(commands.Cog):
         base = db.settings(g)["base_rate"]
         robber_bal = await db.balance(g, me.id)
         fine = max(base, round(robber_bal * ROB_FINE))
-        status, amount = await db.fine(g, me.id, fine, DEBT_MULT, victim=user.id)
-        if status == "paid":
-            return await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention} and paid them **{fmt(amount, g)}** in damages.")
-        await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention} and couldn't cover the "
-                       f"**{fmt(fine, g)}** damages, so **{fmt(amount, g)}** was added to their debt.")
+        taken, owed = await db.fine(g, me.id, fine, DEBT_MULT, victim=user.id)
+        if not owed:
+            return await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention} and paid them **{fmt(taken, g)}** in damages.")
+        await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention}. They paid **{fmt(taken, g)}** "
+                       f"of the **{fmt(fine, g)}** damages, and **{fmt(owed, g)}** went on their debt.")
 
     @commands.hybrid_command(description="Collect the income from your roles (each role has its own cooldown)")
     @commands.guild_only()
@@ -205,11 +249,11 @@ class Economy(commands.Cog):
         mine = {r.id: income[r.id] for r in me.roles if r.id in income}
         if not mine:
             return await ctx.send(f"None of your roles pay income. Admins can set that with `{db.prefix(g)}income set`.",
-                                  ephemeral=True)
+                                  ephemeral=False)
         applied, paid, waiting = await db.role_collect(g, me.id, mine)
         if not paid:
             soonest = min(waiting, key=lambda w: w[1])
-            return await ctx.send(view=remind_card(ctx, f"Your role income isn't ready yet. Next one in **{human_time(soonest[1])}**.", soonest[1], "collect"), ephemeral=True)
+            return await ctx.send(view=remind_card(ctx, f"Your role income isn't ready yet. Next one in **{human_time(soonest[1])}**.", soonest[1], "collect"), ephemeral=False)
         total = sum(a for _, a in paid)
         msg = f"💰 Collected **{fmt(applied, g)}** from your roles:\n" + "\n".join(
             f"<@&{rid}>: **{fmt(amt, g)}**" for rid, amt in paid)
@@ -226,7 +270,7 @@ class Economy(commands.Cog):
         rows = await self.bot.db.role_income(g)
         if not rows:
             return await ctx.send(f"No role pays income yet. Admins can add one with `{self.bot.db.prefix(g)}income set`.",
-                                  ephemeral=True)
+                                  ephemeral=False)
         lines = [f"<@&{rid}>: **{fmt(amt, g)}** every " + (fmt_duration(cd) if cd else "use (no cooldown)")
                  for rid, (amt, cd) in sorted(rows.items(), key=lambda kv: -kv[1][0])]
         await ctx.send(embed=discord.Embed(title="Role income", description="\n".join(lines)),
@@ -239,11 +283,11 @@ class Economy(commands.Cog):
     async def income_set(self, ctx: commands.Context, role: discord.Role,
                          amount: commands.Range[int, 1, 10**12], cooldown: str):
         perms = ctx.author.guild_permissions
-        if not (perms.administrator or perms.manage_guild):
-            return await ctx.send("You need the Manage Server permission to use that.", ephemeral=True)
+        if not (perms.administrator):
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         seconds = parse_duration(cooldown)
         if seconds is None or seconds > MAX_COOLDOWN:
-            return await ctx.send("Give a cooldown like `30m`, `1h`, `1d` or `0`.", ephemeral=True)
+            return await ctx.send("Give a cooldown like `30m`, `1h`, `1d` or `0`.", ephemeral=False)
         g = ctx.guild.id
         await self.bot.db.role_income_set(g, role.id, amount, seconds)
         when = fmt_duration(seconds) if seconds else "use (no cooldown)"
@@ -254,13 +298,53 @@ class Economy(commands.Cog):
     @commands.guild_only()
     async def income_remove(self, ctx: commands.Context, role: discord.Role):
         perms = ctx.author.guild_permissions
-        if not (perms.administrator or perms.manage_guild):
-            return await ctx.send("You need the Manage Server permission to use that.", ephemeral=True)
+        if not (perms.administrator):
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         if await self.bot.db.role_income_remove(ctx.guild.id, role.id):
             await ctx.send(f"{role.mention} no longer earns income.", allowed_mentions=discord.AllowedMentions.none())
         else:
-            await ctx.send(f"{role.mention} doesn't earn income.", ephemeral=True,
+            await ctx.send(f"{role.mention} doesn't earn income.", ephemeral=False,
                            allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """Chat money: pay a member for a message, once per cooldown. Commands don't count."""
+        if message.author.bot or message.guild is None:
+            return
+        g = message.guild.id
+        if message.content.startswith(self.bot.db.prefix(g)):
+            return
+        s = self.bot.db.settings(g)
+        if s["chat_amount"] <= 0:
+            return
+        await self.bot.db.claim(g, message.author.id, "last_chat", s["chat_cooldown"], s["chat_amount"])
+
+    @commands.hybrid_group(name="chatmoney", description="Money for chatting", fallback="view")
+    @commands.guild_only()
+    async def chatmoney(self, ctx: commands.Context):
+        s = self.bot.db.settings(ctx.guild.id)
+        if s["chat_amount"] <= 0:
+            return await ctx.send("Chat money is off. Admins can turn it on with `chatmoney set`.", ephemeral=False)
+        await ctx.send(f"Members earn **{fmt(s['chat_amount'], ctx.guild.id)}** for a message, once every "
+                       f"{fmt_duration(s['chat_cooldown']) if s['chat_cooldown'] else 'message (no cooldown)'}.",
+                       ephemeral=False)
+
+    @chatmoney.command(name="set", description="Admin: set the chat money amount and cooldown (amount 0 turns it off)")
+    @commands.guild_only()
+    @app_commands.describe(amount="Coins per message (0 turns it off)", cooldown="Time between payouts, e.g. 30s, 1m")
+    async def chatmoney_set(self, ctx: commands.Context, amount: commands.Range[int, 0, 10**9], cooldown: str):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
+        seconds = parse_duration(cooldown)
+        if seconds is None or seconds > MAX_COOLDOWN:
+            return await ctx.send("Give a cooldown like `30s`, `1m` or `0`.", ephemeral=False)
+        g, db = ctx.guild.id, self.bot.db
+        await db.set_setting(g, "chat_amount", amount)
+        await db.set_setting(g, "chat_cooldown", seconds)
+        if amount == 0:
+            return await ctx.send("Chat money is off.", ephemeral=False)
+        await ctx.send(f"Members now earn **{fmt(amount, g)}** per message, once every "
+                       f"{fmt_duration(seconds) if seconds else 'message (no cooldown)'}.", ephemeral=False)
 
     @commands.hybrid_command(description="Richest members in this server", aliases=["lb", "top"])
     @commands.guild_only()

@@ -12,7 +12,7 @@ LABELS = {
 
 
 class LogChannels(commands.Cog):
-    """Designate the three activity logging channels. Needs Manage Server."""
+    """Designate the three activity logging channels. Needs Administrator."""
 
     def __init__(self, bot):
         self.bot = bot
@@ -20,7 +20,7 @@ class LogChannels(commands.Cog):
     @staticmethod
     def _allowed(ctx: commands.Context) -> bool:
         perms = ctx.author.guild_permissions
-        return perms.administrator or perms.manage_guild
+        return perms.administrator
 
     @commands.hybrid_group(name="log", description="Activity logging channels", fallback="view")
     @commands.guild_only()
@@ -56,7 +56,7 @@ class LogChannels(commands.Cog):
 
     async def _set(self, ctx, kind: str, channel: Optional[discord.TextChannel], disable: bool):
         if not self._allowed(ctx):
-            return await ctx.send("You need the Manage Server permission to use that.", ephemeral=True)
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         db, g = self.bot.db, ctx.guild.id
         if disable:
             await db.log_channel_set(g, kind, None)
@@ -67,7 +67,7 @@ class LogChannels(commands.Cog):
         perms = channel.permissions_for(ctx.guild.me)
         if not (perms.view_channel and perms.send_messages and perms.embed_links):
             return await ctx.send(f"I need View Channel, Send Messages and Embed Links in {channel.mention}.",
-                                  ephemeral=True)
+                                  ephemeral=False)
         await db.log_channel_set(g, kind, channel.id)
         await ctx.send(f"{kind.title()} activity will be logged in {channel.mention}.")
 

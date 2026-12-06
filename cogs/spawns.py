@@ -1,3 +1,4 @@
+from favourites import ping_favourites
 """Wild pets that wander into active channels. Anyone can take the fight, and it's the usual wild pet duel."""
 import asyncio
 import logging
@@ -9,8 +10,11 @@ import discord
 from discord.ext import commands
 
 import config
-from config import PETS, RARITIES, pets_for
+from config import MERCHANT_PRICE_MULT, PET_DUEL_STATS, PET_MAX_LEVEL, PETS, RARITIES, fmt, pets_for
 from cogs.pvp import WildEncounterView
+from cogs.pets import roll_offers
+from cogs.shop import price_button
+import activity
 from gamefmt import LIVE, PUSH, card
 
 
@@ -30,6 +34,84 @@ def roll_spawn(guild_id: int, rarity: str | None = None) -> str | None:
     return random.choice([pid for pid, p in pool.items() if p[2] == tier])
 
 
+class RoamingMerchantView(discord.ui.LayoutView):
+    """The roaming pet merchant. His stock is the same for everyone, and each pet can be bought once. He leaves
+    after NATURAL_MERCHANT_SECONDS."""
+
+    def __init__(self, cog: "Spawns", guild_id: int, channel_id: int, offers: list[str]):
+        super().__init__(timeout=config.NATURAL_MERCHANT_SECONDS)
+        self.cog, self.db, self.g, self.channel_id = cog, cog.bot.db, guild_id, channel_id
+        self.offers = offers
+        self.prices = {p: self.db.merchant_price(guild_id, p) for p in offers}
+        self.sold: set[str] = set()
+        self.expired = False
+        self.message: discord.Message | None = None
+        self.build()
+
+    def build(self):
+        self.clear_items()
+        total = sum(RARITIES[t][0] for t in MERCHANT_PRICE_MULT)
+        odds = ", ".join(f"{RARITIES[t][1]} {t} {RARITIES[t][0] / total:.1%}" for t in MERCHANT_PRICE_MULT)
+        status = "He has moved on." if self.expired else (
+            f"He moves on in {config.NATURAL_MERCHANT_SECONDS // 60} minutes.")
+        parts = [discord.ui.TextDisplay(f"## 🧳 The pet merchant\nRare, Epic and Legendary pets. Chance per slot: {odds}. "
+                                        f"This stock is the same for everyone, and each pet can only be bought once. {status}")]
+        for pet_id in self.offers:
+            name, emoji, rarity = PETS[pet_id]
+            hp, atk, arm = PET_DUEL_STATS[rarity]
+            sold = pet_id in self.sold
+            if sold or self.expired:
+                button = discord.ui.Button(label="Sold" if sold else "Gone", style=discord.ButtonStyle.secondary,
+                                           disabled=True)
+            else:
+                button = discord.ui.Button(style=discord.ButtonStyle.success, **price_button(self.g, self.prices[pet_id]))
+                button.callback = self.buy_callback(pet_id)
+            parts.append(discord.ui.Separator())
+            parts.append(discord.ui.Section(f"{emoji} **{name}**\n-# {RARITIES[rarity][1]} {rarity} | "
+                                            f"❤️ {hp} ⚔️ +{atk} 🛡️ -{arm} in pet duels at level {PET_MAX_LEVEL}",
+                                            accessory=button))
+        self.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour.gold()))
+
+    def buy_callback(self, pet_id: str):
+        async def callback(interaction: discord.Interaction):
+            if self.expired:
+                return await interaction.response.send_message("He has already moved on.", ephemeral=False)
+            if pet_id in self.sold:
+                return await interaction.response.send_message("That one is already sold.", ephemeral=False)
+            await interaction.response.defer()   # the database work below can take a moment
+            name, emoji, rarity = PETS[pet_id]
+            price, uid = self.prices[pet_id], interaction.user.id
+            held, limit = await self.db.pet_slots(self.g, uid)
+            if held >= limit:
+                return await interaction.followup.send(f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** "
+                                                       f"from the shop to hold more.", ephemeral=False)
+            if pet_id in self.sold:          # someone else may have bought it while we were checking
+                return await interaction.followup.send("That one has just been sold.", ephemeral=False)
+            self.sold.add(pet_id)            # claim it before any more waiting, so only one buyer gets it
+            if not await self.db.remove(self.g, uid, price):
+                self.sold.discard(pet_id)
+                return await interaction.followup.send(
+                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False)
+            owned = await self.db.pet_add(self.g, uid, pet_id)
+            activity.other(self.g, f"🛒 {interaction.user.mention} bought a {RARITIES[rarity][1]} **{name}** from the roaming merchant")
+            self.build()
+            await interaction.edit_original_response(view=self)
+            extra = f" You now have **{owned}**." if owned > 1 else ""
+            await interaction.followup.send(f"{emoji} {interaction.user.mention} bought a {RARITIES[rarity][1]} "
+                                            f"**{name}** for {fmt(price, self.g)}!{extra}", ephemeral=False)
+        return callback
+
+    async def on_timeout(self):
+        self.expired = True
+        self.cog.live.discard(self.channel_id)
+        self.build()
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+
 class SpawnView(discord.ui.View):
     """A wild pet waiting in a channel. The first person to press Fight takes the duel."""
 
@@ -42,7 +124,7 @@ class SpawnView(discord.ui.View):
     @discord.ui.button(label="Fight it!", emoji="⚔️", style=discord.ButtonStyle.success)
     async def fight(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.taken:
-            return await interaction.response.send_message("Someone else got there first.", ephemeral=True)
+            return await interaction.response.send_message("Someone else got there first.", ephemeral=False)
         self.taken = True
         self.cog.live.discard(self.channel_id)
         self.stop()
@@ -106,9 +188,33 @@ class Spawns(commands.Cog):
                         continue
                     channel = self.bot.get_channel(cid)
                     if channel is not None:
-                        await self.spawn(channel)
+                        if random.random() < config.MERCHANT_SPAWN_SHARE:
+                            await self.spawn_merchant(channel)
+                        else:
+                            await self.spawn(channel)
             except Exception:
                 logging.exception("Wild pet spawn check failed")
+
+    async def spawn_merchant(self, channel: discord.abc.Messageable):
+        """The pet merchant wanders in with one stock for everyone. Anyone who owns a favourited pet in it is tagged."""
+        g = channel.guild.id
+        offers = roll_offers(g, config.NATURAL_MERCHANT_OFFERS, config.NATURAL_MERCHANT_TIER_BOOST)
+        view = RoamingMerchantView(self, g, channel.id, offers)
+        try:
+            view.message = await channel.send(view=view)
+        except discord.HTTPException:
+            return
+        self.live.add(channel.id)
+        lines, tagged = [], set()
+        for pet_id in offers:
+            uids = await self.bot.db.favourited_by(g, pet_id)
+            if uids:
+                tagged.update(uids)
+                lines.append(f"⭐ {' '.join(f'<@{u}>' for u in uids)} your favourite {PETS[pet_id][1]} "
+                             f"**{PETS[pet_id][0]}** is in his stock!")
+        if lines:
+            await channel.send("\n".join(lines),
+                               allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=u) for u in tagged]))
 
     async def spawn(self, channel: discord.abc.Messageable, rarity: str | None = None) -> str | None:
         """Post a wild pet in the channel. Returns the pet id, or None if nothing spawned."""
@@ -126,6 +232,7 @@ class Spawns(commands.Cog):
         except discord.HTTPException:
             return None
         self.live.add(channel.id)
+        await ping_favourites(channel, self.bot.db, channel.guild.id, pid)
         return pid
 
 

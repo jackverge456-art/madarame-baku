@@ -69,25 +69,25 @@ class GameLobby(discord.ui.View):
     async def host_only(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.host.id:
             return True
-        await interaction.response.send_message("Only the host can start the game.", ephemeral=True)
+        await interaction.response.send_message("Only the host can start the game.", ephemeral=False)
         return False
 
     @discord.ui.button(label="Join", style=discord.ButtonStyle.success)
     async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         user, bot, g = interaction.user, self.ctx.bot, self.ctx.guild.id
         if any(p.id == user.id for p in self.players):
-            return await interaction.response.send_message("You're already in.", ephemeral=True)
+            return await interaction.response.send_message("You're already in.", ephemeral=False)
         if len(self.players) >= config.GAME_LOBBY_MAX:
-            return await interaction.response.send_message("This game is full.", ephemeral=True)
+            return await interaction.response.send_message("This game is full.", ephemeral=False)
         if self.bet is not None and await bot.db.balance(g, user.id) < self.bet:
             return await interaction.response.send_message(
-                f"You need {fmt(self.bet, g)} in cash to join.", ephemeral=True)
+                f"You need {fmt(self.bet, g)} in cash to join.", ephemeral=False)
         wait = bot.cooldowns.take(g, user.id, self.ctx.command)
         if wait:
             text = f"You can play `{self.ctx.command.qualified_name}` again in **{bot.cooldowns.text(wait)}**."
             return await interaction.response.send_message(
                 view=cooldown_card(bot, g, interaction.channel_id, user.id, self.ctx.command.qualified_name, wait, text),
-                ephemeral=True)
+                ephemeral=False)
         self.players.append(user)
         track(self.ctx.guild.id, user.id, self)
         await self.update(interaction)
@@ -95,7 +95,7 @@ class GameLobby(discord.ui.View):
     @discord.ui.button(label="Leave", style=discord.ButtonStyle.secondary)
     async def leave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id == self.host.id or not any(p.id == interaction.user.id for p in self.players):
-            return await interaction.response.send_message("You can't leave this one.", ephemeral=True)
+            return await interaction.response.send_message("You can't leave this one.", ephemeral=False)
         self.players = [p for p in self.players if p.id != interaction.user.id]
         untrack(self.ctx.guild.id, interaction.user.id, self)
         self.ctx.bot.cooldowns.give_back(self.ctx.guild.id, interaction.user.id, self.ctx.command)

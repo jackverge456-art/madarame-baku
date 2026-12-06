@@ -51,7 +51,7 @@ class ThreeCardView(OwnedView):
     @discord.ui.button(label="Play", style=discord.ButtonStyle.success)
     async def play(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self.db.remove(self.g, self.user.id, self.bet):
-            return await interaction.response.send_message("You can't afford to play on. Fold instead.", ephemeral=True)
+            return await interaction.response.send_message("You can't afford to play on. Fold instead.", ephemeral=False)
         d_rank = tcp_rank(self.dealer)
         qualifies = d_rank[0] > 0 or d_rank[1][0] >= 12
         bonus = ANTE_BONUS.get(self.p_rank[0], 0) * self.bet     # paid even if the dealer wins
@@ -104,9 +104,9 @@ class Casino(commands.Cog):
                               target: commands.Range[int, 2, 12], solo: bool = False):
         mult = over_under_multiplier(choice, target)
         if mult == 0:
-            return await ctx.send(f"Two dice can't land {choice} {target}.", ephemeral=True)
+            return await ctx.send(f"Two dice can't land {choice} {target}.", ephemeral=False)
         if mult < MIN_MULTIPLIER:
-            return await ctx.send(f"{choice} {target} only pays {mult:.2f}x. Pick a tighter target.", ephemeral=True)
+            return await ctx.send(f"{choice} {target} only pays {mult:.2f}x. Pick a tighter target.", ephemeral=False)
         if not await take_bet(self.bot, ctx, bet):
             return
         d = [random.randint(1, 6), random.randint(1, 6)]
@@ -160,9 +160,9 @@ class Casino(commands.Cog):
                      bet_on: Literal["big", "small", "total", "single", "double", "triple", "any-triple"],
                      number: Optional[int] = None, solo: bool = False):
         if bet_on == "total" and (number is None or not 4 <= number <= 17):
-            return await ctx.send("Pick a total from 4 to 17, e.g. `sic-bo 100 total 10`.", ephemeral=True)
+            return await ctx.send("Pick a total from 4 to 17, e.g. `sic-bo 100 total 10`.", ephemeral=False)
         if bet_on in ("single", "double", "triple") and (number is None or not 1 <= number <= 6):
-            return await ctx.send(f"Pick a die number from 1 to 6, e.g. `sic-bo 100 {bet_on} 4`.", ephemeral=True)
+            return await ctx.send(f"Pick a die number from 1 to 6, e.g. `sic-bo 100 {bet_on} 4`.", ephemeral=False)
         if not await take_bet(self.bot, ctx, bet):
             return
         dice = [random.randint(1, 6) for _ in range(3)]
@@ -231,7 +231,7 @@ class Casino(commands.Cog):
     async def keno(self, ctx: commands.Context, bet: Bet, *, picks: str, solo: bool = False):
         chosen, error = parse_keno_picks(picks)
         if error:
-            return await ctx.send(error, ephemeral=True)
+            return await ctx.send(error, ephemeral=False)
         if not await take_bet(self.bot, ctx, bet):
             return
         order = random.sample(range(1, KENO_POOL + 1), KENO_DRAWN)
@@ -321,7 +321,7 @@ class Casino(commands.Cog):
     async def guess_number(self, ctx: commands.Context, bet: Bet, guess: str, solo: bool = False):
         parsed, error = parse_guess(guess)
         if error:
-            return await ctx.send(error, ephemeral=True)
+            return await ctx.send(error, ephemeral=False)
         lo, hi = parsed
         mult = guess_multiplier(lo, hi)
         if not await take_bet(self.bot, ctx, bet):

@@ -28,6 +28,16 @@ def parse_amount(text: str) -> tuple[bool, int | None]:
     return (True, n) if 0 < n <= 10**12 else (False, None)
 
 
+async def resolve_amount(db, guild_id: int, user_id: int, text: str, source: str = "cash") -> tuple[bool, int | None]:
+    """parse_amount, plus 'half': half of the member's cash (or of their bank, when source is "bank").
+    'all' still returns None, which callers take to mean everything."""
+    if text.strip().lower() == "half":
+        cash, bank = await db.accounts(guild_id, user_id)
+        n = (cash if source == "cash" else bank) // 2
+        return (True, n) if n >= 1 else (False, None)
+    return parse_amount(text)
+
+
 def roll_pet(guild_id: int, lure: bool = False) -> str | None:
     """Roll for a pet this server can find. Returns a pet id, or None if nothing was found.
     A lure makes the Epic and Legendary tiers more likely."""
@@ -72,16 +82,16 @@ async def group_help(ctx: commands.Context):
     names = [n for n in names if not lacks_permission(ctx.author, n)]   # don't list staff commands to members
     p = ctx.bot.db.prefix(ctx.guild.id)
     text = ", ".join(f"`{p}{n}`" for n in names)
-    await ctx.send(f"Try one of: {text}", ephemeral=True)
+    await ctx.send(f"Try one of: {text}", ephemeral=False)
 
 
 class BetConverter(commands.Converter):
     """A bet like 500, 2k or 'all' (your whole cash balance)."""
 
     async def convert(self, ctx: commands.Context, argument: str) -> int:
-        ok, value = parse_amount(argument)
+        ok, value = await resolve_amount(ctx.bot.db, ctx.guild.id, ctx.author.id, argument)
         if not ok:
-            raise commands.BadArgument("Enter a bet like `500`, `2k` or `all`.")
+            raise commands.BadArgument("Enter a bet like `500`, `2k`, `half` or `all`.")
         if value is None:
             value = await ctx.bot.db.balance(ctx.guild.id, ctx.author.id)
             if value < 1:
@@ -108,8 +118,16 @@ def has_perm(member, perm: str | None) -> bool:
 
 
 def lacks_permission(member, command_name: str) -> bool:
-    """True if this command is restricted and the member doesn't have the permission it needs."""
-    return not has_perm(member, config.required_permission(command_name))
+    """True if this command is restricted and the member doesn't have the permission it needs (Administrator, or a
+    role an admin has been granted this command with ,permit add)."""
+    if has_perm(member, config.required_permission(command_name)):
+        return False
+    key = next((c for c in config.GRANTABLE_COMMANDS if command_name == c or command_name.startswith(c + " ")), None)
+    if key is not None:
+        granted = config.COMMAND_GRANTS.get((member.guild.id, key), set())
+        if any(role.id in granted for role in member.roles):
+            return False
+    return True
 
 
 def best_gear_ids(owned: set[str], pet: bool = False) -> dict[str, str | None]:

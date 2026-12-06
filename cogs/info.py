@@ -61,7 +61,7 @@ class Info(commands.Cog):
         if key is not None and not has_perm(ctx.author, required_permission(key)):
             key = None          # a staff command: people without its permission don't get to see it
         if key is None:
-            return await ctx.send("I couldn't find that game. Use `info` on its own to see the list.", ephemeral=True)
+            return await ctx.send("I couldn't find that game. Use `info` on its own to see the list.", ephemeral=False)
         info = GAMES[key]
         usage = info["usage"].split("   ")[0]
         text = f"{info['about']}\n\n**Play:** `{p}{info['usage']}`"
