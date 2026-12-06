@@ -1,5 +1,10 @@
 import asyncio
+import datetime
+import glob
+import logging
+import os
 import random
+import shutil
 import time
 
 import aiosqlite
@@ -199,7 +204,9 @@ class Database:
     """Per-server balances (cash + bank). Every write goes through one lock so money can't be duplicated."""
 
     def __init__(self, path: str):
-        self.path = path
+        # Relative paths are kept next to the bot's files, not wherever the bot happens to be started from.
+        # Starting it from another folder used to open (or create) a different, empty database.
+        self.path = path if os.path.isabs(path) else os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
         self.conn: aiosqlite.Connection | None = None
         self.lock = asyncio.Lock()
         self._settings: dict[int, dict] = {}
@@ -213,9 +220,25 @@ class Database:
 
     # ----- setup -----
 
+    def _backup(self):
+        """Copy the database before it's opened, so an update that goes wrong can be undone. Keeps the newest 20."""
+        if not os.path.exists(self.path):
+            return
+        folder = os.path.join(os.path.dirname(self.path), "backups")
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(self.path, os.path.join(folder, f"economy-{stamp}.db"))
+        old = sorted(glob.glob(os.path.join(folder, "economy-*.db")))[:-20]
+        for path in old:
+            os.remove(path)
+
     async def connect(self):
+        self._backup()
+        logging.info("Using database %s", self.path)
         self.conn = await aiosqlite.connect(self.path)
         await self.conn.execute("PRAGMA journal_mode=WAL")
+        # Fold any changes left in the -wal file into the main database file, so it always holds everything
+        await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         for statement in SCHEMA:
             await self.conn.execute(statement)
         # Upgrade databases created by earlier versions of the bot
@@ -294,7 +317,10 @@ class Database:
 
     async def close(self):
         if self.conn:
+            # Write everything from the -wal file into the main database before closing
+            await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await self.conn.close()
+            self.conn = None
 
     # ----- per-server settings -----
 
