@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import shutil
+import sqlite3
 import time
 
 import aiosqlite
@@ -256,9 +257,15 @@ class Database:
         self._backup()
         logging.info("Using database %s", self.path)
         self.conn = await aiosqlite.connect(self.path)
-        await self.conn.execute("PRAGMA journal_mode=WAL")
-        # Fold any changes left in the -wal file into the main database file, so it always holds everything
-        await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # WAL mode needs lock files that some hosts' volumes don't support. If it fails, use the simple journal mode.
+        try:
+            await self.conn.execute("PRAGMA journal_mode=WAL")
+            # Fold any changes left in the -wal file into the main database file, so it always holds everything
+            await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            logging.info("Database journal mode: WAL")
+        except sqlite3.OperationalError as e:
+            logging.warning("WAL mode failed (%s); using DELETE journal mode instead", e)
+            await self.conn.execute("PRAGMA journal_mode=DELETE")
         for statement in SCHEMA:
             await self.conn.execute(statement)
         # Upgrade databases created by earlier versions of the bot
@@ -345,7 +352,10 @@ class Database:
     async def close(self):
         if self.conn:
             # Write everything from the -wal file into the main database before closing
-            await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            try:
+                await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.OperationalError:
+                logging.warning("Couldn't checkpoint the database on close")
             await self.conn.close()
             self.conn = None
 
