@@ -159,17 +159,40 @@ class Cooldown(commands.Cog):
                 continue
             secs = fmt_duration(self.bot.cooldowns.seconds(g, cmd))
             line = f"`{cmd.qualified_name}` {secs}"
-            by_cog.setdefault(cmd.cog_qualified_name, []).append(f"**{line}**" if cmd.qualified_name in custom else line)
-        embed = discord.Embed(title="Cooldowns", description=f"**Bold** = changed by an admin. "
-                                                              f"Change one with `{self.bot.db.prefix(g)}cooldown set`.")
+            by_cog.setdefault(cmd.cog_qualified_name or "Other", []).append(
+                f"**{line}**" if cmd.qualified_name in custom else line)
+
+        # Discord limits: 25 fields per embed, 1024 characters per field value, 6000 characters per embed in total.
+        # Too much for one embed makes Discord reject the whole message, so the list is split across several.
+        description = (f"**Bold** = changed by an admin. "
+                       f"Change one with `{self.bot.db.prefix(g)}cooldown set`.")
+        fields: list[tuple[str, str]] = []
         for cog, lines in by_cog.items():
-            value = ""
+            value, part = "", 1
             for line in lines:
-                if len(value) + len(line) + 1 > 1024:
-                    break
+                if len(value) + len(line) + 1 > 1000:
+                    fields.append((cog if part == 1 else f"{cog} ({part})", value))
+                    value, part = "", part + 1
                 value += line + "\n"
-            embed.add_field(name=cog, value=value, inline=True)
-        await ctx.send(embed=embed, ephemeral=False)
+            fields.append((cog if part == 1 else f"{cog} ({part})", value))
+
+        embeds, current, size = [], None, 0
+        for name, value in fields:
+            name = name[:256]
+            cost = len(name) + len(value)
+            if current is None or len(current.fields) >= 25 or size + cost > 5500:
+                first = not embeds
+                title = "Cooldowns" if first else f"Cooldowns ({len(embeds) + 1})"
+                current = discord.Embed(title=title, description=description if first else None)
+                embeds.append(current)
+                size = len(title) + (len(description) if first else 0)
+            current.add_field(name=name, value=value, inline=True)
+            size += cost
+
+        if not embeds:
+            return await ctx.send("No commands can have a cooldown.", ephemeral=False)
+        for embed in embeds:
+            await ctx.send(embed=embed, ephemeral=False)
 
 
     @commands.hybrid_command(name="cooldowns", description="See every cooldown you have running and when it ends")
