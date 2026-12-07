@@ -130,7 +130,9 @@ def as_player(ctx, member: discord.Member):
         return await base.send(self, content, **kwargs)
 
     proxy = copy.copy(ctx)
-    proxy.__class__ = type("PlayerContext", (base,), {"author": member, "send": send})
+    proxy.__class__ = type("PlayerContext", (base,), {"send": send})
+    # Context sets author on each instance, which would hide a class-level value, so set it on the copy itself
+    proxy.author = member
     return proxy
 
 
