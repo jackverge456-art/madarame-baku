@@ -209,6 +209,12 @@ DATA_TABLES = ("users", "pets", "items", "item_wear", "pet_favourites", "role_in
                "eternal_merchant")
 
 
+def data_dir() -> str | None:
+    """The folder that survives restarts and updates. Set DATA_DIR, or on Railway it's the attached Volume
+    (RAILWAY_VOLUME_MOUNT_PATH). None means data is kept inside the bot's own folder, which hosts can wipe."""
+    return os.getenv("DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or None
+
+
 class Database:
     """Per-server balances (cash + bank). Every write goes through one lock so money can't be duplicated."""
 

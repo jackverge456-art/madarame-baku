@@ -12,7 +12,7 @@ import config
 import reminders
 from cogs.eternal import resume_eternal
 from cooldowns import Cooldowns, retry_text
-from db import Database
+from db import Database, data_dir
 from utils import lacks_permission
 from gamefmt import ColorContext, install as install_embed_replies
 
@@ -50,7 +50,17 @@ class CurrencyBot(commands.Bot):
             help_command=None,          # we have our own help
             case_insensitive=True,
         )
-        self.db = Database(os.getenv("DB_PATH", "economy.db"))
+        if os.getenv("DB_PATH"):
+            db_path = os.getenv("DB_PATH")
+        elif data_dir():
+            db_path = os.path.join(data_dir(), "economy.db")
+        else:
+            db_path = "economy.db"
+        if data_dir() is None and (os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")):
+            logging.warning("DATA WARNING: no persistent volume is set. Balances and settings will be LOST on every "
+                            "redeploy. Attach a Volume to this service (mount path /data) and set DATA_DIR=/data.")
+        logging.info("Data folder: %s (database: %s)", data_dir() or "bot folder (not persistent)", db_path)
+        self.db = Database(db_path)
         activity.setup(self)
         self.cooldowns = Cooldowns(self)
         self.solo_ids: set[int] = set()   # typed messages that asked for a solo game

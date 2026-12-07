@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import io
 import glob
 import json
 import logging
@@ -9,7 +10,7 @@ import discord
 from discord.ext import commands, tasks
 
 from cogs.admin import ConfirmView
-from db import DATA_TABLES, SNAPSHOT_TABLES
+from db import DATA_TABLES, SNAPSHOT_TABLES, data_dir
 
 SAVE_EVERY_HOURS = 1
 SAVE_VERSION = 2   # 1 = settings only (still readable), 2 = settings plus all player data
@@ -28,7 +29,12 @@ class Autosave(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         # Next to the database by default; set AUTOSAVE_DIR to keep the saves somewhere an update won't touch
-        self.folder = os.getenv("AUTOSAVE_DIR") or os.path.join(os.path.dirname(self.bot.db.path), "autosaves")
+        if os.getenv("AUTOSAVE_DIR"):
+            self.folder = os.getenv("AUTOSAVE_DIR")
+        elif data_dir():
+            self.folder = os.path.join(data_dir(), "autosaves")
+        else:
+            self.folder = os.path.join(os.path.dirname(self.bot.db.path), "autosaves")
         self.last_run: datetime.datetime | None = None
         self.last_count = 0
         self.autosave_loop.change_interval(hours=SAVE_EVERY_HOURS)
@@ -216,6 +222,62 @@ class Autosave(commands.Cog):
             logging.exception("Restore failed for guild %s", ctx.guild.id)
             return await msg.edit(content="The restore failed and nothing was changed.", view=None)
         await msg.edit(content=f"Restored {rows} rows from the save.", view=None)
+
+    @autosave.command(name="export", description="Admin: download a copy of this server's settings and player data")
+    @commands.guild_only()
+    async def autosave_export(self, ctx: commands.Context):
+        snapshot = await self.bot.db.settings_snapshot()
+        tables = snapshot.get(ctx.guild.id)
+        if not tables:
+            return await ctx.send("This server has nothing to export yet.", ephemeral=False)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        data = {"version": SAVE_VERSION, "guild_id": ctx.guild.id, "saved_at": now.isoformat(), "tables": tables}
+        body = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if len(body) > 24 * 1024 * 1024:
+            return await ctx.send("This server's data is too big to send through Discord. Ask the bot's host for a copy "
+                                  "of the autosaves folder instead.", ephemeral=False)
+        file = discord.File(io.BytesIO(body), filename=f"{ctx.guild.id}-{now:%Y%m%d-%H%M}.json")
+        await ctx.send("Here is a copy of this server's settings, cash, bank, pets and items. Keep this file safe. "
+                       f"To restore it later, send `{self.bot.db.prefix(ctx.guild.id)}autosave import` with this file attached.",
+                       file=file, ephemeral=False)
+
+    @autosave.command(name="import", description="Admin: restore this server from a file made by autosave export")
+    @commands.guild_only()
+    async def autosave_import(self, ctx: commands.Context):
+        # Attachments only come through typed messages, so attach the file to a message that says autosave import
+        attachments = ctx.message.attachments if ctx.message is not None else []
+        if not attachments or not attachments[0].filename.endswith(".json"):
+            return await ctx.send("Attach the `.json` file from `autosave export` to your message, then send "
+                                  f"`{self.bot.db.prefix(ctx.guild.id)}autosave import`.", ephemeral=False)
+        attachment = attachments[0]
+        if attachment.size > 25 * 1024 * 1024:
+            return await ctx.send("That file is too big to be a save.", ephemeral=False)
+        try:
+            saved = json.loads((await attachment.read()).decode("utf-8"))
+            tables, saved_at = saved["tables"], saved["saved_at"]
+            when = datetime.datetime.fromisoformat(saved_at)
+        except (ValueError, KeyError, TypeError, UnicodeDecodeError):
+            return await ctx.send("That file isn't a valid save from `autosave export`.", ephemeral=False)
+        if saved.get("version", 1) > SAVE_VERSION:
+            return await ctx.send("That save was made by a newer version of the bot and can't be read here.",
+                                  ephemeral=False)
+        if saved.get("guild_id") != ctx.guild.id:
+            return await ctx.send(f"That save is from another server (id {saved.get('guild_id')}). Run the import on "
+                                  "that server instead.", ephemeral=False)
+        has_data = saved.get("version", 1) >= 2
+        view = ConfirmView(ctx.author)
+        msg = await ctx.send(
+            f"Restore this server to the copy from {discord.utils.format_dt(when, 'f')}? Everything on this server "
+            "since then (balances, pets, items, settings) is replaced by the copy.", view=view, ephemeral=False)
+        await view.wait()
+        if not view.confirmed:
+            return await msg.edit(content="Import cancelled.", view=None)
+        try:
+            rows = await self.bot.db.settings_restore(ctx.guild.id, tables, settings=True, data=has_data)
+        except Exception:
+            logging.exception("Import failed for guild %s", ctx.guild.id)
+            return await msg.edit(content="The import failed and nothing was changed.", view=None)
+        await msg.edit(content=f"Restored {rows} rows from the copy.", view=None)
 
 
 async def setup(bot):
