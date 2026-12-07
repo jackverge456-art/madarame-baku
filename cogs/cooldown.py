@@ -159,7 +159,7 @@ class Cooldown(commands.Cog):
                 continue
             secs = fmt_duration(self.bot.cooldowns.seconds(g, cmd))
             line = f"`{cmd.qualified_name}` {secs}"
-            by_cog.setdefault(cmd.cog_qualified_name or "Other", []).append(
+            by_cog.setdefault(cmd.cog_name or "Other", []).append(
                 f"**{line}**" if cmd.qualified_name in custom else line)
 
         # Discord limits: 25 fields per embed, 1024 characters per field value, 6000 characters per embed in total.
