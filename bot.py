@@ -166,8 +166,12 @@ class CurrencyBot(commands.Bot):
             reason = f"{error}\n" if isinstance(error, commands.BadArgument) else ""
             return await ctx.send(f"{reason}Usage: `{usage}`", ephemeral=False)
         logging.error("Error in command %s", ctx.command, exc_info=error)
+        detail = ""
+        if ctx.guild and ctx.author.guild_permissions.administrator:
+            # admins see the real cause in the channel, so the problem can be reported without digging through logs
+            detail = f"\n`{type(error).__name__}: {str(error)[:300]}`"
         try:
-            await ctx.send("Something went wrong running that command.", ephemeral=False)
+            await ctx.send(f"Something went wrong running that command.{detail}", ephemeral=False)
         except discord.HTTPException:
             pass
 

@@ -73,10 +73,11 @@ class PlayAgainView(discord.ui.View):
             ctx = await bot.get_context(self.message)
             ctx.author, ctx.command, ctx.invoked_with = self.user, command, command.qualified_name
             await info["command"].callback(info["cog"], ctx, *info["args"], solo=info["solo"], **info["kwargs"])
-        except Exception:
+        except Exception as e:
             logging.exception("Play again failed for %s", command.qualified_name)
             bot.cooldowns.give_back(guild_id, self.user.id, command)
-            await info["channel"].send("Couldn't start that game again. Try the command.",
+            await info["channel"].send(f"Couldn't start that game again. Try the command.\n"
+                                       f"`{type(e).__name__}: {str(e)[:300]}`",
                                        allowed_mentions=discord.AllowedMentions.none())
 
     async def on_timeout(self):
