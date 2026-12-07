@@ -136,8 +136,9 @@ def as_player(ctx, member: discord.Member):
     return proxy
 
 
-def lobby():
-    """Put this on a bet game's callback: the command opens a lobby before the game runs."""
+def lobby(shared: bool = False):
+    """Put this on a bet game's callback: the command opens a lobby before the game runs.
+    shared=True: one game for the whole lobby (ctx.lobby_players lists everyone). Otherwise every player gets their own game."""
     def decorator(func):
         sig = inspect.signature(func)
 
@@ -178,6 +179,10 @@ def lobby():
                 pass
             if not joiners:
                 remember(ctx, self, ctx.command, args, kwargs, solo=True)
+                return await func(self, ctx, *args, **kwargs)
+            if shared:
+                ctx.lobby_players = [ctx.author] + joiners
+                remember(ctx, self, ctx.command, args, kwargs, solo=False)
                 return await func(self, ctx, *args, **kwargs)
             players = [ctx] + [as_player(ctx, p) for p in joiners]
             for c in players:

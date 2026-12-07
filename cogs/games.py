@@ -1,3 +1,4 @@
+import asyncio
 import random
 import re
 from typing import Literal, Optional
@@ -12,6 +13,8 @@ from animation import intro, reveal, swap
 from casino_utils import OwnedView, outcome
 from gamefmt import LIVE, LOSS, WIN, card, shade, verdict
 from lobby import lobby
+from activegames import MULTI_SECONDS
+from replay import offer
 
 
 def card_label(rank: int) -> str:
@@ -322,6 +325,113 @@ class RussianRouletteView(OwnedView):
         await self.pay_and_finish(interaction, f"✅ Cashed out **{fmt(self.pot, self.guild_id)}**.")
 
 
+class SharedRouletteView(discord.ui.View):
+    """One revolver for the whole lobby. Players take turns pulling. Whoever is hit is out, and the last player standing
+    takes the pot. If every bullet has been fired, the players left split the pot."""
+
+    def __init__(self, bot, ctx, players: list[discord.Member], bet: int, bullets: int):
+        super().__init__(timeout=None)
+        self.bot, self.ctx, self.bet, self.bullets = bot, ctx, bet, bullets
+        self.guild_id = ctx.guild.id
+        self.host = ctx.author
+        self.alive = list(players)
+        self.loaded = set(random.sample(range(1, CHAMBERS + 1), bullets))
+        self.pot = bet * len(players)
+        self.pulls = 0
+        self.turn = 0
+        self.log: list[str] = []
+        self.done = False
+        self.token = 0
+        self.lock = asyncio.Lock()
+        self.message: discord.Message | None = None
+
+    def current(self) -> discord.Member:
+        return self.alive[self.turn % len(self.alive)]
+
+    def embed(self, final: bool = False) -> discord.Embed:
+        chambers = "🔫 " + "🟢" * self.pulls + "⚪" * (CHAMBERS - self.pulls)
+        alive = ", ".join(p.display_name for p in self.alive)
+        fields = [("Pot", fmt(self.pot, self.guild_id)), ("Still in", alive)]
+        if not final:
+            fields.append(("Turn", self.current().display_name))
+        footer = f"Bet {fmt(self.bet, self.guild_id)} each • {self.bullets} bullet{'s' if self.bullets > 1 else ''}"
+        line = "\n".join(self.log[-4:]) + "\n" if self.log else ""
+        return card(self.host, "🔫 Russian roulette (shared)", f"{line}{chambers}", fields, footer, LIVE)
+
+    async def _show(self, view=True):
+        try:
+            await self.message.edit(embed=self.embed(final=not view), view=self if view else None)
+        except discord.HTTPException:
+            pass
+
+    def schedule_idle(self):
+        self.token += 1
+        asyncio.get_running_loop().create_task(self._idle(self.token))
+
+    async def _idle(self, token: int):
+        await asyncio.sleep(MULTI_SECONDS)
+        if token == self.token and not self.done:
+            self.log.append(f"⏱️ {self.current().display_name} was too slow.")
+            await self.take_pull()
+
+    async def take_pull(self):
+        async with self.lock:
+            if self.done:
+                return
+            shooter = self.current()
+            self.pulls += 1
+            index = self.turn % len(self.alive)
+            if self.pulls in self.loaded:
+                self.alive.pop(index)
+                self.log.append(f"💥 **{shooter.display_name}** was hit and is out.")
+                self.turn = index % len(self.alive) if self.alive else 0
+            else:
+                self.turn = (index + 1) % len(self.alive)
+                self.log.append(f"🟢 {shooter.display_name} survived.")
+            if len(self.alive) == 1:
+                return await self._finish(f"🏆 **{self.alive[0].display_name}** is the last one standing.", self.alive)
+            if not any(chamber > self.pulls for chamber in self.loaded):
+                return await self._finish("✅ All bullets fired. The players still in split the pot.", self.alive)
+        await self._show()
+        self.schedule_idle()
+
+    async def _finish(self, note: str, winners: list[discord.Member]):
+        self.done = True
+        self.token += 1
+        share, extra = divmod(int(self.pot * HOUSE_EDGE), len(winners))
+        for i, w in enumerate(winners):
+            await self.bot.db.add(self.guild_id, w.id, share + (extra if i == 0 else 0))
+        names = ", ".join(w.display_name for w in winners)
+        self.log.append(f"{note} {names} share **{fmt(int(self.pot * HOUSE_EDGE), self.guild_id)}**.")
+        self.stop()
+        await self._show(view=False)
+        offer(self.guild_id, self.host.id)
+
+    @discord.ui.button(label="Pull the trigger", style=discord.ButtonStyle.danger)
+    async def pull_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.defer()
+        current = self.current()
+        if interaction.user.id != current.id:
+            return await interaction.response.send_message(f"It's {current.display_name}'s turn.", ephemeral=True)
+        await interaction.response.defer()
+        await self.take_pull()
+
+
+async def start_shared_roulette(bot, ctx, players: list[discord.Member], bet: int, bullets: int):
+    taken = []
+    for p in players:
+        if not await bot.db.remove(ctx.guild.id, p.id, bet):
+            for q in taken:                      # someone can't cover the bet: give everyone's money back
+                await bot.db.add(ctx.guild.id, q.id, bet)
+            return await ctx.send(f"{p.display_name} can't cover the {fmt(bet, ctx.guild.id)} bet, so nobody was charged.",
+                                  ephemeral=False)
+        taken.append(p)
+    view = SharedRouletteView(bot, ctx, players, bet, bullets)
+    view.message = await ctx.send(embed=view.embed(), view=view, ephemeral=False)
+    view.schedule_idle()
+
+
 # ---------- Roulette ----------
 
 REDS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
@@ -450,8 +560,11 @@ class Games(commands.Cog):
     @commands.guild_only()
     @game_cooldown()
     @app_commands.describe(bullets="1 to 5 bullets in the six chambers. More bullets pay more per pull")
-    @lobby()
+    @lobby(shared=True)
     async def russian_roulette(self, ctx: commands.Context, bet: Bet, bullets: commands.Range[int, 1, 5] = 1, solo: bool = False):
+        lobby_players = getattr(ctx, "lobby_players", None)
+        if lobby_players and len(lobby_players) > 1:
+            return await start_shared_roulette(self.bot, ctx, lobby_players, bet, bullets)
         if not await self.take_bet(ctx, bet):
             return
         view = RussianRouletteView(self.bot.db, ctx.author, ctx.guild.id, bet, bullets)
