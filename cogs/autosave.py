@@ -54,11 +54,16 @@ class Autosave(commands.Cog):
         return os.path.join(self.folder, f"{guild_id}.json")
 
     def read_file(self, guild_id: int) -> dict | None:
-        try:
-            with open(self.path_for(guild_id), encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            return None
+        """The newest readable save for a server. Falls back to the previous save (.bak) if the newest is damaged."""
+        for path in (self.path_for(guild_id), self.path_for(guild_id) + ".bak"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                logging.exception("Autosave couldn't read %s", path)
+        return None
 
     def write_file(self, guild_id: int, tables: dict, now: datetime.datetime):
         os.makedirs(self.folder, exist_ok=True)
@@ -151,7 +156,8 @@ class Autosave(commands.Cog):
     async def autosave(self, ctx: commands.Context):
         saved = self.read_file(ctx.guild.id)
         if saved is None:
-            text = "Nothing has been saved for this server yet. Use `autosave now` to save everything right away."
+            text = (f"Nothing has been saved for this server yet. Use `autosave now` to save everything right away. "
+                    f"Saves are kept in `{self.folder}`.")
         else:
             when = datetime.datetime.fromisoformat(saved["saved_at"])
             tables = saved["tables"]
@@ -175,14 +181,16 @@ class Autosave(commands.Cog):
             logging.exception("Manual autosave failed for guild %s", ctx.guild.id)
             return await ctx.send("Couldn't write the save file. Check the bot's console.", ephemeral=False)
         await ctx.send(f"Saved {count_rows(tables, SNAPSHOT_TABLES)} settings and the data of "
-                       f"{len(tables.get('users', []))} players (cash, pets, items) for this server.", ephemeral=False)
+                       f"{len(tables.get('users', []))} players (cash, pets, items) for this server. "
+                       f"File: `{self.path_for(ctx.guild.id)}`", ephemeral=False)
 
     @autosave.command(name="restore", description="Admin: put this server's settings and player data back to the last save")
     @commands.guild_only()
     async def autosave_restore(self, ctx: commands.Context):
         saved = self.read_file(ctx.guild.id)
         if saved is None:
-            return await ctx.send("There's no save for this server to restore.", ephemeral=False)
+            return await ctx.send(f"There's no save for this server to restore. The bot looked in `{self.folder}`.",
+                                  ephemeral=False)
         when = datetime.datetime.fromisoformat(saved["saved_at"])
         has_data = saved.get("version", 1) >= 2
         view = ConfirmView(ctx.author)
