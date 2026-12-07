@@ -305,7 +305,7 @@ class DuelFightView(discord.ui.View):
         await self.repost(interaction)
 
     async def repost(self, interaction):
-        """Post the fight as a new message each round, so the history of earlier rounds stays visible."""
+        """Post the fight as a new message each round and delete the previous round's message."""
         if interaction is not None:
             await interaction.response.defer()
         old = self.message
@@ -313,9 +313,12 @@ class DuelFightView(discord.ui.View):
         self.message = await channel.send(embed=self.embed(), view=self)
         if old is not None:
             try:
-                await old.edit(view=None)
+                await old.delete()
             except discord.HTTPException:
-                pass
+                try:                       # no permission to delete: at least take its buttons off
+                    await old.edit(view=None)
+                except discord.HTTPException:
+                    pass
 
     async def finish(self, interaction, winner: discord.Member | None, note: str):
         self.done = True
