@@ -56,18 +56,25 @@ class PlayAgainView(discord.ui.View):
 
     @discord.ui.button(label="Play again", emoji="🔁", style=discord.ButtonStyle.success)
     async def again(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Discord needs a reply within 3 seconds, so acknowledge the press before anything else
+        command = self.info["command"]
+        logging.info("Play again pressed by %s for %s", interaction.user.id, command.qualified_name)
         if interaction.user.id != self.user.id:
             return await interaction.response.send_message("This isn't your game.", ephemeral=True)
+        await interaction.response.defer()
         info, bot = self.info, self.info["bot"]
-        guild_id, command = info["guild"].id, info["command"]
+        guild_id = info["guild"].id
         wait = bot.cooldowns.take(guild_id, self.user.id, command)
         if wait:
             from cooldowns import retry_text
-            return await interaction.response.send_message(
+            return await interaction.followup.send(
                 f"You can play `{command.qualified_name}` again in **{retry_text(wait)}**.", ephemeral=True)
         self.stop()
         button.disabled = True
-        await interaction.response.edit_message(view=self)
+        try:
+            await self.message.edit(view=self)
+        except discord.HTTPException:
+            pass
         try:
             # A context that acts as this member, so the game's own messages and checks work as they do for a command
             ctx = await bot.get_context(self.message)
