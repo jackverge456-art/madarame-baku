@@ -189,17 +189,42 @@ Cooldowns, payouts, rob odds and the prefix are in `config.py`. Currency symbol,
 
 **Durability:** all shop gear (weapons, armour, pet gear and the Mythic Lure) wears out and breaks for good, and has to be bought again. The ranges are hidden from players and set in `DURABILITY` in `config.py` as (guaranteed uses, most uses): 2-5 for the cheapest items up to 12-24 for the best weapon and armour. A weapon is used each time its owner does a strike or heavy strike, armour each time it takes one (blocked or dodged too), the lure each time you explore. The player is told once when an item reaches its guaranteed uses, then every use has a growing chance to break it. Mid duel breaks play a short animation and the fighter switches to their next best item.
 
+## Updating the bot without losing data
+
+Your data is **never inside the update zip**. These are created by the bot and are not in the zip, so copying the new
+files over your bot folder leaves them alone:
+
+| File or folder | What it holds |
+|---|---|
+| `economy.db` (and `economy.db-wal`, `economy.db-shm`) | Everyone's cash, bank, pets, items and all settings |
+| `autosaves/` | The hourly saves, one file per server |
+| `backups/` | A copy of the database made every time the bot starts (newest 20) |
+| `.env` | Your bot token and settings |
+
+Steps: stop the bot, copy the new files into your bot folder and choose **Replace/Merge** (never delete the old folder
+first), then start the bot. On start it makes a database backup and restores anything missing from the autosaves.
+
+**Safest setup:** put the data outside the bot's folder. In `.env` set `DB_PATH` to a full path such as
+`C:/botdata/economy.db` (first move `economy.db`, `backups` and `autosaves` there). The backups and autosaves then
+follow it automatically, and replacing or even deleting the bot folder can't touch them.
+
 ## Autosave
 
-Every hour the bot saves each server's admin-set settings (prefix, currency, limits, cooldowns, aliases, shop and pet
-prices, log channels, permits, role income, custom pets, pet XP) to `autosaves/<server id>.json` next to `economy.db`.
-Servers whose settings haven't changed are skipped, the previous save is kept as `.json.bak`, and one last save runs
-when the bot shuts down.
+Every hour the bot saves everything about each server to `autosaves/<server id>.json` next to `economy.db`:
+- **Player data:** everyone's cash, bank, debt and cooldowns, pets (with counts, levels and xp), items and their wear,
+  favourite pets, role income claims, pending reminders and the Eternal Merchant's stock.
+- **Settings:** prefix, currency, limits, cooldowns, aliases, shop and pet prices, log channels, permits, role income,
+  custom pets, pet XP.
 
-Admin commands: `autosave` (status), `autosave now` (save immediately), `autosave restore` (put the saved settings
-back, with a confirm button). Restoring never touches balances, pets or items.
+Servers that haven't changed are skipped, the previous save is kept as `.json.bak`, and one last save runs when the
+bot shuts down.
 
-**Updating the bot:** the saves are read on every start. If a server has a save but no settings in the database (for
-example you started a new version with a fresh `economy.db`), its settings are restored automatically. Keep the
-`autosaves` folder (or set `AUTOSAVE_DIR` in `.env` to a folder outside the bot's) when you replace the code. Servers
-that already have settings in the database are never overwritten at startup.
+Admin commands: `autosave` (status), `autosave now` (save immediately), `autosave restore` (put the saved data back,
+with a confirm button). Restoring puts balances, pets and items back as they were at the time of the save, so anything
+earned since then is lost. Saves made by older versions only hold settings, and restoring from one leaves balances,
+pets and items alone.
+
+**Updating the bot:** the saves are read on every start. If a server has a save but no settings in the database, or no
+player data (for example you started a new version with a fresh `economy.db`), the missing part is restored
+automatically. Keep the `autosaves` folder (or set `AUTOSAVE_DIR` in `.env` to a folder outside the bot's) when you
+replace the code. Settings or player data that are already in the database are never overwritten at startup.

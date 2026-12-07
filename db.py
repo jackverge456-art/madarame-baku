@@ -202,6 +202,11 @@ NO_CAP = 2**62
 SNAPSHOT_TABLES = ("guild_settings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
                    "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets")
 RESTORE_KEEP_EXTRA = ("custom_pets",)
+# Tables holding what players own and earn: everyone's cash, bank, debt and cooldowns, pets (with levels and xp),
+# items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
+# Saved by the autosave cog together with the settings above.
+DATA_TABLES = ("users", "pets", "items", "item_wear", "pet_favourites", "role_income_claims", "reminders",
+               "eternal_merchant")
 
 
 class Database:
@@ -333,13 +338,14 @@ class Database:
             await self.conn.close()
             self.conn = None
 
-    # ----- autosave: snapshot and restore of the settings admins configure -----
+    # ----- autosave: snapshot and restore of settings and player data -----
 
     async def settings_snapshot(self) -> dict[int, dict[str, list[dict]]]:
-        """Every server's admin-set configuration: guild id -> table -> rows."""
+        """Everything worth saving, per server: guild id -> table -> rows. Covers the admin-set configuration
+        (SNAPSHOT_TABLES) and all player data (DATA_TABLES: cash, bank, pets, items and so on)."""
         out: dict[int, dict[str, list[dict]]] = {}
-        async with self.lock:
-            for table in SNAPSHOT_TABLES:
+        async with self.lock:   # one lock hold, so the saved balances and pets all belong to the same moment
+            for table in SNAPSHOT_TABLES + DATA_TABLES:
                 cur = await self.conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")
                 names = [d[0] for d in cur.description]
                 for row in await cur.fetchall():
@@ -347,13 +353,15 @@ class Database:
                     out.setdefault(record["guild_id"], {}).setdefault(table, []).append(record)
         return out
 
-    async def settings_restore(self, guild_id: int, tables: dict[str, list[dict]]) -> int:
-        """Put one server's settings back to a snapshot. Balances, pets owned and items are never touched.
-        Returns how many rows were written."""
+    async def settings_restore(self, guild_id: int, tables: dict[str, list[dict]],
+                               settings: bool = True, data: bool = True) -> int:
+        """Put one server back to a snapshot. settings covers the admin-set configuration, data covers balances,
+        pets, items and the rest of the player data. Returns how many rows were written."""
+        groups = (SNAPSHOT_TABLES if settings else ()) + (DATA_TABLES if data else ())
         written = 0
         async with self.lock:
             try:
-                for table in SNAPSHOT_TABLES:
+                for table in groups:
                     cur = await self.conn.execute(f"PRAGMA table_info({table})")
                     valid = {row[1] for row in await cur.fetchall()}
                     if table not in RESTORE_KEEP_EXTRA:   # custom pets are only added back, never deleted

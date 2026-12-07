@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import glob
 import json
@@ -8,13 +9,21 @@ import discord
 from discord.ext import commands, tasks
 
 from cogs.admin import ConfirmView
+from db import DATA_TABLES, SNAPSHOT_TABLES
 
 SAVE_EVERY_HOURS = 1
+SAVE_VERSION = 2   # 1 = settings only (still readable), 2 = settings plus all player data
+
+
+def count_rows(tables: dict, names: tuple) -> int:
+    return sum(len(tables.get(name, [])) for name in names)
 
 
 class Autosave(commands.Cog):
-    """Every hour, saves the settings admins set with commands (prefix, currency, cooldowns, limits, aliases, shop
-    prices, log channels, permits and so on) to one file per server. Admins can look at it and restore from it."""
+    """Every hour, saves everything about each server to one file: the settings admins set with commands (prefix,
+    currency, cooldowns, limits, aliases, shop prices, log channels, permits and so on) and all player data (cash,
+    bank, debt, pets and their levels, items, favourites, role income claims, reminders, merchant stock).
+    Admins can look at it and restore from it."""
 
     def __init__(self, bot):
         self.bot = bot
@@ -54,10 +63,10 @@ class Autosave(commands.Cog):
     def write_file(self, guild_id: int, tables: dict, now: datetime.datetime):
         os.makedirs(self.folder, exist_ok=True)
         path = self.path_for(guild_id)
-        data = {"version": 1, "guild_id": guild_id, "saved_at": now.isoformat(), "tables": tables}
+        data = {"version": SAVE_VERSION, "guild_id": guild_id, "saved_at": now.isoformat(), "tables": tables}
         temp = path + ".tmp"
         with open(temp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, sort_keys=True)
+            json.dump(data, f, sort_keys=True, separators=(",", ":"))   # compact: player data can be large
             f.flush()
             os.fsync(f.fileno())
         if os.path.exists(path):
@@ -65,8 +74,9 @@ class Autosave(commands.Cog):
         os.replace(temp, path)
 
     async def restore_missing(self) -> int:
-        """Restore every server that has a save file but no settings at all in the database (a new or replaced
-        database after an update). Servers that already have settings are left alone."""
+        """Bring back whatever a server is missing in the database (a new or replaced database after an update):
+        its settings if it has none at all, and its player data (cash, pets, items...) if it has none at all.
+        Anything the database already has is left alone. Returns how many servers got something back."""
         in_db = await self.bot.db.settings_snapshot()
         restored = 0
         for path in glob.glob(os.path.join(self.folder, "*.json")):
@@ -74,22 +84,31 @@ class Autosave(commands.Cog):
                 guild_id = int(os.path.basename(path)[:-5])
             except ValueError:
                 continue
-            if guild_id in in_db:
-                continue
             saved = self.read_file(guild_id)
-            if not saved or saved.get("version", 1) > 1:
+            if not saved or saved.get("version", 1) > SAVE_VERSION:
                 logging.warning("Autosave: skipping %s (unreadable or from a newer version)", path)
                 continue
+            current = in_db.get(guild_id, {})
+            saved_tables = saved["tables"]
+            want_settings = count_rows(current, SNAPSHOT_TABLES) == 0 and count_rows(saved_tables, SNAPSHOT_TABLES) > 0
+            # Version 1 saves have no player data, so there is nothing to put back from them
+            want_data = (saved.get("version", 1) >= 2 and count_rows(current, DATA_TABLES) == 0
+                         and count_rows(saved_tables, DATA_TABLES) > 0)
+            if not (want_settings or want_data):
+                continue
             try:
-                await self.bot.db.settings_restore(guild_id, saved["tables"])
+                await self.bot.db.settings_restore(guild_id, saved_tables, settings=want_settings, data=want_data)
                 restored += 1
+                logging.info("Autosave: restored %s for guild %s",
+                             " and ".join(n for n, w in (("settings", want_settings), ("player data", want_data)) if w),
+                             guild_id)
             except Exception:
                 logging.exception("Autosave couldn't restore guild %s", guild_id)
         return restored
 
     async def save_all(self, force: bool = False) -> int:
-        """Save every server's settings. A server whose settings haven't changed since its last save is skipped
-        unless force is set. Returns how many servers were written."""
+        """Save every server's settings and player data. A server that hasn't changed since its last save is
+        skipped unless force is set. Returns how many servers were written."""
         now = datetime.datetime.now(datetime.timezone.utc)
         snapshot = await self.bot.db.settings_snapshot()
         saved = 0
@@ -98,15 +117,17 @@ class Autosave(commands.Cog):
             if not force and old and old.get("tables") == json.loads(json.dumps(tables)):
                 continue
             try:
-                self.write_file(guild_id, tables, now)
+                await asyncio.to_thread(self.write_file, guild_id, tables, now)   # big servers: don't block the bot
                 saved += 1
             except OSError:
                 logging.exception("Autosave couldn't write settings for guild %s", guild_id)
-        # A server whose settings were all removed shouldn't have them come back from an old save
-        for path in glob.glob(os.path.join(self.folder, "*.json")):
-            name = os.path.basename(path)[:-5]
-            if name.isdigit() and int(name) not in snapshot:
-                os.replace(path, path + ".bak")
+        # A server that has nothing left shouldn't have it come back from an old save. An entirely empty database
+        # is more likely a mistake than a real wipe, so then every save is left exactly as it is.
+        if snapshot:
+            for path in glob.glob(os.path.join(self.folder, "*.json")):
+                name = os.path.basename(path)[:-5]
+                if name.isdigit() and int(name) not in snapshot:
+                    os.replace(path, path + ".bak")
         self.last_run, self.last_count = now, saved
         logging.info("Autosave: %d of %d server(s) written to %s", saved, len(snapshot), self.folder)
         return saved
@@ -130,51 +151,58 @@ class Autosave(commands.Cog):
     async def autosave(self, ctx: commands.Context):
         saved = self.read_file(ctx.guild.id)
         if saved is None:
-            text = "Nothing has been saved for this server yet. Use `autosave now` to save its settings right away."
+            text = "Nothing has been saved for this server yet. Use `autosave now` to save everything right away."
         else:
             when = datetime.datetime.fromisoformat(saved["saved_at"])
-            rows = sum(len(r) for r in saved["tables"].values())
-            text = (f"This server's settings are saved automatically every {SAVE_EVERY_HOURS} hour. "
-                    f"Last save: {discord.utils.format_dt(when, 'R')} ({rows} settings). "
-                    f"`autosave now` saves immediately, `autosave restore` puts the saved settings back.")
+            tables = saved["tables"]
+            text = (f"Everything on this server (settings, cash, pets, items) is saved automatically every "
+                    f"{SAVE_EVERY_HOURS} hour. Last save: {discord.utils.format_dt(when, 'R')} "
+                    f"({count_rows(tables, SNAPSHOT_TABLES)} settings, {len(tables.get('users', []))} players, "
+                    f"{count_rows(tables, ('pets',))} pet entries). "
+                    f"`autosave now` saves immediately, `autosave restore` puts the saved data back.")
         await ctx.send(text, ephemeral=False)
 
-    @autosave.command(name="now", description="Admin: save this server's settings right now")
+    @autosave.command(name="now", description="Admin: save this server's settings and player data right now")
     @commands.guild_only()
     async def autosave_now(self, ctx: commands.Context):
         snapshot = await self.bot.db.settings_snapshot()
         tables = snapshot.get(ctx.guild.id)
         if not tables:
-            return await ctx.send("This server has no custom settings to save yet.", ephemeral=False)
+            return await ctx.send("This server has nothing to save yet.", ephemeral=False)
         try:
-            self.write_file(ctx.guild.id, tables, datetime.datetime.now(datetime.timezone.utc))
+            await asyncio.to_thread(self.write_file, ctx.guild.id, tables, datetime.datetime.now(datetime.timezone.utc))
         except OSError:
             logging.exception("Manual autosave failed for guild %s", ctx.guild.id)
             return await ctx.send("Couldn't write the save file. Check the bot's console.", ephemeral=False)
-        rows = sum(len(r) for r in tables.values())
-        await ctx.send(f"Saved {rows} settings for this server.", ephemeral=False)
+        await ctx.send(f"Saved {count_rows(tables, SNAPSHOT_TABLES)} settings and the data of "
+                       f"{len(tables.get('users', []))} players (cash, pets, items) for this server.", ephemeral=False)
 
-    @autosave.command(name="restore", description="Admin: put this server's settings back to the last save")
+    @autosave.command(name="restore", description="Admin: put this server's settings and player data back to the last save")
     @commands.guild_only()
     async def autosave_restore(self, ctx: commands.Context):
         saved = self.read_file(ctx.guild.id)
         if saved is None:
             return await ctx.send("There's no save for this server to restore.", ephemeral=False)
         when = datetime.datetime.fromisoformat(saved["saved_at"])
+        has_data = saved.get("version", 1) >= 2
         view = ConfirmView(ctx.author)
+        if has_data:
+            warning = ("Settings, cash, bank, pets, items and everything else players earned since then are lost "
+                       "and put back as they were at that time.")
+        else:
+            warning = "This is an older save with settings only, so balances, pets and items aren't touched."
         msg = await ctx.send(
-            f"Restore this server's settings to the save from {discord.utils.format_dt(when, 'f')}? "
-            f"Settings changed since then are lost. Balances, pets and items aren't touched.",
+            f"Restore this server to the save from {discord.utils.format_dt(when, 'f')}? {warning}",
             view=view, ephemeral=False)
         await view.wait()
         if not view.confirmed:
             return await msg.edit(content="Restore cancelled.", view=None)
         try:
-            rows = await self.bot.db.settings_restore(ctx.guild.id, saved["tables"])
+            rows = await self.bot.db.settings_restore(ctx.guild.id, saved["tables"], settings=True, data=has_data)
         except Exception:
             logging.exception("Restore failed for guild %s", ctx.guild.id)
             return await msg.edit(content="The restore failed and nothing was changed.", view=None)
-        await msg.edit(content=f"Restored {rows} settings from the save.", view=None)
+        await msg.edit(content=f"Restored {rows} rows from the save.", view=None)
 
 
 async def setup(bot):
