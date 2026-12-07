@@ -16,6 +16,12 @@ SAVE_EVERY_HOURS = 1
 SAVE_VERSION = 2   # 1 = settings only (still readable), 2 = settings plus all player data
 
 
+def main_guild_id() -> int | None:
+    """The server set in GUILD_ID (your main server). Its save is written every hour even if nothing changed."""
+    value = (os.getenv("GUILD_ID") or "").strip()
+    return int(value) if value.isdigit() else None
+
+
 def count_rows(tables: dict, names: tuple) -> int:
     return sum(len(tables.get(name, [])) for name in names)
 
@@ -46,6 +52,12 @@ class Autosave(commands.Cog):
             restored = await self.restore_missing()
             if restored:
                 logging.info("Autosave: restored settings for %d server(s) missing from the database", restored)
+            main = main_guild_id()
+            if main is not None:
+                if self.read_file(main) is None:
+                    logging.warning("Autosave: no save file for GUILD_ID %s yet (%s)", main, self.path_for(main))
+                else:
+                    logging.info("Autosave: GUILD_ID %s is saved hourly to %s", main, self.path_for(main))
             await self.save_all(force=True)
         except Exception:
             logging.exception("Autosave couldn't check saved settings at startup")
@@ -130,8 +142,8 @@ class Autosave(commands.Cog):
         saved = 0
         for guild_id, tables in snapshot.items():
             old = self.read_file(guild_id)
-            if not force and old and old.get("tables") == json.loads(json.dumps(tables)):
-                continue
+            if not force and guild_id != main_guild_id() and old and old.get("tables") == json.loads(json.dumps(tables)):
+                continue   # unchanged servers are skipped; the GUILD_ID server is always written
             try:
                 await asyncio.to_thread(self.write_file, guild_id, tables, now)   # big servers: don't block the bot
                 saved += 1
