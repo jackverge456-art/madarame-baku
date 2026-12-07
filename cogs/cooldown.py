@@ -1,9 +1,28 @@
+import time
+
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 import config
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration, trackable
+
+
+# database cooldowns: the column each one is stored in, and the command it belongs to
+CLAIM_COOLDOWNS = {
+    "last_daily": "daily", "last_work": "work", "last_rob": "rob", "last_crime": "crime",
+    "last_adventure": "adventure", "last_merchant": "pet merchant", "last_exploration": "exploration",
+    "last_fish": "fish", "last_dig": "dig", "last_hunt": "hunt", "last_train": "train",
+}
+
+
+def _human(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds >= 3600:
+        return f"{seconds // 3600}h {seconds % 3600 // 60}m"
+    if seconds >= 60:
+        return f"{seconds // 60}m {seconds % 60}s"
+    return f"{seconds}s"
 
 
 class Cooldown(commands.Cog):
@@ -151,6 +170,43 @@ class Cooldown(commands.Cog):
                 value += line + "\n"
             embed.add_field(name=cog, value=value, inline=True)
         await ctx.send(embed=embed, ephemeral=False)
+
+
+    @commands.hybrid_command(name="cooldowns", description="See every cooldown you have running and when it ends")
+    @commands.guild_only()
+    async def cooldowns_list(self, ctx: commands.Context):
+        g, uid, bot = ctx.guild.id, ctx.author.id, self.bot
+        now = time.time()
+        remaining: dict[str, float] = {}          # command name -> seconds left (the longest one wins)
+
+        def note(name: str, seconds_left: float):
+            if seconds_left > 0:
+                remaining[name] = max(remaining.get(name, 0), seconds_left)
+
+        for column, last in (await bot.db.cooldown_claims(g, uid)).items():
+            name = CLAIM_COOLDOWNS.get(column)
+            if name and last:
+                note(name, last + bot.cooldowns.seconds(g, name) - now)
+        chat = bot.db.settings(g)
+        last_chat = (await bot.db.cooldown_claims(g, uid)).get("last_chat", 0)
+        if last_chat:
+            note("chat money", last_chat + chat["chat_cooldown"] - now)
+        income = await bot.db.role_income(g)
+        for role_id, last in (await bot.db.role_claims(g, uid)).items():
+            if role_id in income:
+                note(f"collect (role {role_id})", last + income[role_id][1] - now)
+        for (guild_id, user_id, name), used in bot.cooldowns._last.items():
+            if guild_id == g and user_id == uid:
+                try:
+                    note(name, used + bot.cooldowns.seconds(g, name) - now)
+                except AttributeError:
+                    pass
+
+        if not remaining:
+            return await ctx.send("Nothing is cooling down. Everything is ready!", ephemeral=False)
+        lines = [f"`{name}`: ready in **{_human(left)}**" for name, left in sorted(remaining.items(), key=lambda kv: kv[1])]
+        await ctx.send(embed=discord.Embed(title="Your cooldowns", description="\n".join(lines)),
+                       ephemeral=False)
 
 
 async def setup(bot):

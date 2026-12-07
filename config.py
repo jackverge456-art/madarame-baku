@@ -261,8 +261,8 @@ def custom_guild(pet_id: str) -> int | None:
 
 # Selling a pet (pet sell): PET_SELL_RATE of its merchant price, plus PET_SELL_LEVEL_BONUS for every level above 1.
 # The merchant only sells Rare, Epic and Legendary, so Common and Uncommon use these multiples of the base rate instead.
-PET_SELL_RATE = 0.20
-PET_SELL_LEVEL_BONUS = 0.05
+PET_SELL_RATE = 0.80
+PET_SELL_LEVEL_BONUS = 0.0   # selling is a flat share of the merchant price
 PET_SELL_LOW_MULT = {"Common": 1, "Uncommon": 3}
 
 
@@ -274,7 +274,7 @@ def merchant_base_price(base_rate: int, pet_id: str) -> int:
 
 
 def pet_sell_value(base_rate: int, pet_id: str, level: int, merchant_price: int | None = None) -> int:
-    """What a pet sells for: 20% of its merchant price, plus 5% for every level above 1."""
+    """What a pet sells for: 80% of what the pet merchant charges for it."""
     if merchant_price is None:
         merchant_price = merchant_base_price(base_rate, pet_id)
     bonus = 1 + PET_SELL_LEVEL_BONUS * (max(level, 1) - 1)

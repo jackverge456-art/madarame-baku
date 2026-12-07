@@ -58,6 +58,50 @@ EXPLORE_LINES = [
 ]
 
 
+PAGE_SIZE = 10
+
+
+class RankView(discord.ui.View):
+    """A leaderboard, 10 players to a page. Only the person who asked can turn the pages."""
+
+    def __init__(self, author_id: int, guild_id: int, rows: list[tuple[int, int]], title: str):
+        super().__init__(timeout=300)
+        self.author_id, self.g, self.rows, self.title = author_id, guild_id, rows, title
+        self.page = 0
+        self.pages = max(1, -(-len(rows) // PAGE_SIZE))
+        self._sync()
+
+    def embed(self) -> discord.Embed:
+        start = self.page * PAGE_SIZE
+        chunk = self.rows[start:start + PAGE_SIZE]
+        lines = [f"**{start + i}.** <@{uid}>: {fmt(value, self.g)}" for i, (uid, value) in enumerate(chunk, 1)]
+        return discord.Embed(title=f"{self.title} • page {self.page + 1}/{self.pages}",
+                             description="\n".join(lines) or "Nobody yet!")
+
+    def _sync(self):
+        self.previous.disabled = self.page == 0
+        self.next.disabled = self.page >= self.pages - 1
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Run the leaderboard yourself to page through it.", ephemeral=False)
+            return False
+        return True
+
+    async def _turn(self, interaction: discord.Interaction, step: int):
+        self.page = max(0, min(self.pages - 1, self.page + step))
+        self._sync()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="◀ Previous", style=discord.ButtonStyle.secondary)
+    async def previous(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._turn(interaction, -1)
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+    async def next(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._turn(interaction, 1)
+
+
 class Economy(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -346,14 +390,20 @@ class Economy(commands.Cog):
         await ctx.send(f"Members now earn **{fmt(amount, g)}** per message, once every "
                        f"{fmt_duration(seconds) if seconds else 'message (no cooldown)'}.", ephemeral=False)
 
-    @commands.hybrid_command(description="Richest members in this server", aliases=["lb", "top"])
+    @commands.hybrid_command(description="Richest members in this server (net worth, cash + bank)",
+                             aliases=["lb", "top"])
     @commands.guild_only()
     async def leaderboard(self, ctx: commands.Context):
-        g = ctx.guild.id
-        rows = await self.bot.db.top(g)
-        lines = [f"**{i}.** <@{uid}>: {fmt(bal, g)}" for i, (uid, bal) in enumerate(rows, 1)]
-        embed = discord.Embed(title="Leaderboard", description="\n".join(lines) or "Nobody yet!")
-        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        rows = await self.bot.db.ranked(ctx.guild.id, "net")
+        view = RankView(ctx.author.id, ctx.guild.id, rows, "Leaderboard (net worth)")
+        await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_command(description="Richest members by cash on hand", aliases=["cashlb", "cashtop"])
+    @commands.guild_only()
+    async def cashleaderboard(self, ctx: commands.Context):
+        rows = await self.bot.db.ranked(ctx.guild.id, "cash")
+        view = RankView(ctx.author.id, ctx.guild.id, rows, "Cash leaderboard")
+        await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot):

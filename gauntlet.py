@@ -1,37 +1,36 @@
-"""PvP gauntlet: one random player is the boss with boosted stats. Everyone else duels the boss at the same time.
-Whoever beats the boss becomes a slayer, and the slayers duel each other in a bracket until one champion is left.
+"""PvP gauntlet: a single-elimination bracket of 4 or more players. Each player puts in the same bet.
 
-Pot split: if nobody beats the boss, the boss takes the whole pot. Otherwise the champion gets CHAMPION_SHARE of
-the pot and the other slayers split the rest. Players who lose to the boss get nothing."""
+Every round the players are paired off and duel. Each win gives the winner a stat buff for the rest of the tournament
+(more health and attack), so the longer you last, the stronger you get. An odd player out gets a bye to the next round.
+A draw is settled by a coin toss. The champion takes CHAMPION_SHARE of the pot and the runner-up takes the rest."""
 import asyncio
 import random
 
 import discord
 
 from cogs.pvp import DuelFightView
-from config import SHOP_ITEMS, fmt
+from config import fmt
 from duel_logic import START_HP
 from gamefmt import LIVE, card
 from utils import best_gear_ids
 
-BOSS_HP_BONUS = 40
-BOSS_BONUS = 2
-BOSS_ARMOUR = 2
-CHAMPION_SHARE = 60   # percent of the pot
+CHAMPION_SHARE = 70        # percent of the pot
+WIN_HP_BUFF = 5            # extra health per win
+WIN_ATTACK_BUFF = 1        # extra attack per win
+MIN_PLAYERS = 4
 
 
-async def build_stats(db, guild_id: int, member: discord.Member, boss: bool = False) -> dict:
+async def build_stats(db, guild_id: int, member: discord.Member, wins: int = 0) -> dict:
     owned = await db.items_owned(guild_id, member.id)
-    st = {"name": member.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
-          "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""}
-    if boss:
-        st.update(name=f"👑 {member.display_name}", max_hp=START_HP + BOSS_HP_BONUS, base_bonus=BOSS_BONUS,
-                  base_armour=BOSS_ARMOUR, prefix="👑 ")
+    st = {"name": member.display_name, "max_hp": START_HP + wins * WIN_HP_BUFF, "owned": owned, "pet": False,
+          "gear": best_gear_ids(owned), "base_bonus": wins * WIN_ATTACK_BUFF, "base_armour": 0, "prefix": "", "kit": ""}
+    if wins:
+        st["prefix"] = "🔥" * min(wins, 3) + " "
     return st
 
 
 class GauntletFight(DuelFightView):
-    """A normal duel, but it pays nothing: the gauntlet settles the pot at the end. The result is put in self.result."""
+    """A normal duel, but it pays nothing: the tournament settles the pot. The result is put in self.result."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -52,10 +51,9 @@ class GauntletFight(DuelFightView):
             self.result.set_result(winner)
 
 
-async def run_fight(ctx, db, guild_id: int, a: discord.Member, b: discord.Member, a_is_boss: bool = False,
-                    b_is_boss: bool = False):
+async def run_fight(ctx, db, guild_id: int, a: discord.Member, b: discord.Member, a_wins: int = 0, b_wins: int = 0):
     """Post one duel and wait for it. Returns the winning member, or None for a draw."""
-    stats = {a.id: await build_stats(db, guild_id, a, a_is_boss), b.id: await build_stats(db, guild_id, b, b_is_boss)}
+    stats = {a.id: await build_stats(db, guild_id, a, a_wins), b.id: await build_stats(db, guild_id, b, b_wins)}
     fight = GauntletFight(db, guild_id, a, b, 0, stats, title="👑 Gauntlet")
     fight.message = await ctx.send(content=f"{a.mention} vs {b.mention}", embed=fight.embed(), view=fight)
     fight.start_timer()
@@ -70,59 +68,54 @@ async def run_gauntlet(bot, ctx, bet: int, players: list[discord.Member]):
     for p in players:
         if await db.remove(g, p.id, bet):
             paid.append(p)
-    if len(paid) < 3:
+    if len(paid) < MIN_PLAYERS:
         for p in paid:
             await db.add(g, p.id, bet)
         for p in players:
             bot.cooldowns.give_back(g, p.id, ctx.command)
-        return await ctx.send(card(ctx.author, "👑 Gauntlet", "❌ Not enough players could pay. Stakes returned.",
-                                   color=LIVE))
+        return await ctx.send(card(ctx.author, "👑 Gauntlet",
+                                   f"❌ Not enough players could pay (need {MIN_PLAYERS}). Stakes returned.", color=LIVE))
     players = paid
     pool = bet * len(players)
-    boss = random.choice(players)
-    challengers = [p for p in players if p.id != boss.id]
+    wins = {p.id: 0 for p in players}
 
-    await ctx.send(embed=card(
-        ctx.author, "👑 Gauntlet",
-        f"**{boss.display_name}** is the boss! Everyone else duels them at once. Beat the boss to enter the final bracket.",
-        [("Pot", fmt(pool, g)), ("Players", str(len(players)))], color=LIVE))
+    await ctx.send(embed=card(ctx.author, "👑 Gauntlet",
+                              "Single elimination. Every win gives a stat buff for the rest of the tournament.",
+                              [("Pot", fmt(pool, g)), ("Players", str(len(players)))], color=LIVE))
 
-    # phase 1: everyone against the boss, all at once
-    results = await asyncio.gather(*(run_fight(ctx, db, g, c, boss, False, True) for c in challengers))
-    slayers, lines = [], []
-    for c, winner in zip(challengers, results):
-        if winner is not None and winner.id == c.id:
-            slayers.append(c)
-            lines.append(f"✅ {c.display_name} beat the boss")
-        else:
-            lines.append(f"❌ {c.display_name} lost to the boss")
-
-    # phase 2: the slayers duel each other in a bracket. A draw is settled by a coin toss.
-    random.shuffle(slayers)
-    rnd = list(slayers)
+    seeds = list(players)
+    random.shuffle(seeds)
+    rnd = seeds
+    losers: list[discord.Member] = []          # in the order they were knocked out
+    round_no = 0
     while len(rnd) > 1:
+        round_no += 1
         pairs = [(rnd[i], rnd[i + 1]) for i in range(0, len(rnd) - 1, 2)]
         bye = [rnd[-1]] if len(rnd) % 2 else []
-        winners = await asyncio.gather(*(run_fight(ctx, db, g, a, b) for a, b in pairs))
-        nxt = [w if w is not None else random.choice((a, b)) for (a, b), w in zip(pairs, winners)]
+        names = ", ".join(a.display_name for a in rnd)
+        await ctx.send(embed=card(ctx.author, f"👑 Round {round_no}", f"Players left: {names}", color=LIVE))
+        winners = await asyncio.gather(*(run_fight(ctx, db, g, a, b, wins[a.id], wins[b.id]) for a, b in pairs))
+        nxt = []
+        for (a, b), w in zip(pairs, winners):
+            if w is None:
+                w = random.choice((a, b))       # a draw is settled by a coin toss
+            loser = b if w.id == a.id else a
+            wins[w.id] += 1
+            losers.append(loser)
+            nxt.append(w)
         rnd = nxt + bye
-    champion = rnd[0] if rnd else None
 
-    # payouts
-    if champion is None:
-        await db.add(g, boss.id, pool)
-        summary = f"👑 Nobody beat **{boss.display_name}**. The boss takes **{fmt(pool, g)}**."
-    else:
-        others = [s for s in slayers if s.id != champion.id]
-        champ_cut = pool * CHAMPION_SHARE // 100
-        if others:
-            each = (pool - champ_cut) // len(others)
-            for s in others:
-                await db.add(g, s.id, each)
-            champ_cut = pool - each * len(others)
-        await db.add(g, champion.id, champ_cut)
-        share = f"{fmt(champ_cut, g)} (champion)" + (f", others {fmt(each, g)} each" if others else "")
-        summary = f"🏆 **{champion.display_name}** is the champion: {share}."
+    champion = rnd[0]
+    runner_up = losers[-1]
+    champ_cut = pool * CHAMPION_SHARE // 100
+    runner_cut = pool - champ_cut
+    await db.add(g, champion.id, champ_cut)
+    await db.add(g, runner_up.id, runner_cut)
 
-    await ctx.send(embed=card(ctx.author, "👑 Gauntlet", summary, [("Results", "\n".join(lines))],
-                              footer=f"Pot {fmt(pool, g)}", color=LIVE))
+    placings = [champion, runner_up] + list(reversed(losers))[1:]
+    lines = [f"{i}. {p.display_name} ({wins[p.id]} win{'s' if wins[p.id] != 1 else ''})"
+             for i, p in enumerate(placings, 1)]
+    await ctx.send(embed=card(ctx.author, "👑 Gauntlet",
+                              f"🏆 **{champion.display_name}** is the champion: {fmt(champ_cut, g)}. "
+                              f"**{runner_up.display_name}** takes {fmt(runner_cut, g)}.",
+                              [("Placings", "\n".join(lines))], footer=f"Pot {fmt(pool, g)}", color=LIVE))

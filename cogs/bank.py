@@ -7,7 +7,7 @@ from discord.ext import commands
 from config import MAX_BET, fmt
 from utils import group_help, parse_amount, resolve_amount
 
-AMOUNT_HELP = "A number (1000, 2k, 1.5m), 'half' or 'all'"
+AMOUNT_HELP = "A number (1000, 2k, 1.5m, 5e6), 'half' or 'all'"
 BAD_AMOUNT = "Enter a positive amount like `500`, `2k`, `half` or `all`."
 
 
@@ -99,21 +99,17 @@ class Bank(commands.Cog):
 
     @commands.hybrid_group(name="give", description="Give coins to another member", fallback="coins")
     @commands.guild_only()
-    async def give(self, ctx: commands.Context, user: discord.Member, amount: commands.Range[int, 1, MAX_BET]):
-        g = ctx.guild.id
-        if user.bot or user.id == ctx.author.id:
-            return await ctx.send("Pick a different member.", ephemeral=False)
-        ok = await self.bot.db.transfer(g, ctx.author.id, user.id, amount)
-        if not ok:
-            return await ctx.send(
-                "That failed: you may not have enough coins, or they're at the max cash limit.", ephemeral=False
-            )
-        await ctx.send(f"{ctx.author.mention} gave {fmt(amount, g)} to {user.mention}.")
+    @app_commands.describe(amount=AMOUNT_HELP)
+    async def give(self, ctx: commands.Context, user: discord.Member, amount: str):
+        await self._give(ctx, user, amount)
 
-    @give.command(name="money", description="Give your money to another member (supports 2k, 1.5m, all)")
+    @give.command(name="money", description="Give your money to another member (supports 2k, 1.5m, half, all)")
     @commands.guild_only()
     @app_commands.describe(amount=AMOUNT_HELP)
     async def give_money(self, ctx: commands.Context, user: discord.Member, amount: str):
+        await self._give(ctx, user, amount)
+
+    async def _give(self, ctx: commands.Context, user: discord.Member, amount: str):
         db, g, me = self.bot.db, ctx.guild.id, ctx.author
         if user.bot or user.id == me.id:
             return await ctx.send("Pick a different member.", ephemeral=False)
@@ -133,6 +129,7 @@ class Bank(commands.Cog):
         if not await db.transfer(g, me.id, user.id, value):
             return await ctx.send("That transfer failed, try again.", ephemeral=False)
         await ctx.send(f"{me.mention} gave {fmt(value, g)} to {user.mention}.")
+        await self.bot.audit(g, f"💸 {me.mention} gave {fmt(value, g)} to {user.mention}.")
         await self.bot.audit(g, f"💸 {me.mention} gave {fmt(value, g)} to {user.mention}.")
 
 

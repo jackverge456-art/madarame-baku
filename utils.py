@@ -13,18 +13,21 @@ from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_BONUS_MAX_COPIES, EXP
 Amount = commands.Range[int, 1, 10**12]
 NO_FUNDS = "You don't have enough coins for that bet."
 
-_AMOUNT_RE = re.compile(r"^(\d+(?:\.\d+)?)([km]?)$")
+_AMOUNT_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:e(\d{1,2})|([km]?))$")
 
 
 def parse_amount(text: str) -> tuple[bool, int | None]:
-    """'all' -> (True, None); '500', '1,500', '2k', '1.5m' -> (True, n); anything else -> (False, None)."""
+    """'all' -> (True, None); '500', '1,500', '2k', '1.5m', '5e6' -> (True, n); anything else -> (False, None)."""
     text = text.strip().lower().replace(",", "").replace("_", "")
     if text == "all":
         return True, None
     m = _AMOUNT_RE.match(text)
     if not m:
         return False, None
-    n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2)])
+    if m.group(2) is not None:                       # scientific notation: 5e6 is 5 million
+        n = int(float(m.group(1)) * 10 ** int(m.group(2)))
+    else:
+        n = int(float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(3)])
     return (True, n) if 0 < n <= 10**12 else (False, None)
 
 

@@ -556,7 +556,7 @@ class PvPGames(commands.Cog):
         if await self.bot.db.balance(ctx.guild.id, ctx.author.id) < bet:
             ctx.bot.cooldowns.reset(ctx)
             return await ctx.send(NO_FUNDS, ephemeral=False)
-        view = GameLobby(ctx, "PvP gauntlet", bet, min_players=3, solo_ok=False)
+        view = GameLobby(ctx, "PvP gauntlet", bet, min_players=4, solo_ok=False)
         view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
         await view.wait()
         view.release()

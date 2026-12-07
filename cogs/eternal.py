@@ -34,7 +34,7 @@ class EternalMerchantView(discord.ui.LayoutView):
         total = sum(RARITIES[t][0] for t in MERCHANT_PRICE_MULT)
         odds = ", ".join(f"{RARITIES[t][1]} {t} {RARITIES[t][0] / total:.1%}" for t in MERCHANT_PRICE_MULT)
         parts = [discord.ui.TextDisplay(
-            f"## 🧳 The eternal pet merchant\n"
+            f"## 🧳 The pet merchant\n"
             f"Rare, Epic and Legendary pets at twice the usual price. Chance per slot: {odds}. "
             f"The stock is the same for everyone, each pet can only be bought once, and he gets a new stock every day.")]
         for pet_id in self.offers:
@@ -75,7 +75,7 @@ class EternalMerchantView(discord.ui.LayoutView):
             owned = await self.db.pet_add(self.g, uid, pet_id)
             await self.db.eternal_mark_sold(self.g, pet_id)
             activity.other(self.g, f"🛒 {interaction.user.mention} bought a {RARITIES[rarity][1]} **{name}** "
-                                   f"from the eternal merchant")
+                                   f"from the pet merchant")
             self.build()
             await interaction.edit_original_response(view=self)
             extra = f" You now have **{owned}**." if owned > 1 else ""

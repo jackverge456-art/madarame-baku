@@ -722,6 +722,21 @@ class Database:
             await self.conn.commit()
             return taken, owed
 
+    async def cooldown_claims(self, guild_id: int, user_id: int) -> dict[str, float]:
+        """column -> when it was last used, for every database cooldown the member has."""
+        async with self.lock:
+            cols = ", ".join(COOLDOWN_COLUMNS)
+            cur = await self.conn.execute(f"SELECT {cols} FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            row = await cur.fetchone()
+            return dict(zip(COOLDOWN_COLUMNS, row)) if row else {}
+
+    async def role_claims(self, guild_id: int, user_id: int) -> dict[int, float]:
+        """role id -> when role income was last collected from it."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT role_id, last FROM role_income_claims WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            return {rid: last for rid, last in await cur.fetchall()}
+
     async def command_grant_add(self, guild_id: int, command: str, role_id: int):
         async with self.lock:
             await self.conn.execute("INSERT OR IGNORE INTO command_grants (guild_id, command, role_id) VALUES (?, ?, ?)",
@@ -785,6 +800,14 @@ class Database:
             return applied, paid, waiting
 
     # ----- leaderboard / stats -----
+
+    async def ranked(self, guild_id: int, by: str = "net") -> list[tuple[int, int]]:
+        """Every account, highest first: by "net" (cash + bank) or by "cash"."""
+        expr = "balance + bank" if by == "net" else "balance"
+        async with self.lock:
+            cur = await self.conn.execute(
+                f"SELECT user_id, {expr} AS total FROM users WHERE guild_id=? ORDER BY total DESC, user_id", (guild_id,))
+            return await cur.fetchall()
 
     async def top(self, guild_id: int, limit: int = 10):
         """Ranked by net worth (cash + bank)."""

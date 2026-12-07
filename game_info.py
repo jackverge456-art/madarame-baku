@@ -322,11 +322,10 @@ GAMES.update({
               "is made for whoever is too slow."),
     "gauntlet": dict(
         title="👑 PvP gauntlet", usage="gauntlet <bet>",
-        about="A lobby of 3 to 8 players, one bet each. A random player becomes the boss with extra HP and gear bonus. "
-              "Everyone else duels the boss at the same time. Whoever beats the boss enters a bracket of slayers, and the "
-              "slayers duel each other until one is left. If nobody beats the boss, the boss takes the whole pot. "
-              "Otherwise the champion gets 60% and the other slayers split the rest. Losing to the boss means losing your bet. "
-              "Quit ends only your current duel."),
+        about="A single-elimination bracket of 4 to 8 players, one bet each. Players are paired off and duel each round. "
+              "Every win gives you a stat buff (more health and attack) for the rest of the tournament, so the longer you "
+              "last the stronger you get. A player with no opponent gets a bye. The champion takes 70% of the pot and the "
+              "runner-up takes the rest. Quit ends only your current duel."),
     "nim": dict(
         title="🪵 Nim", usage="nim <member> <bet>",
         about="Challenge a member. There are 15 sticks, and you take turns taking 1 to 3. Whoever takes the last stick loses "

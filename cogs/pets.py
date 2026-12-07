@@ -266,7 +266,7 @@ class Pets(commands.Cog):
         else:
             await ctx.send(f"{emoji} **{pname}** is no longer a favourite.", ephemeral=False)
 
-    @pet.command(name="sell", description="Sell one of your pets for coins (based on its rarity and level)")
+    @pet.command(name="sell", description="Sell one of your pets for 80% of the pet merchant's price")
     @commands.guild_only()
     @app_commands.describe(name="The pet to sell")
     async def pet_sell(self, ctx: commands.Context, *, name: str):
