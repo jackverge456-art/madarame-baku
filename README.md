@@ -188,3 +188,18 @@ Cooldowns, payouts, rob odds and the prefix are in `config.py`. Currency symbol,
 **Deeper mechanics:** blackjack has double down, split (one split, aces get one card each) and surrender on your first move, and the dealer checks for blackjack first. Three card poker (dealer mode) is now ante and play: see your hand, then play or fold, dealer needs Queen high, ante bonus 1/4/5. Russian roulette takes 1 to 5 bullets (`,rr 500 3`). Roulette has dozens (`1st12`, `2nd12`, `3rd12`) and columns (`column1-3`), paying 3x. `,info <game>` has the full rules.
 
 **Durability:** all shop gear (weapons, armour, pet gear and the Mythic Lure) wears out and breaks for good, and has to be bought again. The ranges are hidden from players and set in `DURABILITY` in `config.py` as (guaranteed uses, most uses): 2-5 for the cheapest items up to 12-24 for the best weapon and armour. A weapon is used each time its owner does a strike or heavy strike, armour each time it takes one (blocked or dodged too), the lure each time you explore. The player is told once when an item reaches its guaranteed uses, then every use has a growing chance to break it. Mid duel breaks play a short animation and the fighter switches to their next best item.
+
+## Autosave
+
+Every hour the bot saves each server's admin-set settings (prefix, currency, limits, cooldowns, aliases, shop and pet
+prices, log channels, permits, role income, custom pets, pet XP) to `autosaves/<server id>.json` next to `economy.db`.
+Servers whose settings haven't changed are skipped, the previous save is kept as `.json.bak`, and one last save runs
+when the bot shuts down.
+
+Admin commands: `autosave` (status), `autosave now` (save immediately), `autosave restore` (put the saved settings
+back, with a confirm button). Restoring never touches balances, pets or items.
+
+**Updating the bot:** the saves are read on every start. If a server has a save but no settings in the database (for
+example you started a new version with a fresh `economy.db`), its settings are restored automatically. Keep the
+`autosaves` folder (or set `AUTOSAVE_DIR` in `.env` to a folder outside the bot's) when you replace the code. Servers
+that already have settings in the database are never overwritten at startup.

@@ -93,7 +93,7 @@ def item_price(item_id: str, base: int) -> int:
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
 RESTRICTED_COMMANDS = {
     "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
-    "economy": "Administrator", "clean": "Administrator", "reset": "Administrator",
+    "economy": "Administrator", "autosave": "Administrator", "clean": "Administrator", "reset": "Administrator",
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
 }

@@ -24,7 +24,7 @@ logging.basicConfig(level=logging.INFO)
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.eternal",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.eternal", "cogs.autosave",
 )
 
 
@@ -188,6 +188,9 @@ class CurrencyBot(commands.Bot):
             logging.warning("Couldn't write to the audit log channel in guild %s", guild_id)
 
     async def close(self):
+        autosave = self.get_cog("Autosave")
+        if autosave is not None and self.db.conn is not None:
+            await autosave.save_all(force=True)   # one last save so nothing set since the hourly one is lost
         await self.db.close()
         await super().close()
 

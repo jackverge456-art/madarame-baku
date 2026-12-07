@@ -198,6 +198,10 @@ COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_a
 SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_channel", "base_rate", "prefix", "max_bet",
                 "chat_amount", "chat_cooldown")
 NO_CAP = 2**62
+# Tables holding what admins set up with commands. Saved every hour by the autosave cog.
+SNAPSHOT_TABLES = ("guild_settings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
+                   "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets")
+RESTORE_KEEP_EXTRA = ("custom_pets",)
 
 
 class Database:
@@ -271,6 +275,13 @@ class Database:
                 await self.conn.execute(f"ALTER TABLE guild_settings ADD COLUMN {col} INTEGER")
         await self.conn.commit()
 
+        await self._load_caches()
+
+    async def _load_caches(self):
+        """(Re)build the in-memory copies of every per-server setting from the database."""
+        for cache in (self._settings, self._aliases, self._cooldowns, self._bet_limits, self._item_prices,
+                      self._pet_xp, self._log_channels, self._pet_prices, config.COMMAND_GRANTS):
+            cache.clear()
         cur = await self.conn.execute(
             "SELECT guild_id, currency, start_balance, max_cash, max_bank, audit_channel, base_rate, prefix, max_bet, chat_amount, chat_cooldown FROM guild_settings"
         )
@@ -321,6 +332,45 @@ class Database:
             await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await self.conn.close()
             self.conn = None
+
+    # ----- autosave: snapshot and restore of the settings admins configure -----
+
+    async def settings_snapshot(self) -> dict[int, dict[str, list[dict]]]:
+        """Every server's admin-set configuration: guild id -> table -> rows."""
+        out: dict[int, dict[str, list[dict]]] = {}
+        async with self.lock:
+            for table in SNAPSHOT_TABLES:
+                cur = await self.conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2")
+                names = [d[0] for d in cur.description]
+                for row in await cur.fetchall():
+                    record = dict(zip(names, row))
+                    out.setdefault(record["guild_id"], {}).setdefault(table, []).append(record)
+        return out
+
+    async def settings_restore(self, guild_id: int, tables: dict[str, list[dict]]) -> int:
+        """Put one server's settings back to a snapshot. Balances, pets owned and items are never touched.
+        Returns how many rows were written."""
+        written = 0
+        async with self.lock:
+            try:
+                for table in SNAPSHOT_TABLES:
+                    cur = await self.conn.execute(f"PRAGMA table_info({table})")
+                    valid = {row[1] for row in await cur.fetchall()}
+                    if table not in RESTORE_KEEP_EXTRA:   # custom pets are only added back, never deleted
+                        await self.conn.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
+                    for record in tables.get(table, []):
+                        cols = [c for c in record if c in valid and c != "guild_id"]
+                        names = ", ".join(["guild_id"] + cols)
+                        marks = ", ".join("?" * (len(cols) + 1))
+                        await self.conn.execute(f"INSERT OR REPLACE INTO {table} ({names}) VALUES ({marks})",
+                                                [guild_id] + [record[c] for c in cols])
+                        written += 1
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
+            await self._load_caches()
+        return written
 
     # ----- per-server settings -----
 
