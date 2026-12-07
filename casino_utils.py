@@ -7,6 +7,7 @@ import discord
 from activegames import MULTI, MULTI_SECONDS, SOLO_SECONDS, AutoInteraction, track, untrack
 from config import fmt
 from gamefmt import LOSS, card, verdict
+from replay import offer
 from utils import NO_FUNDS
 
 
@@ -25,6 +26,7 @@ class OwnedView(discord.ui.View):
         self._gid = user.guild.id
         self._message: discord.Message | None = None
         self._idle_task: asyncio.Task | None = None
+        self.aborted = False
 
     # The timer starts once the game is on screen
     @property
@@ -89,10 +91,13 @@ class OwnedView(discord.ui.View):
         await self.abort("Timed out.")
 
     def stop(self):
+        finished = not self.done and not self.aborted
         self.done = True
         self._cancel_idle()
         untrack(self._gid, self.user.id, self)
         super().stop()
+        if finished:
+            offer(self._gid, self.user.id)
 
     # ----- aborting -----
 
@@ -104,6 +109,7 @@ class OwnedView(discord.ui.View):
         """End the game early: the bet is lost. Used by the idle timer, quit and forcequit."""
         if self.done:
             return False
+        self.aborted = True
         self.stop()
         if self._message:
             e = card(self.user, self.game, f"❌ {reason} You lost **{fmt(self.staked(), self._gid)}**.", color=LOSS)

@@ -236,7 +236,12 @@ class Database:
         folder = os.path.join(os.path.dirname(self.path), "backups")
         os.makedirs(folder, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        shutil.copy2(self.path, os.path.join(folder, f"economy-{stamp}.db"))
+        target = os.path.join(folder, f"economy-{stamp}.db")
+        shutil.copy2(self.path, target)
+        # Changes not yet folded into the main file live in the -wal file (left there after a crash)
+        for extra in ("-wal", "-shm"):
+            if os.path.exists(self.path + extra):
+                shutil.copy2(self.path + extra, target + extra)
         old = sorted(glob.glob(os.path.join(folder, "economy-*.db")))[:-20]
         for path in old:
             os.remove(path)

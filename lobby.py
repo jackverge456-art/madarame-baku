@@ -9,6 +9,8 @@ import discord
 
 import config
 from activegames import MULTI, track, untrack
+from cooldowns import retry_text
+from replay import remember
 from config import fmt
 from gamefmt import INFO, LIVE, LOSS, card
 from reminders import cooldown_card
@@ -84,7 +86,7 @@ class GameLobby(discord.ui.View):
                 f"You need {fmt(self.bet, g)} in cash to join.", ephemeral=False)
         wait = bot.cooldowns.take(g, user.id, self.ctx.command)
         if wait:
-            text = f"You can play `{self.ctx.command.qualified_name}` again in **{bot.cooldowns.text(wait)}**."
+            text = f"You can play `{self.ctx.command.qualified_name}` again in **{retry_text(wait)}**."
             return await interaction.response.send_message(
                 view=cooldown_card(bot, g, interaction.channel_id, user.id, self.ctx.command.qualified_name, wait, text),
                 ephemeral=False)
@@ -144,6 +146,8 @@ def lobby():
                 ctx.bot.solo_ids.discard(ctx.message.id)
                 solo = True
             if ctx.guild is None or solo:
+                if ctx.guild is not None:
+                    remember(ctx, self, ctx.command, args, kwargs, solo=True)
                 return await func(self, ctx, *args, **kwargs)
             bet = sig.bind(self, ctx, *args, **kwargs).arguments.get("bet")
             view = GameLobby(ctx, ctx.command.qualified_name.title(), bet)
@@ -171,8 +175,11 @@ def lobby():
             except discord.HTTPException:
                 pass
             if not joiners:
+                remember(ctx, self, ctx.command, args, kwargs, solo=True)
                 return await func(self, ctx, *args, **kwargs)
             players = [ctx] + [as_player(ctx, p) for p in joiners]
+            for c in players:
+                remember(c, self, ctx.command, args, kwargs, solo=False)
             token = MULTI.set(True)        # every game in this round gets the multiplayer timer (30s, random move)
             try:
                 results = await asyncio.gather(*(func(self, c, *args, **kwargs) for c in players), return_exceptions=True)

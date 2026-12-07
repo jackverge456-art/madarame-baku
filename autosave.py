@@ -70,10 +70,15 @@ class Autosave(commands.Cog):
         path = self.path_for(guild_id)
         data = {"version": SAVE_VERSION, "guild_id": guild_id, "saved_at": now.isoformat(), "tables": tables}
         temp = path + ".tmp"
-        with open(temp, "w", encoding="utf-8") as f:
-            json.dump(data, f, sort_keys=True, separators=(",", ":"))   # compact: player data can be large
-            f.flush()
-            os.fsync(f.fileno())
+        try:
+            with open(temp, "w", encoding="utf-8") as f:
+                json.dump(data, f, sort_keys=True, separators=(",", ":"))   # compact: player data can be large
+                f.flush()
+                os.fsync(f.fileno())
+        except Exception:
+            if os.path.exists(temp):
+                os.remove(temp)     # never leave a half-written file behind
+            raise
         if os.path.exists(path):
             os.replace(path, path + ".bak")   # keep the save before this one too
         os.replace(temp, path)
@@ -124,7 +129,7 @@ class Autosave(commands.Cog):
             try:
                 await asyncio.to_thread(self.write_file, guild_id, tables, now)   # big servers: don't block the bot
                 saved += 1
-            except OSError:
+            except Exception:   # one bad server must not stop every other server from being saved
                 logging.exception("Autosave couldn't write settings for guild %s", guild_id)
         # A server that has nothing left shouldn't have it come back from an old save. An entirely empty database
         # is more likely a mistake than a real wipe, so then every save is left exactly as it is.

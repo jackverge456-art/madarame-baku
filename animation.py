@@ -6,6 +6,7 @@ import discord
 
 from casino_logic import dice_text
 from gamefmt import LIVE, card, shade
+from replay import offer_for
 
 DELAY = 0.6
 
@@ -36,7 +37,9 @@ async def reveal(ctx, game: str, frames: list[str], line: str, net: int, fields=
                  delay: float = DELAY) -> discord.Message:
     """For games that resolve instantly: play the frames, then show the result (green win, red loss, grey push)."""
     message = await intro(ctx, game, frames, delay) if frames else None
-    return await swap(ctx, message, embed=card(ctx.author, game, line, fields, footer, shade(net)))
+    result = await swap(ctx, message, embed=card(ctx.author, game, line, fields, footer, shade(net)))
+    offer_for(ctx)
+    return result
 
 
 def dice_frames(count: int, label: str = "", rounds: int = 1) -> list[str]:

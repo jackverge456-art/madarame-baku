@@ -19,6 +19,8 @@ from config import (ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PET
                     pet_level_mult, pets_for, pet_max_level)
 from utils import Bet, best_pet, game_cooldown, group_help, parse_amount
 
+CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
+
 
 RarityName = Literal["Common", "Uncommon", "Rare", "Epic", "Legendary"]
 
@@ -392,8 +394,16 @@ class Pets(commands.Cog):
         if not ctx.author.guild_permissions.administrator:
             return await ctx.send("You need the Administrator permission to make pets.", ephemeral=False)
         g, name, emoji = ctx.guild.id, name.strip(), emoji.strip()
-        if not 1 <= len(name) <= 32 or not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
-            return await ctx.send("The name must be 1-32 characters and the emoji 1-16 characters with no spaces.", ephemeral=False)
+        custom = CUSTOM_EMOJI_RE.match(emoji)
+        if custom:
+            if ctx.guild.get_emoji(int(custom.group(1))) is None:
+                return await ctx.send("That server emoji isn't on this server. Use one from this server or a normal emoji.",
+                                      ephemeral=False)
+        elif not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
+            return await ctx.send("The name must be 1-32 characters. The emoji must be a normal emoji or a server emoji.",
+                                  ephemeral=False)
+        if not 1 <= len(name) <= 32:
+            return await ctx.send("The name must be 1-32 characters.", ephemeral=False)
         if find_pet(g, name) or len(custom_pets_of(g)) >= MAX_CUSTOM_PETS:
             return await ctx.send(f"That name is taken, or the server already has {MAX_CUSTOM_PETS} custom pets.", ephemeral=False)
         pid = new_pet_id(g, name)
