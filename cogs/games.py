@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import HOUSE_EDGE, fmt
+from casino_logic import payout
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import intro, reveal, swap
 from casino_utils import OwnedView, outcome
@@ -452,9 +453,11 @@ ROULETTE_BETS = {
     "high": (lambda n, _: 19 <= n <= 36, 2),
     "green": (lambda n, _: n == 0, 36),
     "number": (lambda n, pick: n == pick, 36),
-    "1st12": (lambda n, _: 1 <= n <= 12, 3),
-    "2nd12": (lambda n, _: 13 <= n <= 24, 3),
-    "3rd12": (lambda n, _: 25 <= n <= 36, 3),
+    # Ranges overlap at 12 and 24, so each one covers its own numbers. Multiplier = 36 / how many numbers it covers,
+    # so every range keeps the same 2.7% house edge: 1-12 covers 12 numbers (3x), 12-24 and 24-36 cover 13 (2.77x).
+    "1-12": (lambda n, _: 1 <= n <= 12, 3),
+    "12-24": (lambda n, _: 12 <= n <= 24, 36 / 13),
+    "24-36": (lambda n, _: 24 <= n <= 36, 36 / 13),
     "column1": (lambda n, _: n != 0 and n % 3 == 1, 3),
     "column2": (lambda n, _: n != 0 and n % 3 == 2, 3),
     "column3": (lambda n, _: n != 0 and n % 3 == 0, 3),
@@ -575,12 +578,12 @@ class Games(commands.Cog):
     @commands.guild_only()
     @game_cooldown()
     @app_commands.describe(
-        bet_on="red/black/even/odd/low/high pay 2x, dozens (1st12...) and columns pay 3x, green (0) or number pay 36x",
+        bet_on="red/black/even/odd/low/high pay 2x, 1-12 pays 3x, 12-24 and 24-36 pay 2.77x, columns pay 3x, green (0) or number pay 36x",
         number="Only needed when betting on a number (0-36)",
     )
     @lobby()
     async def roulette(self, ctx: commands.Context, bet: Bet,
-                       bet_on: Literal["red", "black", "even", "odd", "low", "high", "1st12", "2nd12", "3rd12",
+                       bet_on: Literal["red", "black", "even", "odd", "low", "high", "1-12", "12-24", "24-36",
                                        "column1", "column2", "column3", "green", "number"],
                        number: Optional[commands.Range[int, 0, 36]] = None, solo: bool = False):
         if bet_on == "number" and number is None:
@@ -596,11 +599,12 @@ class Games(commands.Cog):
         ball = f"{COLOR_EMOJI[wheel_color(spin)]} **{spin}**"
         spinning = [f"🎡 {COLOR_EMOJI[wheel_color(n)]} {n}" for n in random.sample(range(37), 2)]
         won = wins(spin, number)
-        if won:
-            await db.add(g, u, bet * mult)
-        net = bet * (mult - 1) if won else -bet
+        credit = payout(bet, mult) if won else 0   # whole coins; 2.77x ranges pay a little less than 2.8x
+        if credit:
+            await db.add(g, u, credit)
+        net = credit - bet
         await reveal(ctx, "🎡 Roulette", spinning, verdict(g, net), net,
-                     fields=[("Ball", ball), ("Your bet", label)], footer=f"Pays {mult}x")
+                     fields=[("Ball", ball), ("Your bet", label)], footer=f"Pays {mult:.2f}x")
 
     @commands.hybrid_command(description="Roll a dice or select a random option")
     @app_commands.describe(

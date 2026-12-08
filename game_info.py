@@ -91,9 +91,9 @@ GAMES = {
     "roulette": dict(
         title="🎡 Roulette", usage="roulette <bet> <bet on> [number]",
         about="A single zero wheel, 0 to 36. Zero is green and loses on everything except green and its own number. "
-              "Bet on red, black, even, odd, low (1-18), high (19-36), a dozen (1st12 is 1-12, 2nd12 is 13-24, 3rd12 is 25-36), "
+              "Bet on red, black, even, odd, low (1-18), high (19-36), a range (1-12, 12-24 or 24-36), "
               "a column (a third of the numbers, see below), green (0), or number (give a number 0-36).",
-        payouts="Red, black, even, odd, low, high: 2x\nDozens (1st12, 2nd12, 3rd12): 3x\n"
+        payouts="Red, black, even, odd, low, high: 2x\n1-12: 3x\n12-24 and 24-36: 2.77x (these overlap at 12 and 24)\n"
                 "Columns (column1: 1, 4, 7...34, column2: 2, 5, 8...35, column3: 3, 6, 9...36): 3x\n"
                 "Green (0) or an exact number: 36x"),
     "dice over under": dict(
