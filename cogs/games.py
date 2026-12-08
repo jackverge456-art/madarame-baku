@@ -41,16 +41,26 @@ class BlackjackView(OwnedView):
     """Hit, stand, double down, split a pair, or surrender on your first move."""
     game = "🃏 Blackjack"
 
+    def draw_dealer(self) -> int:
+        card = self.dealer_deck[self.dealer_next]
+        self.dealer_next += 1
+        return card
+
     def staked(self) -> int:
         return sum(h["bet"] for h in self.hands)
 
-    def __init__(self, db, user, guild_id: int, bet: int):
+    def __init__(self, db, user, guild_id: int, bet: int, dealer_deck: list[int] | None = None):
         super().__init__(user)
         self.db, self.guild_id, self.bet = db, guild_id, bet
         self.deck = [r for r in range(1, 14) for _ in range(4)]
         random.shuffle(self.deck)
+        # The dealer draws from dealer_deck in order. Everyone in a lobby shares it, so the dealer's cards match.
+        self.dealer_deck = dealer_deck if dealer_deck is not None else [r for r in range(1, 14) for _ in range(4)]
+        if dealer_deck is None:
+            random.shuffle(self.dealer_deck)
+        self.dealer_next = 0
         self.hands = [{"cards": [self.deck.pop(), self.deck.pop()], "bet": bet, "state": "play"}]
-        self.dealer = [self.deck.pop(), self.deck.pop()]
+        self.dealer = [self.draw_dealer(), self.draw_dealer()]
         self.active = 0
         self.first_move = True
         self.lines: list[str] = []
@@ -106,7 +116,7 @@ class BlackjackView(OwnedView):
                 h["state"] = "stand"
         if any(h["state"] == "stand" for h in self.hands):
             while hand_value(self.dealer) < 17:
-                self.dealer.append(self.deck.pop())
+                self.dealer.append(self.draw_dealer())
         d = hand_value(self.dealer)
         dealer_natural = len(self.dealer) == 2 and d == 21
         many = len(self.hands) > 1
@@ -532,7 +542,7 @@ class Games(commands.Cog):
     async def blackjack(self, ctx: commands.Context, bet: Bet, solo: bool = False):
         if not await self.take_bet(ctx, bet):
             return
-        view = BlackjackView(self.bot.db, ctx.author, ctx.guild.id, bet)
+        view = BlackjackView(self.bot.db, ctx.author, ctx.guild.id, bet, getattr(ctx, "lobby_dealer_deck", None))
         msg = await intro(ctx, "🃏 Blackjack", ["🃏 Dealing…"])
         if hand_value(view.player) == 21 or hand_value(view.dealer) == 21:  # a natural on either side: settle now
             return await swap(ctx, msg, embed=await view.settle())

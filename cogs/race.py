@@ -43,9 +43,9 @@ class LobbyView(discord.ui.View):
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in self.joined:
-            return await interaction.response.send_message("You're already in this race.", ephemeral=False)
+            return await interaction.response.send_message("You're already in this race.", ephemeral=False, delete_after=5)
         if len(self.joined) >= LANES:
-            return await interaction.response.send_message("The race is full.", ephemeral=False)
+            return await interaction.response.send_message("The race is full.", ephemeral=False, delete_after=5)
         best = await best_pet_level(self.db, self.g, uid)
         if best is None:
             return await interaction.response.send_message(
@@ -58,7 +58,7 @@ class LobbyView(discord.ui.View):
     @discord.ui.button(label="Start now", style=discord.ButtonStyle.primary)
     async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
-            return await interaction.response.send_message("Only the host can start the race early.", ephemeral=False)
+            return await interaction.response.send_message("Only the host can start the race early.", ephemeral=False, delete_after=5)
         await interaction.response.defer()
         self.stop()
 
