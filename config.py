@@ -28,8 +28,8 @@ TRAIN_FACTOR = {"Common": 0.6, "Uncommon": 0.7, "Rare": 0.8, "Epic": 0.9, "Legen
 # /crime: like /work but riskier and better paid (rewards and fines are multiples of the base rate)
 CRIME_COOLDOWN = 60 * 60
 CRIME_SUCCESS_CHANCE = 0.50
-CRIME_REWARD_MULT = (3.0, 8.0)
-CRIME_FINE_MULT = (1.5, 3.0)
+CRIME_REWARD_MULT = (2.0, 5.0)
+CRIME_FINE_MULT = (1.5, 2.5)
 
 # Fines are taken from a member's cash and bank. Whatever they can't cover goes on their debt at this multiple of the
 # shortfall, and is repaid automatically from their future earnings.
