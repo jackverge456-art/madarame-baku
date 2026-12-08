@@ -9,7 +9,7 @@ from discord.ext import commands
 
 from discord import app_commands
 
-from config import (CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
+from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCESS_CHANCE, CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
                     DIG_MULT, FISH_MULT, HUNT_MULT, PET_BONUS, PETS, RARITIES,
                     ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
@@ -222,6 +222,30 @@ class Economy(commands.Cog):
         if not owed:
             return await ctx.send(f"🚔 **Busted!** You got caught and paid a **{fmt(taken, g)}** fine.")
         await ctx.send(f"🚔 **Busted!** You paid **{fmt(taken, g)}** of your **{fmt(fine, g)}** fine. The other "
+                       f"**{fmt(owed, g)}** went on your debt, and will be repaid from your future earnings.")
+
+    @commands.hybrid_command(description="A quick hustle. Safer than crime, but it pays less on average")
+    @commands.guild_only()
+    async def slut(self, ctx: commands.Context):
+        db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
+        left = await db.claim(g, uid, "last_slut", self.bot.cooldowns.seconds(g, "slut"))
+        if left:
+            return await ctx.send(view=remind_card(ctx, f"You need a break. Try again in **{human_time(left)}**.", left),
+                                  ephemeral=False)
+        base = db.settings(g)["base_rate"]
+        if random.random() < SLUT_SUCCESS_CHANCE:
+            reward = max(1, round(base * random.uniform(*SLUT_REWARD_MULT)))
+            await db.add(g, uid, reward)
+            deed = random.choice(["ran a few errands for a shady client", "hustled tourists on the pier",
+                                  "sold trinkets at a night market", "talked your way out of a bar tab",
+                                  "tended bar at a rowdy party"])
+            return await ctx.send(f"💸 **Nice work!** You {deed} and made **{fmt(reward, g)}**."
+                                  + await self.pet_bonus_text(g, uid, base))
+        fine = max(1, round(base * random.uniform(*SLUT_FINE_MULT)))
+        taken, owed = await db.fine(g, uid, fine, DEBT_MULT * (1 - CRIME_DEBT_REDUCTION))
+        if not owed:
+            return await ctx.send(f"🚓 **Caught!** The job fell through and you paid a **{fmt(taken, g)}** fine.")
+        await ctx.send(f"🚓 **Caught!** You paid **{fmt(taken, g)}** of your **{fmt(fine, g)}** fine. The other "
                        f"**{fmt(owed, g)}** went on your debt, and will be repaid from your future earnings.")
 
     @commands.hybrid_group(name="rate", description="See the economy base rate that rewards scale from",

@@ -255,6 +255,12 @@ GAMES = {
         payouts=f"Work pay × {config.ADVENTURE_PAY_MULT} (base rate × {config.WORK_MIN_MULTIPLIER} to × "
                 f"{config.WORK_MAX_MULTIPLIER}, then × {config.ADVENTURE_PAY_MULT}). "
                 f"Cooldown: {_hours(config.ADVENTURE_COOLDOWN)}."),
+    "slut": dict(
+        title="💸 Slut", usage="slut",
+        about="A quick hustle. Safer than crime, but it pays less on average.",
+        payouts=f"{config.SLUT_SUCCESS_CHANCE:.0%} chance to earn {config.SLUT_REWARD_MULT[0]:g}x to {config.SLUT_REWARD_MULT[1]:g}x "
+                f"your base rate. Otherwise a fine of {config.SLUT_FINE_MULT[0]:g}x to {config.SLUT_FINE_MULT[1]:g}x. "
+                f"Cooldown: {_hours(config.SLUT_COOLDOWN)}."),
     "crime": dict(
         title="🦹 Crime", usage="crime",
         about="Commit a crime for big money, but you might get caught.",
@@ -342,7 +348,7 @@ GAMES.update({
 })
 
 CATEGORIES = {
-    "Economy": ["work", "daily", "exploration", "adventure", "crime", "rob"],
+    "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],

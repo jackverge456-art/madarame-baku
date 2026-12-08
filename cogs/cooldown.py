@@ -10,7 +10,7 @@ from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration, trackable
 
 # database cooldowns: the column each one is stored in, and the command it belongs to
 CLAIM_COOLDOWNS = {
-    "last_daily": "daily", "last_work": "work", "last_rob": "rob", "last_crime": "crime",
+    "last_daily": "daily", "last_work": "work", "last_rob": "rob", "last_crime": "crime", "last_slut": "slut",
     "last_adventure": "adventure", "last_merchant": "pet merchant", "last_exploration": "exploration",
     "last_fish": "fish", "last_dig": "dig", "last_hunt": "hunt", "last_train": "train",
 }

@@ -37,6 +37,12 @@ DEBT_MULT = 1.5
 # Failing a crime puts this much less debt on you (70% less) than the full DEBT_MULT would.
 CRIME_DEBT_REDUCTION = 0.70
 
+# /slut: a quick hustle, like /crime but safer and paid less on average (rewards and fines are multiples of the base rate)
+SLUT_COOLDOWN = 45 * 60
+SLUT_SUCCESS_CHANCE = 0.60
+SLUT_REWARD_MULT = (1.0, 3.0)
+SLUT_FINE_MULT = (0.5, 1.5)
+
 # /adventure: no pet needed. Pays 1.8x what /work pays, and waits twice as long between trips
 ADVENTURE_COOLDOWN = 2 * WORK_COOLDOWN
 ADVENTURE_PAY_MULT = 1.8
@@ -325,7 +331,7 @@ ROB_MIN_VICTIM = 100                         # can't rob people with less than t
 NO_COOLDOWN = {"quit", "forcequit"}      # leaving a game is never rate limited (admins can still set one)
 
 COMMAND_COOLDOWNS = {
-    "daily": DAILY_COOLDOWN, "work": WORK_COOLDOWN, "crime": CRIME_COOLDOWN, "rob": ROB_COOLDOWN,
+    "daily": DAILY_COOLDOWN, "work": WORK_COOLDOWN, "crime": CRIME_COOLDOWN, "slut": SLUT_COOLDOWN, "rob": ROB_COOLDOWN,
     "adventure": ADVENTURE_COOLDOWN, "pet merchant": MERCHANT_COOLDOWN, "exploration": WORK_COOLDOWN,
     "fish": FISH_COOLDOWN, "dig": DIG_COOLDOWN, "hunt": HUNT_COOLDOWN, "train": TRAIN_COOLDOWN,
 }

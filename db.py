@@ -204,7 +204,7 @@ SCHEMA = [
     """,
 ]
 
-COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_adventure", "last_merchant",
+COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_slut", "last_adventure", "last_merchant",
                     "last_exploration", "last_chat", "last_fish", "last_dig", "last_hunt", "last_train")
 SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_channel", "base_rate", "prefix", "max_bet",
                 "chat_amount", "chat_cooldown", "rob_immune_role")
@@ -281,7 +281,7 @@ class Database:
         # Upgrade databases created by earlier versions of the bot
         cur = await self.conn.execute("PRAGMA table_info(users)")
         columns = {row[1] for row in await cur.fetchall()}
-        for name in ("last_rob", "last_crime", "last_adventure", "last_merchant", "last_exploration", "last_chat",
+        for name in ("last_rob", "last_crime", "last_slut", "last_adventure", "last_merchant", "last_exploration", "last_chat",
                       "last_fish", "last_dig", "last_hunt", "last_train", "bank", "debt"):
             if name not in columns:
                 kind = "INTEGER" if name in ("bank", "debt") else "REAL"
