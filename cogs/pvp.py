@@ -30,7 +30,7 @@ class ChallengeView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.opponent.id:
-            await interaction.response.send_message("This challenge isn't for you.", ephemeral=False)
+            await interaction.response.send_message("This challenge isn't for you.", ephemeral=True)
             return False
         return True
 
@@ -41,7 +41,7 @@ class ChallengeView(discord.ui.View):
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
         # Hold both stakes up front so nobody can spend them mid-game
         if not await self.db.remove(self.guild_id, self.opponent.id, self.bet):
-            return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
+            return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
         if not await self.db.remove(self.guild_id, self.challenger.id, self.bet):
             await self.db.add(self.guild_id, self.opponent.id, self.bet)  # refund
             self.stop()
@@ -176,7 +176,7 @@ class DuelFightView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in self.hp:
-            await interaction.response.send_message("You're not in this duel.", ephemeral=False)
+            await interaction.response.send_message("You're not in this duel.", ephemeral=True)
             return False
         return True
 
@@ -234,18 +234,18 @@ class DuelFightView(discord.ui.View):
         async def callback(interaction: discord.Interaction):
             uid = interaction.user.id
             if self.done:
-                return await interaction.response.send_message("This duel is over.", ephemeral=False)
+                return await interaction.response.send_message("This duel is over.", ephemeral=True)
             if uid in self.choices:
-                return await interaction.response.send_message("You already locked in this round.", ephemeral=False)
+                return await interaction.response.send_message("You already locked in this round.", ephemeral=True)
             if move == "heavy" and self.energy[uid] < HEAVY_COST:
                 return await interaction.response.send_message(
-                    f"Heavy needs {HEAVY_COST} energy. You have {self.energy[uid]}.", ephemeral=False)
+                    f"Heavy needs {HEAVY_COST} energy. You have {self.energy[uid]}.", ephemeral=True)
             if move == "heal" and self.heals[uid] <= 0:
-                return await interaction.response.send_message("You're out of heals.", ephemeral=False)
+                return await interaction.response.send_message("You're out of heals.", ephemeral=True)
             self.choices[uid] = move
             self.afk[uid] = 0
             if len(self.choices) < 2:
-                await interaction.response.send_message("✅", ephemeral=False)
+                await interaction.response.send_message("✅", ephemeral=True)
                 return await self.message.edit(embed=self.embed())
             await self.resolve_round(interaction)
         return callback
@@ -518,18 +518,18 @@ class RPSPlayView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in (self.p1.id, self.p2.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=False)
+            await interaction.response.send_message("You're not in this match.", ephemeral=True)
             return False
         return True
 
     async def pick(self, interaction: discord.Interaction, choice: str):
         uid = interaction.user.id
         if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=False)
+            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
         self.choices[uid] = choice
         if len(self.choices) < 2:
             return await interaction.response.send_message(
-                f"You locked in {EMOJI[choice]} **{choice}**. Waiting for your opponent...", ephemeral=False
+                f"You locked in {EMOJI[choice]} **{choice}**. Waiting for your opponent...", ephemeral=True
             )
 
         await self.settle(interaction)
@@ -606,11 +606,11 @@ async def start_challenge(bot, ctx: commands.Context, user: discord.Member, bet:
     """Post an Accept/Decline challenge to another member."""
     if user.bot or user.id == ctx.author.id:
         ctx.bot.cooldowns.reset(ctx)
-        return await ctx.send("Pick a different member.", ephemeral=False)
+        return await ctx.send("Pick a different member.", ephemeral=True)
     db, g = bot.db, ctx.guild.id
     if await db.balance(g, ctx.author.id) < bet:
         ctx.bot.cooldowns.reset(ctx)
-        return await ctx.send(NO_FUNDS, ephemeral=False)
+        return await ctx.send(NO_FUNDS, ephemeral=True)
     view = view_cls(db, g, ctx.author, user, bet)
     game = text.replace("**", "").rstrip("!")
     view.message = await ctx.send(content=user.mention, view=view, embed=card(
