@@ -152,7 +152,7 @@ class Trading(commands.Cog):
         view.message = await ctx.send(content=view.describe(), view=view, allowed_mentions=NO_MENTIONS)
 
     @commands.hybrid_group(name="market", description="Sell your pets to any player for your own price",
-                           fallback="list")
+                           invoke_without_command=True)
     @commands.guild_only()
     async def market(self, ctx: commands.Context):
         await self.market_list.callback(self, ctx, 1)
