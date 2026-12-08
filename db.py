@@ -183,6 +183,16 @@ SCHEMA = [
         PRIMARY KEY (guild_id, pet_id)
     )
     """,    """
+    CREATE TABLE IF NOT EXISTS pet_market (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id  INTEGER NOT NULL,
+        seller_id INTEGER NOT NULL,
+        pet_id    TEXT    NOT NULL,
+        level     INTEGER NOT NULL,
+        price     INTEGER NOT NULL,
+        listed_at REAL    NOT NULL
+    )
+    """,    """
     CREATE TABLE IF NOT EXISTS eternal_merchant (
         guild_id   INTEGER PRIMARY KEY,
         channel_id INTEGER NOT NULL,
@@ -1082,6 +1092,103 @@ class Database:
                                         (guild_id, user_id, pet_id))
             await self.conn.commit()
             return on
+
+    # ----- pet trading and the market -----
+    # Each pet stack has one level. Moving one copy moves it at that level.
+
+    async def _pet_take_locked(self, guild_id: int, user_id: int, pet_id: str) -> int | None:
+        """Take one copy of a pet off a member. Returns its level, or None if they don't own it or it's a favourite."""
+        cur = await self.conn.execute("SELECT count, level FROM pets WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                      (guild_id, user_id, pet_id))
+        row = await cur.fetchone()
+        cur = await self.conn.execute("SELECT 1 FROM pet_favourites WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                      (guild_id, user_id, pet_id))
+        if row is None or row[0] <= 0 or await cur.fetchone():
+            return None
+        await self.conn.execute("UPDATE pets SET count = count - 1 WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                (guild_id, user_id, pet_id))
+        await self.conn.execute("DELETE FROM pets WHERE guild_id=? AND user_id=? AND pet_id=? AND count <= 0",
+                                (guild_id, user_id, pet_id))
+        return row[1]
+
+    async def _pet_give_locked(self, guild_id: int, user_id: int, pet_id: str, level: int):
+        await self.conn.execute(
+            "INSERT INTO pets (guild_id, user_id, pet_id, count, level) VALUES (?, ?, ?, 1, ?) "
+            "ON CONFLICT(guild_id, user_id, pet_id) DO UPDATE SET count = count + 1, "
+            "xp = CASE WHEN excluded.level > level THEN 0 ELSE xp END, level = MAX(level, excluded.level)",
+            (guild_id, user_id, pet_id, level))
+
+    async def pet_take(self, guild_id: int, user_id: int, pet_id: str) -> int | None:
+        async with self.lock:
+            level = await self._pet_take_locked(guild_id, user_id, pet_id)
+            await self.conn.commit()
+            return level
+
+    async def pet_give(self, guild_id: int, user_id: int, pet_id: str, level: int):
+        async with self.lock:
+            await self._pet_give_locked(guild_id, user_id, pet_id, level)
+            await self.conn.commit()
+
+    async def pet_swap(self, guild_id: int, a: int, pet_a: str, b: int, pet_b: str) -> bool:
+        """a gives pet_a and b gives pet_b, both or neither. Each keeps the level of the pet they gave."""
+        async with self.lock:
+            level_a = await self._pet_take_locked(guild_id, a, pet_a)
+            level_b = await self._pet_take_locked(guild_id, b, pet_b) if level_a is not None else None
+            if level_a is None or level_b is None:
+                await self.conn.rollback()
+                return False
+            await self._pet_give_locked(guild_id, a, pet_b, level_b)
+            await self._pet_give_locked(guild_id, b, pet_a, level_a)
+            await self.conn.commit()
+            return True
+
+    async def market_list(self, guild_id: int, seller: int, pet_id: str, price: int) -> int | None:
+        """Put one of the seller's pets up for sale. Returns the listing number, or None if they can't."""
+        async with self.lock:
+            level = await self._pet_take_locked(guild_id, seller, pet_id)
+            if level is None:
+                await self.conn.rollback()
+                return None
+            cur = await self.conn.execute(
+                "INSERT INTO pet_market (guild_id, seller_id, pet_id, level, price, listed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (guild_id, seller, pet_id, level, price, time.time()))
+            await self.conn.commit()
+            return cur.lastrowid
+
+    async def market_page(self, guild_id: int, page: int) -> tuple[list[tuple], int]:
+        """(listings on this page, total listings). Cheapest first."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT COUNT(*) FROM pet_market WHERE guild_id=?", (guild_id,))
+            total = (await cur.fetchone())[0]
+            cur = await self.conn.execute(
+                "SELECT id, seller_id, pet_id, level, price FROM pet_market WHERE guild_id=? "
+                "ORDER BY price, id LIMIT ? OFFSET ?", (guild_id, config.PET_MARKET_PAGE, page * config.PET_MARKET_PAGE))
+            return await cur.fetchall(), total
+
+    async def market_take(self, guild_id: int, listing_id: int, seller: int | None = None) -> tuple | None:
+        """Remove a listing and return (seller, pet, level, price). Only one caller can get a given listing.
+        With seller set, only that seller's listing is taken."""
+        async with self.lock:
+            sql = "SELECT seller_id, pet_id, level, price FROM pet_market WHERE guild_id=? AND id=?"
+            args = [guild_id, listing_id]
+            if seller is not None:
+                sql += " AND seller_id=?"
+                args.append(seller)
+            cur = await self.conn.execute(sql, args)
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await self.conn.execute("DELETE FROM pet_market WHERE guild_id=? AND id=?", (guild_id, listing_id))
+            await self.conn.commit()
+            return row
+
+    async def market_restore(self, guild_id: int, listing_id: int, seller: int, pet_id: str, level: int, price: int):
+        """Put a listing back exactly as it was (used when a buyer can't pay)."""
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT INTO pet_market (id, guild_id, seller_id, pet_id, level, price, listed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (listing_id, guild_id, seller, pet_id, level, price, time.time()))
+            await self.conn.commit()
 
     async def user_favourites(self, guild_id: int, user_id: int) -> set[str]:
         async with self.lock:

@@ -1,0 +1,243 @@
+"""Pet trading and the pet market. Trade a pet with another player for one of theirs of the same rarity, or for coins
+(worth its level-scaled price). List a pet on the market for your own price and anyone can buy it."""
+import math
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+import activity
+from cogs.pets import find_pet
+from config import PETS, RARITIES, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, PET_TRADE_SECONDS, fmt, pet_trade_value
+
+NO_MENTIONS = discord.AllowedMentions.none()
+
+
+def owned_level(rows: list, pet_id: str) -> int | None:
+    """The level of a pet from db.pet_list rows, or None if the member doesn't own it."""
+    for pid, _count, level in rows:
+        if pid == pet_id:
+            return level
+    return None
+
+
+class TradeView(discord.ui.View):
+    """An offer from one player to another. The target accepts or declines. The offerer can cancel it."""
+
+    def __init__(self, bot, guild_id: int, offerer: discord.Member, target: discord.Member, give_pet: str,
+                 give_level: int, want_pet: str | None = None, want_level: int = 0, coins: int = 0):
+        super().__init__(timeout=PET_TRADE_SECONDS)
+        self.bot, self.db, self.g = bot, bot.db, guild_id
+        self.offerer, self.target = offerer, target
+        self.give_pet, self.give_level = give_pet, give_level
+        self.want_pet, self.want_level, self.coins = want_pet, want_level, coins
+        self.done = False
+        self.message: discord.Message | None = None
+
+    def describe(self) -> str:
+        offer = f"{PETS[self.give_pet][1]} **{PETS[self.give_pet][0]}** (level {self.give_level})"
+        if self.want_pet:
+            want = f"{PETS[self.want_pet][1]} **{PETS[self.want_pet][0]}** (level {self.want_level})"
+        else:
+            want = f"**{fmt(self.coins, self.g)}**"
+        return f"🤝 {self.offerer.mention} offers {offer} to {self.target.mention} for {want}."
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.offerer.id, self.target.id):
+            await interaction.response.send_message("This trade isn't yours.", ephemeral=True)
+            return False
+        return True
+
+    async def _finish(self, interaction: discord.Interaction, text: str):
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(content=text, view=None)
+
+    async def _execute(self) -> str:
+        """Move the pets and coins. Returns the result text."""
+        g, db = self.g, self.db
+        if self.want_pet:
+            if not await db.pet_swap(g, self.offerer.id, self.give_pet, self.target.id, self.want_pet):
+                return "The trade failed. One of you no longer has that pet, or it's a favourite."
+            activity.other(g, f"🔁 {self.offerer.mention} traded a {PETS[self.give_pet][0]} to {self.target.mention} "
+                              f"for a {PETS[self.want_pet][0]}")
+            return (f"🔁 Trade done: {self.offerer.mention} got {PETS[self.want_pet][1]} **{PETS[self.want_pet][0]}** "
+                    f"and {self.target.mention} got {PETS[self.give_pet][1]} **{PETS[self.give_pet][0]}**.")
+        held, limit = await db.pet_slots(g, self.target.id)
+        if held >= limit:
+            return f"{self.target.mention}'s pets are full ({held}/{limit})."
+        level = await db.pet_take(g, self.offerer.id, self.give_pet)
+        if level is None:
+            return "The trade failed. That pet is no longer available."
+        if level != self.give_level:
+            await db.pet_give(g, self.offerer.id, self.give_pet, level)
+            return "The trade failed. That pet's level changed since the offer."
+        if not await db.remove(g, self.target.id, self.coins):
+            await db.pet_give(g, self.offerer.id, self.give_pet, level)
+            return f"{self.target.mention} can't pay **{fmt(self.coins, g)}**."
+        await db.add(g, self.offerer.id, self.coins)
+        await db.pet_give(g, self.target.id, self.give_pet, level)
+        activity.other(g, f"💰 {self.offerer.mention} sold a level {level} {PETS[self.give_pet][0]} to "
+                          f"{self.target.mention} for {fmt(self.coins, g)}")
+        return (f"💰 Trade done: {self.target.mention} paid **{fmt(self.coins, g)}** for "
+                f"{PETS[self.give_pet][1]} **{PETS[self.give_pet][0]}**.")
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.send_message("This trade is over.", ephemeral=True)
+        if interaction.user.id != self.target.id:
+            return await interaction.response.send_message("Only the player being offered the trade can accept.",
+                                                           ephemeral=True)
+        text = await self._execute()
+        await self._finish(interaction, text)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.send_message("This trade is over.", ephemeral=True)
+        who = "declined" if interaction.user.id == self.target.id else "cancelled"
+        await self._finish(interaction, f"❌ Trade {who}.")
+
+    async def on_timeout(self):
+        self.done = True
+        if self.message is not None:
+            try:
+                await self.message.edit(content="⌛ That trade offer expired.", view=None)
+            except discord.HTTPException:
+                pass
+
+
+class Trading(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    @commands.hybrid_command(name="trade", description="Offer a pet to a player for one of theirs of the same rarity, or for coins")
+    @commands.guild_only()
+    @app_commands.describe(member="The player to trade with",
+                           text="Your pet, then 'for' and their pet or 'coins', e.g. Fox for Raccoon")
+    async def trade(self, ctx: commands.Context, member: discord.Member, *, text: str):
+        g, db, me = ctx.guild.id, self.bot.db, ctx.author
+        if member.bot or member.id == me.id:
+            return await ctx.send("Pick someone else to trade with.", ephemeral=False)
+        give_name, _, receive = text.partition(" for ")
+        if not receive.strip():
+            return await ctx.send(f"Write it as `{db.prefix(g)}trade @player Fox for Raccoon` or "
+                                  f"`{db.prefix(g)}trade @player Fox for coins`.", ephemeral=False)
+        give_pid = find_pet(g, give_name.strip())
+        if give_pid is None:
+            return await ctx.send(f"No pet called **{give_name.strip()}**.", ephemeral=False)
+        give_level = owned_level(await db.pet_list(g, me.id), give_pid)
+        if give_level is None:
+            return await ctx.send(f"You don't own a **{PETS[give_pid][0]}**.", ephemeral=False)
+        if give_pid in await db.user_favourites(g, me.id):
+            return await ctx.send(f"**{PETS[give_pid][0]}** is a favourite. Unfavourite it to trade it.", ephemeral=False)
+
+        if receive.strip().lower() == "coins":
+            coins = pet_trade_value(db.merchant_price(g, give_pid), give_pid, give_level)
+            view = TradeView(self.bot, g, me, member, give_pid, give_level, coins=coins)
+        else:
+            want_pid = find_pet(g, receive.strip())
+            if want_pid is None:
+                return await ctx.send(f"No pet called **{receive.strip()}**.", ephemeral=False)
+            if PETS[want_pid][2] != PETS[give_pid][2]:
+                return await ctx.send("Pets can only be traded for pets of the same rarity. You can trade for coins instead.",
+                                      ephemeral=False)
+            want_level = owned_level(await db.pet_list(g, member.id), want_pid)
+            if want_level is None:
+                return await ctx.send(f"{member.display_name} doesn't own a **{PETS[want_pid][0]}**.", ephemeral=False)
+            if want_pid in await db.user_favourites(g, member.id):
+                return await ctx.send(f"**{PETS[want_pid][0]}** is a favourite, so it can't be traded.", ephemeral=False)
+            view = TradeView(self.bot, g, me, member, give_pid, give_level, want_pid=want_pid, want_level=want_level)
+        view.message = await ctx.send(content=view.describe(), view=view, allowed_mentions=NO_MENTIONS)
+
+    @commands.hybrid_group(name="market", description="Sell your pets to any player for your own price",
+                           fallback="list")
+    @commands.guild_only()
+    async def market(self, ctx: commands.Context):
+        await self.market_list.callback(self, ctx, 1)
+
+    @market.command(name="list", description="Pets for sale from other players")
+    @app_commands.describe(page="Page number")
+    async def market_list(self, ctx: commands.Context, page: commands.Range[int, 1, 10000] = 1):
+        g, db = ctx.guild.id, self.bot.db
+        rows, total = await db.market_page(g, page - 1)
+        if total == 0:
+            return await ctx.send("Nothing is for sale right now. List one with `"
+                                  f"{db.prefix(g)}market sell <pet> <price>`.", ephemeral=False)
+        if not rows:
+            return await ctx.send("There's no listing on that page.", ephemeral=False)
+        lines = []
+        for listing_id, seller, pid, level, price in rows:
+            name, emoji, rarity = PETS[pid]
+            lines.append(f"`#{listing_id}` {emoji} **{name}** Lv {level} {RARITIES[rarity][1]} • "
+                         f"**{fmt(price, g)}** • sold by <@{seller}>")
+        pages = max(1, math.ceil(total / PET_MARKET_PAGE))
+        embed = discord.Embed(title="🏪 Pet market", description="\n".join(lines))
+        embed.set_footer(text=f"Page {page}/{pages} • buy with {db.prefix(g)}market buy <number>")
+        await ctx.send(embed=embed, allowed_mentions=NO_MENTIONS)
+
+    @market.command(name="sell", description="List one of your pets for sale at your price")
+    @app_commands.describe(text="The pet's name, then your price, e.g. Fox 5000000")
+    async def market_sell(self, ctx: commands.Context, *, text: str):
+        g, db, me = ctx.guild.id, self.bot.db, ctx.author
+        name, _, price_text = text.strip().rpartition(" ")
+        try:
+            price = int(price_text.replace(",", ""))
+        except ValueError:
+            return await ctx.send(f"Write it as `{db.prefix(g)}market sell Fox 5000000`.", ephemeral=False)
+        if not name or not 1 <= price <= PET_MARKET_MAX_PRICE:
+            return await ctx.send(f"The price must be between 1 and {fmt(PET_MARKET_MAX_PRICE, g)}.", ephemeral=False)
+        pid = find_pet(g, name)
+        if pid is None:
+            return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        level = owned_level(await db.pet_list(g, me.id), pid)
+        if level is None:
+            return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)
+        if pid in await db.user_favourites(g, me.id):
+            return await ctx.send(f"**{PETS[pid][0]}** is a favourite. Unfavourite it to sell it.", ephemeral=False)
+        listing = await db.market_list(g, me.id, pid, price)
+        if listing is None:
+            return await ctx.send("You can't list that one right now.", ephemeral=False)
+        activity.other(g, f"🏪 {me.mention} listed a level {level} {PETS[pid][0]} for {fmt(price, g)}")
+        await ctx.send(f"🏪 Listed {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) for **{fmt(price, g)}** as "
+                       f"`#{listing}`. Cancel it with `{db.prefix(g)}market cancel {listing}`.", ephemeral=False)
+
+    @market.command(name="buy", description="Buy a pet from the market")
+    @app_commands.describe(listing="The listing number, shown in the market")
+    async def market_buy(self, ctx: commands.Context, listing: commands.Range[int, 1, 10**12]):
+        g, db, me = ctx.guild.id, self.bot.db, ctx.author
+        held, limit = await db.pet_slots(g, me.id)
+        if held >= limit:
+            return await ctx.send(f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more.",
+                                  ephemeral=False)
+        row = await db.market_take(g, listing)
+        if row is None:
+            return await ctx.send("That listing is gone.", ephemeral=False)
+        seller, pid, level, price = row
+        if seller == me.id:
+            await db.market_restore(g, listing, seller, pid, level, price)
+            return await ctx.send("You can't buy your own pet. Cancel the listing to take it back.", ephemeral=False)
+        if not await db.remove(g, me.id, price):
+            await db.market_restore(g, listing, seller, pid, level, price)
+            return await ctx.send(f"That costs **{fmt(price, g)}** and you don't have enough.", ephemeral=False)
+        await db.add(g, seller, price)
+        await db.pet_give(g, me.id, pid, level)
+        activity.other(g, f"🏪 {me.mention} bought a level {level} {PETS[pid][0]} from <@{seller}> for {fmt(price, g)}")
+        await ctx.send(f"🏪 You bought {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) for **{fmt(price, g)}**.",
+                       ephemeral=False)
+
+    @market.command(name="cancel", description="Take one of your listed pets back off the market")
+    @app_commands.describe(listing="The listing number, shown when you listed it")
+    async def market_cancel(self, ctx: commands.Context, listing: commands.Range[int, 1, 10**12]):
+        g, db, me = ctx.guild.id, self.bot.db, ctx.author
+        row = await db.market_take(g, listing, seller=me.id)
+        if row is None:
+            return await ctx.send("You don't have a listing with that number.", ephemeral=False)
+        _seller, pid, level, _price = row
+        await db.pet_give(g, me.id, pid, level)
+        await ctx.send(f"Took {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) back off the market.", ephemeral=False)
+
+
+async def setup(bot):
+    await bot.add_cog(Trading(bot))

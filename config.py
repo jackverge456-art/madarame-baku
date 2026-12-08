@@ -345,3 +345,20 @@ def symbol(guild_id: int | None = None) -> str:
 
 def fmt(n: int, guild_id: int | None = None) -> str:
     return f"{_symbols.get(guild_id, CURRENCY)} {n:,}"
+
+
+# Pet trading and the pet market.
+PET_TRADE_MIN_SHARE = 0.10     # a level 1 pet is worth this share of its merchant price; a max level pet is worth all of it
+PET_TRADE_SECONDS = 120        # how long a trade offer waits for an answer
+PET_MARKET_PAGE = 8            # listings per page
+PET_MARKET_MAX_PRICE = 1_000_000_000_000
+
+
+def pet_trade_value(price: int, pet_id: str, level: int) -> int:
+    """What a pet is worth in coins in a trade: scales with its level, from PET_TRADE_MIN_SHARE at level 1
+    up to its full merchant price at its max level."""
+    top = pet_max_level(PETS[pet_id][2])
+    level = min(max(level, 1), top)
+    share = PET_TRADE_MIN_SHARE + (1 - PET_TRADE_MIN_SHARE) * (level - 1) / max(1, top - 1)
+    return max(1, round(price * share))
+
