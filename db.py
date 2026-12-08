@@ -197,7 +197,7 @@ SCHEMA = [
 COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_adventure", "last_merchant",
                     "last_exploration", "last_chat", "last_fish", "last_dig", "last_hunt", "last_train")
 SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_channel", "base_rate", "prefix", "max_bet",
-                "chat_amount", "chat_cooldown")
+                "chat_amount", "chat_cooldown", "rob_immune_role")
 NO_CAP = 2**62
 # Tables holding what admins set up with commands. Saved every hour by the autosave cog.
 SNAPSHOT_TABLES = ("guild_settings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
@@ -293,7 +293,7 @@ class Database:
             await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN max_bet INTEGER")
         cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
         existing = {row[1] for row in await cur.fetchall()}
-        for col in ("chat_amount", "chat_cooldown"):
+        for col in ("chat_amount", "chat_cooldown", "rob_immune_role"):
             if col not in existing:
                 await self.conn.execute(f"ALTER TABLE guild_settings ADD COLUMN {col} INTEGER")
         await self.conn.commit()
@@ -306,7 +306,7 @@ class Database:
                       self._pet_xp, self._log_channels, self._pet_prices, config.COMMAND_GRANTS):
             cache.clear()
         cur = await self.conn.execute(
-            "SELECT guild_id, currency, start_balance, max_cash, max_bank, audit_channel, base_rate, prefix, max_bet, chat_amount, chat_cooldown FROM guild_settings"
+            "SELECT guild_id, currency, start_balance, max_cash, max_bank, audit_channel, base_rate, prefix, max_bet, chat_amount, chat_cooldown, rob_immune_role FROM guild_settings"
         )
         for guild_id, *values in await cur.fetchall():
             self._settings[guild_id] = {k: v for k, v in zip(SETTING_KEYS, values) if v is not None}

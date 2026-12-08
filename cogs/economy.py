@@ -11,7 +11,7 @@ from discord import app_commands
 
 from config import (CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
                     DIG_MULT, FISH_MULT, HUNT_MULT, PET_BONUS, PETS, RARITIES,
-                    ROB_FINE, ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
+                    ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration
 from utils import roll_pet, roll_pet_bonuses
@@ -262,6 +262,9 @@ class Economy(commands.Cog):
         db, g, me = self.bot.db, ctx.guild.id, ctx.author
         if user.bot or user.id == me.id:
             return await ctx.send("Pick a different target.", ephemeral=False)
+        immune = db.settings(g).get("rob_immune_role")
+        if immune and user.get_role(immune) is not None:
+            return await ctx.send(f"{user.display_name} has rob immunity and can't be robbed.", ephemeral=False)
 
         victim_bal = await db.balance(g, user.id)
         if victim_bal < ROB_MIN_VICTIM:
@@ -275,15 +278,19 @@ class Economy(commands.Cog):
             if await db.transfer(g, user.id, me.id, amount):
                 return await ctx.send(f"🕵️ **Heist!** {me.mention} robbed {user.mention} and got away with **{fmt(amount, g)}**!")
             return await ctx.send(f"{user.mention} spent their coins right before you struck. Nothing to steal.")
+        # Failed attempts have no penalty. The cooldown still applies.
+        await ctx.send(f"🕵️ {me.mention} tried to rob {user.mention}, but got spotted and slipped away with nothing.")
 
-        base = db.settings(g)["base_rate"]
-        robber_bal = await db.balance(g, me.id)
-        fine = max(base, round(robber_bal * ROB_FINE))
-        taken, owed = await db.fine(g, me.id, fine, DEBT_MULT, victim=user.id)
-        if not owed:
-            return await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention} and paid them **{fmt(taken, g)}** in damages.")
-        await ctx.send(f"🚔 **Busted!** {me.mention} got caught robbing {user.mention}. They paid **{fmt(taken, g)}** "
-                       f"of the **{fmt(fine, g)}** damages, and **{fmt(owed, g)}** went on their debt.")
+    @commands.hybrid_command(name="robimmunity", description="Admin: set the role that can't be robbed (no role clears it)")
+    @commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def robimmunity(self, ctx: commands.Context, role: Optional[discord.Role] = None):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("Only administrators can set rob immunity.", ephemeral=False)
+        await self.bot.db.set_setting(ctx.guild.id, "rob_immune_role", role.id if role else None)
+        if role is None:
+            return await ctx.send("Rob immunity is off. Anyone can be robbed.", ephemeral=False)
+        await ctx.send(f"Members with {role.mention} can't be robbed.", ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.hybrid_command(description="Collect the income from your roles (each role has its own cooldown)")
     @commands.guild_only()

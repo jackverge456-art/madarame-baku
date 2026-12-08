@@ -265,8 +265,8 @@ GAMES = {
         title="🕵️ Rob", usage="rob <member>",
         about=f"Try to steal coins from another member. They need at least {config.ROB_MIN_VICTIM} cash.",
         payouts=f"Success ({config.ROB_SUCCESS_CHANCE:.0%}): you take {config.ROB_STEAL_MIN:.0%} to "
-                f"{config.ROB_STEAL_MAX:.0%} of their cash. Caught: you pay them {config.ROB_FINE:.0%} of your cash (at least the base rate), "
-                f"anything you can't cover from cash and bank goes on your debt at {config.DEBT_MULT:g}x. "
+                f"{config.ROB_STEAL_MAX:.0%} of their cash. A failed attempt has no penalty. "
+                f"Members with the rob immunity role can't be robbed. "
                 f"Cooldown: {_hours(config.ROB_COOLDOWN)}."),
     "pets": dict(
         title="🐾 Pets", usage="pets [member]",

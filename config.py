@@ -309,11 +309,11 @@ SHORTCUTS = {
 HOUSE_EDGE = 0.95
 
 # /rob
-ROB_COOLDOWN = 60 * 60
+ROB_COOLDOWN = 36 * 60 * 60
 ROB_SUCCESS_CHANCE = 0.40
-ROB_STEAL_MIN, ROB_STEAL_MAX = 0.10, 0.30   # share of the victim's balance
-ROB_FINE = 0.15                              # share of YOUR balance paid to the victim if caught
+ROB_STEAL_MIN, ROB_STEAL_MAX = 0.40, 0.90   # share of the victim's cash
 ROB_MIN_VICTIM = 100                         # can't rob people with less than this
+# Members with the rob immunity role (set with robimmunity) can't be robbed.
 
 # Commands whose cooldown is stored in the database (so it survives restarts and pays out safely). Command name -> default seconds.
 NO_COOLDOWN = {"quit", "forcequit"}      # leaving a game is never rate limited (admins can still set one)
