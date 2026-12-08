@@ -17,6 +17,7 @@ from cogs.shop import price_button
 from config import (ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
+from utils import buy_retry_wait, mark_buy_try
 from utils import Bet, best_pet, game_cooldown, group_help, parse_amount
 
 CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
@@ -115,9 +116,14 @@ class MerchantView(discord.ui.LayoutView):
                 return await interaction.response.send_message(
                     f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more.",
                     ephemeral=False)
+            wait = buy_retry_wait(self.g, self.user.id, pet_id)
+            if wait:
+                return await interaction.response.send_message(
+                    f"You can try to buy the {name} again in {wait}s.", ephemeral=False, delete_after=5)
+            mark_buy_try(self.g, self.user.id, pet_id)
             if not await self.db.remove(self.g, self.user.id, price):
                 return await interaction.response.send_message(
-                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False)
+                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False, delete_after=5)
             owned = await self.db.pet_add(self.g, self.user.id, pet_id)
             activity.other(self.g, f"🛒 {self.user.mention} bought a {RARITIES[rarity][1]} **{name}** from the pet merchant")
             self.sold.add(pet_id)

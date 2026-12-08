@@ -9,7 +9,7 @@ MAX_BET = 100_000
 
 # Economy base rate: work, daily and pet bonuses all scale from this one number.
 # Each server can change it with /rate change. Defaults below give the same rewards as before.
-BASE_RATE = 100
+BASE_RATE = 15000
 DAILY_MULTIPLIER = 5                                  # daily = base x 5 (500 at base 100)
 WORK_MIN_MULTIPLIER, WORK_MAX_MULTIPLIER = 1.75, 2.0   # work = base x 1.75 to 2 (175-200 at base 100)
 DAILY_COOLDOWN = 24 * 60 * 60
@@ -138,6 +138,11 @@ ETERNAL_MERCHANT_OFFERS = 3
 ETERNAL_MERCHANT_PRICE_MULT = 2
 ETERNAL_CHECK_SECONDS = 600
 MERCHANT_PRICE_MULT = {"Rare": 15, "Epic": 50, "Legendary": 75}
+# Every pet's default price is scaled from the Legendary price by its rarity (see merchant_base_price).
+LEGENDARY_PET_PRICE = 35_000_000
+# Wild pets sometimes come with pet armour. This is the chance per encounter, and which armour (weights).
+WILD_ARMOUR_CHANCE = 0.03
+WILD_ARMOUR_WEIGHTS = {"padded_collar": 6, "chain_barding": 3, "plate_barding": 1}
 
 # Default per-user cooldowns in seconds. Admins can change any command's cooldown per server with /cooldown set.
 GAME_COOLDOWN = 30      # every game command (blackjack, crash, duel...)
@@ -270,7 +275,8 @@ def merchant_base_price(base_rate: int, pet_id: str) -> int:
     """The default merchant price for a pet (admins can change it with ,pet price)."""
     rarity = PETS[pet_id][2]
     mult = MERCHANT_PRICE_MULT.get(rarity, PET_SELL_LOW_MULT.get(rarity, 1))
-    return max(1, round(base_rate * mult))
+    # base_rate no longer sets pet prices: a Legendary pet is always LEGENDARY_PET_PRICE
+    return max(1, round(LEGENDARY_PET_PRICE * mult / MERCHANT_PRICE_MULT["Legendary"]))
 
 
 def pet_sell_value(base_rate: int, pet_id: str, level: int, merchant_price: int | None = None) -> int:

@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands
 
 import config
+from utils import buy_retry_wait, mark_buy_try
 from config import MERCHANT_PRICE_MULT, PET_DUEL_STATS, PET_MAX_LEVEL, PETS, RARITIES, fmt, pets_for
 from cogs.pvp import WildEncounterView
 from cogs.pets import roll_offers
@@ -87,11 +88,16 @@ class RoamingMerchantView(discord.ui.LayoutView):
                                                        f"from the shop to hold more.", ephemeral=False)
             if pet_id in self.sold:          # someone else may have bought it while we were checking
                 return await interaction.followup.send("That one has just been sold.", ephemeral=False)
+            wait = buy_retry_wait(self.g, uid, pet_id)
+            if wait:
+                return await interaction.followup.send(
+                    f"You can try to buy the {name} again in {wait}s.", ephemeral=False, delete_after=5)
+            mark_buy_try(self.g, uid, pet_id)
             self.sold.add(pet_id)            # claim it before any more waiting, so only one buyer gets it
             if not await self.db.remove(self.g, uid, price):
                 self.sold.discard(pet_id)
                 return await interaction.followup.send(
-                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False)
+                    f"The {name} costs {fmt(price, self.g)} and you don't have enough.", ephemeral=False, delete_after=5)
             owned = await self.db.pet_add(self.g, uid, pet_id)
             activity.other(self.g, f"🛒 {interaction.user.mention} bought a {RARITIES[rarity][1]} **{name}** from the roaming merchant")
             self.build()

@@ -1,4 +1,5 @@
 import activity
+import config
 import asyncio
 import random
 
@@ -125,7 +126,7 @@ class DuelFightView(discord.ui.View):
         for player, slot in used:
             st = self.stats[player.id]
             item = st["gear"][slot]
-            if not item:
+            if not item or st.get("wild"):     # a wild pet's armour is its own, it doesn't wear out
                 continue
             result = await self.db.item_use(self.g, player.id, item)
             if result == "broke":
@@ -419,11 +420,15 @@ class WildEncounterView(DuelFightView):
         level = pet_max_level(rarity)
         hp, atk, arm = wild_pet_stats(rarity, level)
         foe = WildFoe(f"{emoji} Wild {name} Lv {level}")
+        wild_armour = None
+        if random.random() < config.WILD_ARMOUR_CHANCE:
+            wild_armour = random.choices(list(config.WILD_ARMOUR_WEIGHTS),
+                                         weights=list(config.WILD_ARMOUR_WEIGHTS.values()))[0]
         stats = {
             player.id: {"name": player.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
                         "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""},
-            foe.id: {"name": foe.display_name, "max_hp": hp, "owned": set(), "pet": True,
-                     "gear": {"weapon": None, "armour": None}, "base_bonus": atk, "base_armour": arm,
+            foe.id: {"name": foe.display_name, "max_hp": hp, "owned": set(), "pet": True, "wild": True,
+                     "gear": {"weapon": None, "armour": wild_armour}, "base_bonus": atk, "base_armour": arm,
                      "prefix": f"Wild {rarity} Lv {level} | ⚔️ +{atk} 🛡️ -{arm}\n", "kit": ""},
         }
         super().__init__(db, guild_id, player, foe, 0, stats, "🐾 Wild encounter")

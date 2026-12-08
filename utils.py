@@ -1,6 +1,8 @@
 import activity
+import math
 import random
 import re
+import time
 
 import discord
 from discord.ext import commands
@@ -193,3 +195,20 @@ async def award_pet_xp(db, guild_id: int, user_id: int, pet_id: str, won: bool, 
     activity.other(guild_id, text)
     return text
 
+
+
+# Merchants: after a member tries to buy a pet, they must wait this long before trying that same pet again.
+BUY_RETRY_SECONDS = 60
+_last_buy_try: dict[tuple[int, int, str], float] = {}
+
+
+def buy_retry_wait(guild_id: int, user_id: int, pet_id: str) -> int:
+    """Seconds this member must still wait before trying to buy this pet again (0 means they can)."""
+    last = _last_buy_try.get((guild_id, user_id, pet_id))
+    if last is None:
+        return 0
+    return max(0, math.ceil(BUY_RETRY_SECONDS - (time.monotonic() - last)))
+
+
+def mark_buy_try(guild_id: int, user_id: int, pet_id: str) -> None:
+    _last_buy_try[(guild_id, user_id, pet_id)] = time.monotonic()
