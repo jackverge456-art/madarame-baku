@@ -101,10 +101,12 @@ def item_price(item_id: str, base: int) -> int:
     return max(1, round(base * ITEM_BASE_MULTIPLE * SHOP_ITEMS[item_id][4]))
 
 
+HELP_EXAMPLE = "work"
+
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
 RESTRICTED_COMMANDS = {
-    "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
+    "chatmoney": "Administrator", "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
     "economy": "Administrator", "autosave": "Administrator", "clean": "Administrator", "reset": "Administrator",
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
     "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
