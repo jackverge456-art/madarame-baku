@@ -6,7 +6,7 @@ from config import required_permission
 from utils import has_perm
 
 
-# Income is any command that gives the player money. Sections are listed smallest to biggest.
+# Main help sections, in this order. Income is any command that gives the player money.
 INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob", "collect", "dig", "fish", "hunt"}
 # Commands that go in a different section from their cog
 COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other"}
@@ -21,6 +21,7 @@ COG_SECTION = {
     "Shop": "Other", "Repair": "Other", "Info": "Other", "Help": "Other", "LogChannels": "Other",
     "Aliases": "Other", "Autosave": "Other", "Cooldown": "Other", "Prefix": "Other", "Admin": "Other",
 }
+SECTION_ORDER = ["Bank", "Income", "Games", "PvP", "Gambling", "Pets", "Trading", "Other"]
 STAFF_PERMS = ("Administrator",)
 # Referee help groups each staff command under its command group (by its first word)
 REFEREE_SECTION = {
@@ -72,7 +73,9 @@ class Help(commands.Cog):
                               description=(f"Put `{p}` before a command, for example `{cap(config.HELP_EXAMPLE)}`.\n"
                                            f"For how a game or command works and what it pays, use "
                                            f"`{p}{cap('info')} <name>`."))
-        for section in sorted(sections, key=lambda s: (len(sections[s]), s)):      # smallest to biggest
+        # the fixed order, then any section not in it at the end
+        ordered = [s for s in SECTION_ORDER if s in sections] + sorted(s for s in sections if s not in SECTION_ORDER)
+        for section in ordered:
             names = sections[section]
             embed.add_field(name=section, inline=False,
                             value=" · ".join(f"`{cap(n)}`" for n in sorted(names, key=str.casefold)))
