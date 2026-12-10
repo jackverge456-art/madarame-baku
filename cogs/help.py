@@ -6,9 +6,11 @@ from config import required_permission
 from utils import has_perm
 
 
-# Sections are listed in this order. Income is any command that gives the player money. Each cog maps to a section.
-SECTION_ORDER = ["Bank", "Income", "Games", "PvP", "Gambling", "Pets", "Trading", "Other"]
-INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob"}
+# Income is any command that gives the player money. Sections are listed smallest to biggest.
+INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob", "collect", "dig", "fish", "hunt"}
+# Commands that go in a different section from their cog
+COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other"}
+HIDDEN_FROM_HELP = {"help"}
 COG_SECTION = {
     "Bank": "Bank", "Economy": "Bank",
     "Games": "Games", "QuitGame": "Games",
@@ -20,6 +22,17 @@ COG_SECTION = {
     "Aliases": "Other", "Autosave": "Other", "Cooldown": "Other", "Prefix": "Other", "Admin": "Other",
 }
 STAFF_PERMS = ("Administrator",)
+# Referee help groups each staff command under its command group (by its first word)
+REFEREE_SECTION = {
+    "add": "Economy", "remove": "Economy", "set": "Economy", "maximum": "Economy", "income": "Economy",
+    "rate": "Economy", "money": "Economy", "economy": "Economy", "chatmoney": "Economy", "robimmunity": "Economy",
+    "pet": "Pets", "eternalmerchant": "Pets",
+    "shop": "Shop",
+    "exclusive": "Market", "stall": "Market",
+    "prefix": "Server", "alias": "Server", "cooldown": "Server", "cooldowns": "Server", "log": "Server",
+    "clean": "Server", "autosave": "Server", "permit": "Server", "reset": "Server",
+    "forcequit": "Moderation",
+}
 
 
 def cap(text: str) -> str:
@@ -28,7 +41,10 @@ def cap(text: str) -> str:
 
 
 def section_for(cog_name: str, command_name: str) -> str:
-    if command_name.split()[0] in INCOME_COMMANDS:
+    top = command_name.split()[0]
+    if top in COMMAND_SECTION:
+        return COMMAND_SECTION[top]
+    if top in INCOME_COMMANDS:
         return "Income"
     return COG_SECTION.get(cog_name, "Other")
 
@@ -46,7 +62,7 @@ class Help(commands.Cog):
             # leaf commands and groups that can be used on their own (e.g. "shop"), with their full spaced name
             names = [c.qualified_name for c in cog.walk_commands()
                      if not c.hidden and required_permission(c.qualified_name) is None
-                     and not c.qualified_name.startswith("referee")
+                     and not c.qualified_name.startswith("referee") and c.qualified_name not in HIDDEN_FROM_HELP
                      and (not isinstance(c, commands.Group) or getattr(c, "fallback", None))]
             for n in names:
                 sections.setdefault(section_for(name, n), []).append(n)
@@ -56,10 +72,8 @@ class Help(commands.Cog):
                               description=(f"Put `{p}` before a command, for example `{cap(config.HELP_EXAMPLE)}`.\n"
                                            f"For how a game or command works and what it pays, use "
                                            f"`{p}{cap('info')} <name>`."))
-        for section in SECTION_ORDER:
-            names = sections.get(section)
-            if not names:
-                continue
+        for section in sorted(sections, key=lambda s: (len(sections[s]), s)):      # smallest to biggest
+            names = sections[section]
             embed.add_field(name=section, inline=False,
                             value=" · ".join(f"`{cap(n)}`" for n in sorted(names, key=str.casefold)))
         footer = f"{total} commands"
@@ -79,20 +93,29 @@ class Help(commands.Cog):
         await self.send_referee(ctx)
 
     async def send_referee(self, ctx: commands.Context):
-        by_perm: dict[str, list[str]] = {}
+        by_section: dict[str, list[str]] = {}
         for c in sorted(self.bot.walk_commands(), key=lambda c: c.qualified_name):
             perm = required_permission(c.qualified_name)
             if perm and has_perm(ctx.author, perm) and (not isinstance(c, commands.Group) or getattr(c, "fallback", None)):
-                by_perm.setdefault(perm, []).append(f"`/{cap(c.qualified_name)}`: {cap(c.description or c.short_doc or '')}")
-        if not by_perm:
+                section = REFEREE_SECTION.get(c.qualified_name.split()[0], "Other")
+                by_section.setdefault(section, []).append(
+                    f"`/{cap(c.qualified_name)}`: {cap(c.description or c.short_doc or '')}")
+        if not by_section:
             return await ctx.send("Referee help lists staff commands, and you don't have the permission for any of them "
                                   "(Administrator).", ephemeral=False)
         parts = [discord.ui.TextDisplay("## Referee help: staff commands\nThese need special permissions, so they aren't in "
                                         "the main help list. Use the prefix or `/`, e.g. `,Add money role @Members 500`.")]
-        for perm in STAFF_PERMS:
-            if perm in by_perm:
-                parts.append(discord.ui.Separator())
-                parts.append(discord.ui.TextDisplay(f"**{perm}**\n" + "\n".join(by_perm[perm])[:3800]))
+        # smallest section first, the same as the main help. Long sections are split across blocks (1 command per line).
+        for section in sorted(by_section, key=lambda s: (len(by_section[s]), s)):
+            parts.append(discord.ui.Separator())
+            block, size, chunk = [], 0, 0
+            for line in by_section[section]:
+                if size + len(line) > 3500 and block:
+                    parts.append(discord.ui.TextDisplay(f"**{section}**\n" + "\n".join(block)))
+                    block, size = [], 0
+                block.append(line)
+                size += len(line) + 1
+            parts.append(discord.ui.TextDisplay(f"**{section}**\n" + "\n".join(block)))
         view = discord.ui.LayoutView(timeout=None)
         view.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour.blue()))
         await ctx.send(view=view)

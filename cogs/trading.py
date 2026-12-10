@@ -1,16 +1,108 @@
 """Pet trading and the pet market. Trade a pet with another player for one of theirs of the same rarity, or for coins
 (worth its level-scaled price). List a pet on the market for your own price and anyone can buy it."""
+import asyncio
 import math
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from cogs.exclusive import label as exclusive_label
+
 import activity
 from cogs.pets import find_pet
+import config
 from config import PETS, RARITIES, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, PET_TRADE_SECONDS, fmt, is_unsellable_pet, pet_trade_value
 
 NO_MENTIONS = discord.AllowedMentions.none()
+STALL_PAGE = 5                 # player listings per page of the market stall
+STALL_RESET_SECONDS = 300      # after this long with no page turns, the stall goes back to page 1
+
+
+class StallView(discord.ui.View):
+    """The market stall: the exclusive item at the top, then player listings 5 to a page. Anyone can turn the pages.
+    After STALL_RESET_SECONDS with no page turns, it goes back to the first page."""
+
+    def __init__(self, bot, guild: discord.Guild, listings: list, exclusive: dict):
+        super().__init__(timeout=None)
+        self.bot, self.guild = bot, guild
+        self.listings, self.exclusive = listings, exclusive
+        self.page = 0
+        self.pages = max(1, math.ceil(len(listings) / STALL_PAGE))
+        self.message: discord.Message | None = None
+        self._reset_task: asyncio.Task | None = None
+        self._sync_buttons()
+
+    def restart_timer(self):
+        if self._reset_task is not None:
+            self._reset_task.cancel()
+        self._reset_task = asyncio.get_running_loop().create_task(self._reset_later())
+
+    async def _reset_later(self):
+        try:
+            await asyncio.sleep(STALL_RESET_SECONDS)
+        except asyncio.CancelledError:
+            return
+        self.page = 0
+        self._sync_buttons()
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=self.embed(), view=self)
+            except discord.HTTPException:
+                pass
+
+    def _sync_buttons(self):
+        self.prev_page.disabled = self.page == 0
+        self.next_page.disabled = self.page >= self.pages - 1
+        self.buy_exclusive.disabled = not self.exclusive.get("kind") or bool(self.exclusive.get("sold_to"))
+
+    def embed(self) -> discord.Embed:
+        g = self.guild.id
+        emb = discord.Embed(title="🏪 Market stall", colour=discord.Colour.gold())
+        ex = self.exclusive
+        if ex.get("kind"):
+            if ex.get("sold_to"):
+                status = f"Sold to <@{ex['sold_to']}>"
+            else:
+                status = f"Rotates <t:{int(ex['rotates_at'])}:R> • first buyer gets it"
+            emb.add_field(name=f"⭐ Exclusive • {int(config.EXCLUSIVE_DISCOUNT * 100)}% off", inline=False,
+                          value=f"{exclusive_label(ex['kind'], ex['id'])}\n**{fmt(ex['price'], g)}** ~~{fmt(ex['full'], g)}~~\n{status}")
+        else:
+            emb.add_field(name="⭐ Exclusive", inline=False, value="Nothing is on sale right now.")
+        chunk = self.listings[self.page * STALL_PAGE:(self.page + 1) * STALL_PAGE]
+        lines = []
+        for lid, seller, pid, level, price in chunk:
+            name, emoji, _rarity = PETS[pid]
+            lines.append(f"`#{lid}` {emoji} **{name}** Lv {level} • **{fmt(price, g)}** • <@{seller}>")
+        emb.add_field(name=f"For sale by players ({len(self.listings)})", inline=False,
+                      value="\n".join(lines) if lines else "Nothing listed yet. List a pet with the market channel's button.")
+        prefix = self.bot.db.prefix(g)
+        emb.set_footer(text=f"Page {self.page + 1}/{self.pages} • buy a listing with {prefix}market buy <number>")
+        return emb
+
+    async def _turn(self, interaction: discord.Interaction, step: int):
+        self.message = interaction.message
+        self.page = min(max(self.page + step, 0), self.pages - 1)
+        self._sync_buttons()
+        self.restart_timer()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary)
+    async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._turn(interaction, -1)
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
+    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._turn(interaction, 1)
+
+    @discord.ui.button(label="Buy exclusive", emoji="🛒", style=discord.ButtonStyle.success)
+    async def buy_exclusive(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = interaction.client.get_cog("ExclusiveMarket")
+        if cog is None:
+            return await interaction.response.send_message("The exclusive market is off.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+        text = await cog.buy(interaction.guild, interaction.user)
+        await interaction.followup.send(text, ephemeral=True)
 
 
 def owned_level(rows: list, pet_id: str) -> int | None:
@@ -180,6 +272,18 @@ class Trading(commands.Cog):
         embed = discord.Embed(title="🏪 Pet market", description="\n".join(lines))
         embed.set_footer(text=f"Page {page}/{pages} • buy with {db.prefix(g)}market buy <number>")
         await ctx.send(embed=embed, allowed_mentions=NO_MENTIONS)
+
+    @commands.hybrid_command(name="stall", description="Browse the market: the exclusive item first, then listings 5 to a page")
+    @commands.guild_only()
+    async def stall(self, ctx: commands.Context):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("Only administrators can open the market stall.", ephemeral=True)
+        g, db = ctx.guild.id, self.bot.db
+        listings = await db.market_all(g)
+        exclusive = await db.exclusive_state_get(g) or {}
+        view = StallView(self.bot, ctx.guild, listings, exclusive)
+        view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
+        view.restart_timer()
 
     @market.command(name="sell", description="List one of your pets for sale at your price")
     @app_commands.describe(text="The pet's name, then your price, e.g. Fox 5000000")

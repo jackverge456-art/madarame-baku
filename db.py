@@ -1193,6 +1193,13 @@ class Database:
                 "ORDER BY price, id LIMIT ? OFFSET ?", (guild_id, config.PET_MARKET_PAGE, page * config.PET_MARKET_PAGE))
             return await cur.fetchall(), total
 
+    async def market_all(self, guild_id: int) -> list[tuple]:
+        """Every listing in the server, cheapest first: (id, seller, pet, level, price)."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT id, seller_id, pet_id, level, price FROM pet_market WHERE guild_id=? ORDER BY price, id", (guild_id,))
+            return await cur.fetchall()
+
     async def market_take(self, guild_id: int, listing_id: int, seller: int | None = None) -> tuple | None:
         """Remove a listing and return (seller, pet, level, price). Only one caller can get a given listing.
         With seller set, only that seller's listing is taken."""
