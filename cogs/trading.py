@@ -65,10 +65,10 @@ class StallView(discord.ui.View):
                 status = f"Sold to <@{ex['sold_to']}>"
             else:
                 status = f"Rotates <t:{int(ex['rotates_at'])}:R> • first buyer gets it"
-            emb.add_field(name=f"⭐ Exclusive • {int(config.EXCLUSIVE_DISCOUNT * 100)}% off", inline=False,
-                          value=f"{exclusive_label(ex['kind'], ex['id'])}\n**{fmt(ex['price'], g)}** ~~{fmt(ex['full'], g)}~~\n{status}")
+            emb.add_field(name=f"🌟 EXCLUSIVE • {int(config.EXCLUSIVE_DISCOUNT * 100)}% OFF 🌟", inline=False,
+                          value=f"> {exclusive_label(ex['kind'], ex['id'])}\n> **{fmt(ex['price'], g)}** ~~{fmt(ex['full'], g)}~~\n> {status}")
         else:
-            emb.add_field(name="⭐ Exclusive", inline=False, value="Nothing is on sale right now.")
+            emb.add_field(name="🌟 EXCLUSIVE 🌟", inline=False, value="> Nothing is on sale right now.")
         chunk = self.listings[self.page * STALL_PAGE:(self.page + 1) * STALL_PAGE]
         lines = []
         for lid, seller, pid, level, price in chunk:

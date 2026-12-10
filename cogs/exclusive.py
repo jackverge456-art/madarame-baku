@@ -143,8 +143,8 @@ class ExclusiveMarket(commands.Cog):
                 status = f"Sold to <@{st['sold_to']}>"
             else:
                 status = f"Rotates <t:{int(st['rotates_at'])}:R> • first buyer gets it"
-            emb.add_field(name=f"⭐ Exclusive • {int(EXCLUSIVE_DISCOUNT * 100)}% off", inline=False,
-                          value=f"{label(st['kind'], st['id'])}\n**{fmt(st['price'], g)}** ~~{fmt(st['full'], g)}~~\n{status}")
+            emb.add_field(name=f"🌟 EXCLUSIVE • {int(EXCLUSIVE_DISCOUNT * 100)}% OFF 🌟", inline=False,
+                          value=f"> {label(st['kind'], st['id'])}\n> **{fmt(st['price'], g)}** ~~{fmt(st['full'], g)}~~\n> {status}")
         listings, total = await db.market_page(g, 0)
         lines = []
         for lid, seller, pid, level, price in listings:
