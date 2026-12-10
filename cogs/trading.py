@@ -8,7 +8,7 @@ from discord.ext import commands
 
 import activity
 from cogs.pets import find_pet
-from config import PETS, RARITIES, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, PET_TRADE_SECONDS, fmt, pet_trade_value
+from config import PETS, RARITIES, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, PET_TRADE_SECONDS, fmt, is_unsellable_pet, pet_trade_value
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -127,6 +127,8 @@ class Trading(commands.Cog):
         give_pid = find_pet(g, give_name.strip())
         if give_pid is None:
             return await ctx.send(f"No pet called **{give_name.strip()}**.", ephemeral=False)
+        if is_unsellable_pet(give_pid):
+            return await ctx.send(f"**{PETS[give_pid][0]}** is exotic and can't be traded.", ephemeral=False)
         give_level = owned_level(await db.pet_list(g, me.id), give_pid)
         if give_level is None:
             return await ctx.send(f"You don't own a **{PETS[give_pid][0]}**.", ephemeral=False)
@@ -140,6 +142,8 @@ class Trading(commands.Cog):
             want_pid = find_pet(g, receive.strip())
             if want_pid is None:
                 return await ctx.send(f"No pet called **{receive.strip()}**.", ephemeral=False)
+            if is_unsellable_pet(want_pid):
+                return await ctx.send(f"**{PETS[want_pid][0]}** is exotic and can't be traded.", ephemeral=False)
             if PETS[want_pid][2] != PETS[give_pid][2]:
                 return await ctx.send("Pets can only be traded for pets of the same rarity. You can trade for coins instead.",
                                       ephemeral=False)
@@ -191,6 +195,8 @@ class Trading(commands.Cog):
         pid = find_pet(g, name)
         if pid is None:
             return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        if is_unsellable_pet(pid):
+            return await ctx.send(f"**{PETS[pid][0]}** is exotic and can't be listed.", ephemeral=False)
         level = owned_level(await db.pet_list(g, me.id), pid)
         if level is None:
             return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)

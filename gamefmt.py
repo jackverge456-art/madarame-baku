@@ -29,6 +29,9 @@ def verdict(guild_id: int, net: int, win: str = "You won", lose: str = "You lost
     return f"🤝 {push}."
 
 
+CUSTOM_EMOJI = re.compile(r"<a?:\w+:\d+>")
+
+
 def card(user, game: str, line: str | None = None, fields=(), footer: str | None = None, color=None) -> discord.Embed:
     """fields are (name, value) or (name, value, inline). Fields sit side by side unless inline is False."""
     e = discord.Embed(description=line, color=color or LIVE)
@@ -38,7 +41,10 @@ def card(user, game: str, line: str | None = None, fields=(), footer: str | None
         e.set_author(name=game)
     for f in fields:
         e.add_field(name=f[0], value=f[1], inline=f[2] if len(f) > 2 else True)
-    if footer:
+    if footer and CUSTOM_EMOJI.search(footer):
+        # Discord doesn't render custom emoji in footers, so show that text as a field, where it renders
+        e.add_field(name="\u200b", value=footer, inline=False)
+    elif footer:
         e.set_footer(text=footer)
     return e
 

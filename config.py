@@ -67,6 +67,11 @@ SHOP_ITEMS = {
     "steel_fangs":    ("Steel Fangs", "🦴", "pet_weapon", 4, 0.25, "+4 damage for your pet in pet duels"),
     "dragon_talons":  ("Dragon Talons", "🔥", "pet_weapon", 7, 0.50, "+7 damage for your pet in pet duels"),
     "padded_collar":  ("Padded Collar", "📿", "pet_armour", 2, 0.10, "-2 damage to your pet in pet duels"),
+    "excalibur":      ("Excalibur", "🗡️", "weapon", 8, 0.75, "+8 damage on every duel attack"),
+    "titanium_armour": ("Titanium Armour", "🛡️", "armour", 7, 0.75, "-7 damage from every duel attack"),
+    "aegis_barding":  ("Aegis Barding", "🪽", "pet_armour", 7, 0.75, "-7 damage to your pet in pet duels"),
+    "celestial_talons": ("Celestial Talons", "✨", "pet_weapon", 8, 0.75, "+8 damage for your pet in pet duels"),
+    "anvil":          ("Anvil", "⚒️", "tool", 0, 0.20, "Repair an item with ,repair <item>. Costs more the more worn it is"),
     "chain_barding":  ("Chain Barding", "🔗", "pet_armour", 4, 0.25, "-4 damage to your pet in pet duels"),
     "plate_barding":  ("Plate Barding", "🪖", "pet_armour", 6, 0.50, "-6 damage to your pet in pet duels"),
     # pet slots: adds to the pet limit (PET_LIMIT)
@@ -82,10 +87,11 @@ LURE_RARITIES = ("Epic", "Legendary")
 # player is told (once) that it is worn, and every further use has a growing random chance to break it. It always breaks by
 # the last use. A broken item is gone and has to be bought again.
 DURABILITY = {
-    "iron_sword": (2, 5), "spear": (3, 7), "steel_axe": (4, 10), "war_hammer": (30, 36), "dragon_blade": (12, 24),
-    "leather_armour": (2, 5), "scale_mail": (3, 7), "chainmail": (4, 10), "mithril_armour": (30, 36), "plate_armour": (12, 24),
+    "iron_sword": (2, 5), "spear": (3, 7), "steel_axe": (4, 10), "war_hammer": (12, 24), "dragon_blade": (18, 36),
+    "leather_armour": (2, 5), "scale_mail": (3, 7), "chainmail": (4, 10), "mithril_armour": (12, 24), "plate_armour": (18, 36),
     "sharp_claws": (2, 5), "steel_fangs": (4, 10), "dragon_talons": (12, 24),
     "padded_collar": (2, 5), "chain_barding": (4, 10), "plate_barding": (12, 24),
+    "excalibur": (36, 72), "titanium_armour": (36, 72), "aegis_barding": (36, 72), "celestial_talons": (36, 72),   # exotic: 200% more than the top tier (12, 24)
     "mythic_lure": (3, 5),
 }
 
@@ -128,7 +134,7 @@ RACE_WIN_PURSE_MULT = 5      # the owner of the winning pet earns base rate x th
 
 # /pet duel: your highest rarity pet fights with these base stats (health, attack bonus, armour) plus any pet gear
 PET_DUEL_STATS = {"Common": (60, 0, 0), "Uncommon": (65, 1, 1), "Rare": (70, 2, 2), "Epic": (80, 3, 3),
-                  "Legendary": (90, 5, 4)}
+                  "Legendary": (90, 5, 4), "Exotic": (108, 6, 5)}   # Exotic is 20% above Legendary
 
 # /pet merchant: 3 random Rare+ pets for sale. Price = base rate x multiple. Tier odds match the exploration find rates.
 MERCHANT_COOLDOWN = 36 * 60 * 60
@@ -204,8 +210,18 @@ PET_XP_DEFAULTS = {"gain": 10, "win_multiplier": 2, "cooldown": 15, "level_base"
 PET_XP_LIMITS = {"gain": (1, 1000), "win_multiplier": (1, 10), "cooldown": (0, 1440), "level_base": (1, 10000)}
 
 
+PET_EXOTIC_EXTRA_LEVELS = 10          # Exotic pets can reach level 30
+
+
 def pet_max_level(rarity: str) -> int:
+    if rarity == "Exotic":
+        return PET_MAX_LEVEL + PET_EXOTIC_EXTRA_LEVELS
     return PET_MAX_LEVEL + (PET_LEGENDARY_EXTRA_LEVELS if rarity == "Legendary" else 0)
+
+
+def is_unsellable_pet(pet_id: str) -> bool:
+    """Exotic pets can't be sold to the merchant, traded or listed on the market."""
+    return PETS[pet_id][2] == "Exotic"
 
 
 def pet_level_mult(level: int) -> float:
@@ -236,6 +252,8 @@ RARITIES = {
     "Rare":      (10, "🔵"),
     "Epic":      (4,  "🟣"),
     "Legendary": (1,  "🟡"),
+    # Exotic is never rolled by spawns, exploring or the merchants (weight 0). Only the exclusive market item gives it.
+    "Exotic":    (0,  "🔴"),
 }
 # id -> (name, emoji, rarity). Add as many as you like (don't change an id once people own it).
 PETS = {
@@ -257,6 +275,10 @@ PETS = {
     "unicorn":  ("Unicorn",  "🦄", "Legendary"),
     "dragon":   ("Dragon",   "🐉", "Legendary"),
     "phoenix":  ("Phoenix",  "🦅", "Legendary"),
+    # Exotic pets: only from the exclusive market item. They can't be sold, traded or listed.
+    "kraken":    ("Kraken",    "🐙", "Exotic"),
+    "pegasus":   ("Pegasus",   "🐎", "Exotic"),
+    "leviathan": ("Leviathan", "🐋", "Exotic"),
 }
 
 # Custom pets are made by admins with /pet add. Their ids look like c<server id>:<name>, so they only belong to that server.
@@ -277,10 +299,34 @@ PET_SELL_LEVEL_BONUS = 0.0   # selling is a flat share of the merchant price
 PET_SELL_LOW_MULT = {"Common": 1, "Uncommon": 3}
 
 
+# Exotic gear is exclusive: it can't be bought from the shop or sold.
+EXOTIC_ITEMS = {"excalibur", "titanium_armour", "aegis_barding", "celestial_talons"}
+
+# Repairing with an Anvil: the full price is this share of the item's price, paid in proportion to how worn it is.
+REPAIR_COST_SHARE = 0.5
+
+# Repair failure: a failed repair breaks the item (the cost is still paid). The chance grows with each repair
+# the item has had: a fresh repair has REPAIR_FAIL_BASE, and it adds REPAIR_FAIL_STEP for every earlier repair.
+REPAIR_FAIL_BASE = 0.05
+REPAIR_FAIL_STEP = 0.05
+REPAIR_FAIL_CAP = 0.75
+# Exotic items can't fail a repair until they have had 300% of their durability repaired in total. This isn't shown.
+EXOTIC_REPAIR_SAFE_SHARE = 3.0
+
+
+def repair_failure_chance(item_id: str, repairs: int, restored: int) -> float:
+    """Chance a repair breaks the item. repairs = earlier repairs of this item, restored = durability repaired so far."""
+    if item_id in EXOTIC_ITEMS and restored < EXOTIC_REPAIR_SAFE_SHARE * DURABILITY[item_id][1]:
+        return 0.0
+    return min(REPAIR_FAIL_CAP, REPAIR_FAIL_BASE + REPAIR_FAIL_STEP * repairs)
+
+
 def merchant_base_price(base_rate: int, pet_id: str) -> int:
     """The default merchant price for a pet (admins can change it with ,pet price)."""
     rarity = PETS[pet_id][2]
     mult = MERCHANT_PRICE_MULT.get(rarity, PET_SELL_LOW_MULT.get(rarity, 1))
+    if rarity == "Exotic":
+        mult = MERCHANT_PRICE_MULT["Legendary"] * 1.5          # exotic costs 150% of the top tier
     # base_rate no longer sets pet prices: a Legendary pet is always LEGENDARY_PET_PRICE
     return max(1, round(LEGENDARY_PET_PRICE * mult / MERCHANT_PRICE_MULT["Legendary"]))
 
@@ -358,6 +404,12 @@ PET_TRADE_MIN_SHARE = 0.10     # a level 1 pet is worth this share of its mercha
 PET_TRADE_SECONDS = 120        # how long a trade offer waits for an answer
 PET_MARKET_PAGE = 8            # listings per page
 PET_MARKET_MAX_PRICE = 1_000_000_000_000
+WISHLIST_MAX = 20              # pets a member can wishlist
+# The exclusive market item: rotates every 4 hours, 20% off. 1% of rotations give an exotic item.
+EXCLUSIVE_ROTATION_SECONDS = 4 * 60 * 60
+EXCLUSIVE_DISCOUNT = 0.20
+EXCLUSIVE_EXOTIC_CHANCE = 0.01
+EXCLUSIVE_PET_SHARE = 0.5      # the rest is a shop item, half the time a pet
 
 
 def pet_trade_value(price: int, pet_id: str, level: int) -> int:

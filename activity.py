@@ -53,7 +53,7 @@ async def end(ctx):
     run.done = True
     lines = []
     for uid, accounts in run.balances.items():
-        parts = [f"{acct} {delta:+,}" for acct, delta in accounts.items() if delta]
+        parts = [f"{acct} {delta:+,}" for acct, delta in accounts.items() if delta and acct != "cash"]
         if parts:
             lines.append(f"<@{uid}> " + ", ".join(parts))
     if lines:
@@ -76,6 +76,8 @@ def record(guild_id: int, user_id: int, delta: int, account: str):
         accounts = run.balances.setdefault(user_id, {})
         accounts[account] = accounts.get(account, 0) + delta
         return
+    if account == "cash":
+        return                       # cash moves are not logged
     _send_soon(guild_id, "transactions", f"<@{user_id}> {account} {delta:+,}")
 
 

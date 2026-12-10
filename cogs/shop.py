@@ -4,13 +4,14 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import SHOP_ITEMS, fmt, item_price, symbol
+from config import EXOTIC_ITEMS, SHOP_ITEMS, fmt, item_price, symbol
 from utils import group_help, parse_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
 # item kind -> shop page
-SHOP_CATEGORY = {"weapon": "weapons", "armour": "armour", "pet_weapon": "pet", "pet_armour": "pet", "pet_slot": "pet"}
+SHOP_CATEGORY = {"weapon": "weapons", "armour": "armour", "pet_weapon": "pet", "pet_armour": "pet", "pet_slot": "pet",
+                 "tool": "tools"}
 
 
 def find_role(guild: discord.Guild, items: dict[int, int], text: str) -> discord.Role | None:
@@ -137,7 +138,7 @@ class Shop(commands.Cog):
     async def entries(self, guild: discord.Guild) -> list[dict]:
         base = self.bot.db.settings(guild.id)["base_rate"]
         out = [{"key": f"item:{i}", "emoji": v[1], "name": v[0], "desc": v[5], "price": self.price_of(guild.id, i),
-                "cat": SHOP_CATEGORY.get(v[2], "other")} for i, v in SHOP_ITEMS.items()]
+                "cat": SHOP_CATEGORY.get(v[2], "other")} for i, v in SHOP_ITEMS.items() if i not in EXOTIC_ITEMS]
         for role_id, price in await self.bot.db.shop_items(guild.id):
             role = guild.get_role(role_id)
             if role:
@@ -161,7 +162,7 @@ class Shop(commands.Cog):
         db = self.bot.db
         kind, _, ident = key.partition(":")
         if kind == "item":
-            if ident not in SHOP_ITEMS:
+            if ident not in SHOP_ITEMS or ident in EXOTIC_ITEMS:
                 return False, "That item doesn't exist."
             name, emoji, _k, _v, _m, desc = SHOP_ITEMS[ident]
             if ident in await db.items_owned(guild.id, member.id):
@@ -275,7 +276,7 @@ class Shop(commands.Cog):
 
     async def item_autocomplete(self, interaction: discord.Interaction, current: str):
         return [app_commands.Choice(name=f"{v[0]} ({self.price_of(interaction.guild.id, k):,})", value=k)
-                for k, v in SHOP_ITEMS.items() if current.lower() in v[0].lower()][:25]
+                for k, v in SHOP_ITEMS.items() if current.lower() in v[0].lower() and k not in EXOTIC_ITEMS][:25]
 
     shop_price.autocomplete("item")(item_autocomplete)
 

@@ -14,7 +14,7 @@ from discord.ext import commands
 from cogs.economy import human_time
 from cogs.pvp import PetDuelView, start_challenge
 from cogs.shop import price_button
-from config import (ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
+from config import (is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
 from utils import buy_retry_wait, mark_buy_try
@@ -282,6 +282,8 @@ class Pets(commands.Cog):
         pid = find_pet(g, name)
         if pid is None:
             return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        if is_unsellable_pet(pid):
+            return await ctx.send(f"**{PETS[pid][0]}** is exotic and can't be sold.", ephemeral=False)
         rows = [r for r in await db.pet_list(g, uid) if r[0] == pid]
         if not rows:
             return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)
@@ -479,7 +481,9 @@ class Pets(commands.Cog):
     @commands.guild_only()
     async def petdex(self, ctx: commands.Context):
         g = ctx.guild.id
-        pool = pets_for(g)
+        unlocked = await self.bot.db.unlocked_pets(g)
+        # exotic pets stay hidden until someone on this server buys one from the exclusive market
+        pool = {p: v for p, v in pets_for(g).items() if v[2] != "Exotic" or p in unlocked}
         owned = await self.bot.db.pet_collection(g, ctx.author.id)
         tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
         total_weight = sum(RARITIES[r][0] for r in tiers)

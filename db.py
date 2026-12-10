@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import glob
 import logging
 import os
@@ -181,6 +182,33 @@ SCHEMA = [
         pet_id   TEXT    NOT NULL,
         price    INTEGER NOT NULL,
         PRIMARY KEY (guild_id, pet_id)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS item_repairs (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        item_id  TEXT    NOT NULL,
+        repairs  INTEGER NOT NULL DEFAULT 0,
+        restored INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id, item_id)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS pet_unlocks (
+        guild_id INTEGER NOT NULL,
+        pet_id   TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, pet_id)
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS exclusive_state (
+        guild_id INTEGER PRIMARY KEY,
+        data     TEXT    NOT NULL
+    )
+    """,    """
+    CREATE TABLE IF NOT EXISTS pet_wishes (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        pet_id   TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, user_id, pet_id)
     )
     """,    """
     CREATE TABLE IF NOT EXISTS pet_market (
@@ -1190,6 +1218,63 @@ class Database:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (listing_id, guild_id, seller, pet_id, level, price, time.time()))
             await self.conn.commit()
 
+    # ----- exotic pets unlocked for a server, and the exclusive market item -----
+    async def unlock_pet(self, guild_id: int, pet_id: str):
+        async with self.lock:
+            await self.conn.execute("INSERT OR IGNORE INTO pet_unlocks (guild_id, pet_id) VALUES (?, ?)", (guild_id, pet_id))
+            await self.conn.commit()
+
+    async def unlocked_pets(self, guild_id: int) -> set[str]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT pet_id FROM pet_unlocks WHERE guild_id=?", (guild_id,))
+            return {row[0] for row in await cur.fetchall()}
+
+    async def exclusive_state_get(self, guild_id: int) -> dict | None:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT data FROM exclusive_state WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+            return json.loads(row[0]) if row else None
+
+    async def exclusive_state_set(self, guild_id: int, data: dict):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT INTO exclusive_state (guild_id, data) VALUES (?, ?) "
+                "ON CONFLICT(guild_id) DO UPDATE SET data = excluded.data", (guild_id, json.dumps(data)))
+            await self.conn.commit()
+
+    async def exclusive_states(self) -> list[tuple[int, dict]]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT guild_id, data FROM exclusive_state")
+            return [(row[0], json.loads(row[1])) for row in await cur.fetchall()]
+
+    # ----- wishlists -----
+    async def wish_add(self, guild_id: int, user_id: int, pet_id: str) -> bool:
+        """Add a pet to a member's wishlist. False if it was already there."""
+        async with self.lock:
+            cur = await self.conn.execute("INSERT OR IGNORE INTO pet_wishes (guild_id, user_id, pet_id) VALUES (?, ?, ?)",
+                                          (guild_id, user_id, pet_id))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def wish_remove(self, guild_id: int, user_id: int, pet_id: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM pet_wishes WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                          (guild_id, user_id, pet_id))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def wishes(self, guild_id: int, user_id: int) -> list[str]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT pet_id FROM pet_wishes WHERE guild_id=? AND user_id=? ORDER BY pet_id",
+                                          (guild_id, user_id))
+            return [row[0] for row in await cur.fetchall()]
+
+    async def wishers(self, guild_id: int, pet_id: str) -> list[int]:
+        """Everyone in the guild who wishlisted this pet."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT user_id FROM pet_wishes WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
+            return [row[0] for row in await cur.fetchall()]
+
     async def user_favourites(self, guild_id: int, user_id: int) -> set[str]:
         async with self.lock:
             cur = await self.conn.execute("SELECT pet_id FROM pet_favourites WHERE guild_id=? AND user_id=?",
@@ -1291,6 +1376,40 @@ class Database:
                                         (guild_id, user_id, item_id))
             await self.conn.commit()
             return cur.rowcount == 1
+
+    async def item_wear_uses(self, guild_id: int, user_id: int, item_id: str) -> int:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT uses FROM item_wear WHERE guild_id=? AND user_id=? AND item_id=?",
+                                          (guild_id, user_id, item_id))
+            row = await cur.fetchone()
+            return row[0] if row else 0
+
+    async def item_repair_record(self, guild_id: int, user_id: int, item_id: str) -> tuple[int, int]:
+        """(repairs so far, durability repaired so far) for this item."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT repairs, restored FROM item_repairs WHERE guild_id=? AND user_id=? AND item_id=?",
+                                          (guild_id, user_id, item_id))
+            row = await cur.fetchone()
+            return (row[0], row[1]) if row else (0, 0)
+
+    async def item_repair(self, guild_id: int, user_id: int, item_id: str, uses_restored: int):
+        """A successful repair: back to full durability, and the repair is counted."""
+        async with self.lock:
+            await self.conn.execute("DELETE FROM item_wear WHERE guild_id=? AND user_id=? AND item_id=?",
+                                    (guild_id, user_id, item_id))
+            await self.conn.execute(
+                "INSERT INTO item_repairs (guild_id, user_id, item_id, repairs, restored) VALUES (?, ?, ?, 1, ?) "
+                "ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET repairs = repairs + 1, restored = restored + excluded.restored",
+                (guild_id, user_id, item_id, uses_restored))
+            await self.conn.commit()
+
+    async def item_break(self, guild_id: int, user_id: int, item_id: str):
+        """The item is gone: removed, with its wear and repair history."""
+        async with self.lock:
+            for table in ("items", "item_wear", "item_repairs"):
+                await self.conn.execute(f"DELETE FROM {table} WHERE guild_id=? AND user_id=? AND item_id=?",
+                                        (guild_id, user_id, item_id))
+            await self.conn.commit()
 
     async def item_use(self, guild_id: int, user_id: int, item_id: str) -> str | None:
         """Count one use of an item. Once it has had its guaranteed uses it has a growing chance to break each time, and
