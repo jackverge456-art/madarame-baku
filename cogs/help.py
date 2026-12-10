@@ -9,6 +9,12 @@ from utils import has_perm
 # Help shows commands under these categories. A cog with fewer than 3 commands is merged into a similar one.
 CATEGORY = {"Casino": "Gambling", "Arcade": "Gambling", "Race": "Pets", "Help": "Info", "QuitGame": "Info", "PvP": "PvP", "PvPGames": "PvP"}
 STAFF_PERMS = ("Administrator",)
+MIN_SECTION = 5
+
+
+def cap(text: str) -> str:
+    """Capitalise the first letter, leave the rest as it is."""
+    return text[:1].upper() + text[1:]
 
 
 class Help(commands.Cog):
@@ -19,11 +25,6 @@ class Help(commands.Cog):
     @commands.guild_only()
     async def show_help(self, ctx: commands.Context):
         p = self.bot.db.prefix(ctx.guild.id)
-        text = (f"Type `{p}` before any command, e.g. `{p}work` or `{p}blackjack 500`.\n"
-                f"`{p}info <name>` explains any game or command: how it works, what it pays and what it needs.")
-        if any(has_perm(ctx.author, perm) for perm in STAFF_PERMS):
-            text += f"\nCommands that need special permissions are listed by `{p}referee help`."
-        embed = discord.Embed(title="Commands", description=text)
         categories: dict[str, list[str]] = {}
         for name, cog in self.bot.cogs.items():
             # leaf commands and groups that can be used on their own (e.g. "shop"), with their full spaced name
@@ -33,10 +34,29 @@ class Help(commands.Cog):
                      and (not isinstance(c, commands.Group) or getattr(c, "fallback", None))]
             if names:
                 categories.setdefault(CATEGORY.get(name, name), []).extend(names)
-        # biggest sections first (most commands), ties broken by name
-        order = sorted(categories, key=lambda c: (-len(categories[c]), c))
-        for category in order:
-            embed.add_field(name=category, value=" ".join(f"`{n}`" for n in sorted(categories[category], key=lambda n: (len(n), n))), inline=False)
+        # every section needs at least 5 commands: smaller ones are pooled into "Other", and if that is still
+        # under 5 it joins the largest section
+        small = [c for c in categories if len(categories[c]) < MIN_SECTION]
+        if small:
+            pooled = [n for c in small for n in categories.pop(c)]
+            categories.setdefault("Other", []).extend(pooled)
+            if len(categories["Other"]) < MIN_SECTION:
+                largest = max(categories, key=lambda c: len(categories[c]))
+                categories[largest].extend(categories.pop("Other"))
+
+        total = sum(len(v) for v in categories.values())
+        embed = discord.Embed(title="Command reference", colour=discord.Colour.dark_gold(),
+                              description=(f"Put `{p}` before a command, for example `{p}work`.\n"
+                                           f"For how a game or command works and what it pays, use `{p}info <name>`."))
+        # sections in alphabetical order, commands alphabetical inside each
+        for category in sorted(categories, key=lambda c: c.casefold()):
+            names = sorted(categories[category], key=str.casefold)
+            embed.add_field(name=cap(category), inline=False,
+                            value=" · ".join(f"`{n}`" for n in names))
+        footer = f"{total} commands"
+        if any(has_perm(ctx.author, perm) for perm in STAFF_PERMS):
+            footer += f" • Staff commands: {p}referee help"
+        embed.set_footer(text=footer)
         await ctx.send(embed=embed)
 
     @commands.hybrid_group(name="referee", description="Commands that need special permissions")
@@ -54,7 +74,7 @@ class Help(commands.Cog):
         for c in sorted(self.bot.walk_commands(), key=lambda c: c.qualified_name):
             perm = required_permission(c.qualified_name)
             if perm and has_perm(ctx.author, perm) and (not isinstance(c, commands.Group) or getattr(c, "fallback", None)):
-                by_perm.setdefault(perm, []).append(f"`/{c.qualified_name}`: {c.description or c.short_doc or ''}")
+                by_perm.setdefault(perm, []).append(f"`/{c.qualified_name}`: {cap(c.description or c.short_doc or '')}")
         if not by_perm:
             return await ctx.send("Referee help lists staff commands, and you don't have the permission for any of them "
                                   "(Administrator).", ephemeral=False)

@@ -421,19 +421,19 @@ class Economy(commands.Cog):
         await ctx.send(f"Members now earn **{fmt(amount, g)}** per message, once every "
                        f"{fmt_duration(seconds) if seconds else 'message (no cooldown)'}.", ephemeral=False)
 
-    @commands.hybrid_command(description="Richest members in this server (net worth, cash + bank)",
-                             aliases=["lb", "top"])
+    @commands.hybrid_group(name="leaderboard", description="Richest members in this server (net worth, cash + bank)",
+                           aliases=["lb", "top"], invoke_without_command=True)
     @commands.guild_only()
     async def leaderboard(self, ctx: commands.Context):
         rows = await self.bot.db.ranked(ctx.guild.id, "net")
         view = RankView(ctx.author.id, ctx.guild.id, rows, "Leaderboard (net worth)")
         await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
 
-    @commands.hybrid_command(description="Richest members by cash on hand", aliases=["cashlb", "cashtop"])
+    @leaderboard.command(name="cash", description="Richest members by cash on hand")
     @commands.guild_only()
-    async def cashleaderboard(self, ctx: commands.Context):
+    async def leaderboard_cash(self, ctx: commands.Context):
         rows = await self.bot.db.ranked(ctx.guild.id, "cash")
-        view = RankView(ctx.author.id, ctx.guild.id, rows, "Cash leaderboard")
+        view = RankView(ctx.author.id, ctx.guild.id, rows, "Leaderboard (cash)")
         await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
