@@ -7,8 +7,12 @@ from utils import has_perm
 
 
 # Income is any command that gives the player money.
-# Main help sections, in this fixed order. Other sections not in this list go at the end.
+# LOCKED ORDER for the main help. Sections always appear in this order, and commands inside each section are listed
+# smallest to biggest (by length of the name). Any new command is placed by these rules automatically. Every section
+# must be one of these names. Anything else is filed under Other. Don't reorder this list or add sections without
+# changing it on purpose.
 SECTION_ORDER = ["Bank", "Income", "Games", "PvP", "Gambling", "Pets", "Trading", "Other"]
+assert SECTION_ORDER[-1] == "Other"
 INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob", "collect", "dig", "fish", "hunt"}
 # Commands that go in a different section from their cog
 COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other"}
@@ -74,12 +78,15 @@ class Help(commands.Cog):
                               description=(f"Put `{p}` before a command, for example `{cap(config.HELP_EXAMPLE)}`.\n"
                                            f"For how a game or command works and what it pays, use "
                                            f"`{p}{cap('info')} <name>`."))
-        # the fixed order, then any section not in it at the end
-        ordered = [s for s in SECTION_ORDER if s in sections] + sorted(s for s in sections if s not in SECTION_ORDER)
-        for section in ordered:
-            names = sections[section]
-            embed.add_field(name=section, inline=False,
-                            value=" · ".join(f"`{cap(n)}`" for n in sorted(names, key=str.casefold)))
+        # locked: fixed section order, and any section that isn't in SECTION_ORDER goes into Other
+        for stray in [s for s in sections if s not in SECTION_ORDER]:
+            sections.setdefault("Other", []).extend(sections.pop(stray))
+        for section in SECTION_ORDER:
+            if section not in sections:
+                continue
+            # commands inside each section: smallest to biggest
+            names = sorted(sections[section], key=lambda n: (len(n), n))
+            embed.add_field(name=section, inline=False, value=" · ".join(f"`{cap(n)}`" for n in names))
         footer = f"{total} commands"
         if any(has_perm(ctx.author, perm) for perm in STAFF_PERMS):
             footer += f" • Staff commands: {p}referee help"
