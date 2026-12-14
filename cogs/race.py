@@ -137,9 +137,11 @@ class BetView(discord.ui.View):
     async def place(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id in self.bets:
             return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=False)
+        # Acknowledge straight away: Discord drops the click if nothing answers within 3 seconds
+        await interaction.response.defer()
         picker = discord.ui.View(timeout=60)
         picker.add_item(RunnerSelect(self))
-        await interaction.response.send_message("Pick the pet you think will win:", view=picker, ephemeral=False)
+        await interaction.followup.send("Pick the pet you think will win:", view=picker, ephemeral=False)
 
 
 class Race(commands.Cog):

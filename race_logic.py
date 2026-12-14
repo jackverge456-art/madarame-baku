@@ -17,7 +17,8 @@ def fill_lineup(entries: list[tuple[str, int | None, int]]) -> list[tuple[str, i
     """entries are (pet_id, owner_id, level). Empty lanes are filled with wild pets at their max level: no owner, at
     their max level."""
     lineup = list(entries)[:LANES]
-    pool = [p for p in PETS if p not in {e[0] for e in lineup}]
+    # Exotic pets are never wild (they only come from the exclusive market), so they stay out of empty lanes
+    pool = [p for p in PETS if p not in {e[0] for e in lineup} and PETS[p][2] != "Exotic"]
     random.shuffle(pool)
     while len(lineup) < LANES:
         wild = pool.pop()

@@ -19,7 +19,7 @@ NO_MENTIONS = discord.AllowedMentions.none()
 
 def roll_exclusive(g: int) -> tuple[str, str]:
     """('pet', id) or ('item', id). Exotic 1% of the time. Otherwise a pet, picked by rarity odds, or a normal shop item."""
-    exotic = [("pet", p) for p, v in PETS.items() if v[2] == "Exotic"] + [("item", i) for i in EXOTIC_ITEMS]
+    exotic = [("pet", p) for p, v in pets_for(g).items() if v[2] == "Exotic"] + [("item", i) for i in EXOTIC_ITEMS]
     if random.random() < EXCLUSIVE_EXOTIC_CHANCE:
         return random.choice(exotic)
     if random.random() < EXCLUSIVE_PET_SHARE:

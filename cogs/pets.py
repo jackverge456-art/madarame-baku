@@ -23,7 +23,7 @@ from utils import Bet, best_pet, game_cooldown, group_help, parse_amount
 CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
 
 
-RarityName = Literal["Common", "Uncommon", "Rare", "Epic", "Legendary"]
+RarityName = Literal["Common", "Uncommon", "Rare", "Epic", "Legendary", "Exotic"]
 
 
 def custom_pets_of(guild_id: int) -> dict:
@@ -491,8 +491,12 @@ class Pets(commands.Cog):
         for rarity in tiers:
             lines = [f"{'✅' if pid in owned else '▫️'} {emoji} {name}"
                      for pid, (name, emoji, r) in pool.items() if r == rarity]
-            share = RARITIES[rarity][0] / total_weight * 100
-            embed.add_field(name=f"{RARITIES[rarity][1]} {rarity} ({share:g}% of finds)",
+            if RARITIES[rarity][0] == 0:   # Exotic: only from the exclusive market, never a find
+                label = f"{RARITIES[rarity][1]} {rarity} (exclusive market only)"
+            else:
+                share = RARITIES[rarity][0] / total_weight * 100
+                label = f"{RARITIES[rarity][1]} {rarity} ({share:g}% of finds)"
+            embed.add_field(name=label,
                             value="\n".join(lines), inline=False)
         have = sum(1 for pid in owned if pid in pool)
         embed.set_footer(text=f"You have {have}/{len(pool)}")

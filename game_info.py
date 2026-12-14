@@ -248,7 +248,7 @@ GAMES = {
               f"and it wears out with each exploration.",
         payouts="Pay: base rate × " + f"{config.WORK_MIN_MULTIPLIER} to × {config.WORK_MAX_MULTIPLIER}"
                 + f" (same as work). Cooldown: {_hours(config.WORK_COOLDOWN)}.\nWild pet odds: "
-                + " ".join(f"{r} {w / _rarity_total():.1%}" for r, (w, _) in config.RARITIES.items())),
+                + " ".join(f"{r} {w / _rarity_total():.1%}" for r, (w, _) in config.RARITIES.items() if w)),
     "adventure": dict(
         title="🗺️ Adventure", usage="adventure",
         about="Go on an adventure for coins. You don't need a pet. It pays more than work but takes longer.",

@@ -261,7 +261,7 @@ RESTORE_KEEP_EXTRA = ("custom_pets",)
 # items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
 # Saved by the autosave cog together with the settings above.
 DATA_TABLES = ("users", "pets", "items", "item_wear", "pet_favourites", "role_income_claims", "reminders",
-               "eternal_merchant")
+               "eternal_merchant", "pet_unlocks")
 
 
 def data_dir() -> str | None:
