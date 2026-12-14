@@ -38,6 +38,12 @@ class NoPermission(commands.CheckFailure):
     """Raised when a member runs a command that needs a permission they don't have."""
 
 
+class ChatRecentlyActive(commands.CheckFailure):
+    def __init__(self, retry_after: float):
+        self.retry_after = retry_after
+        super().__init__(retry_after)
+
+
 class CurrencyBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -64,7 +70,11 @@ class CurrencyBot(commands.Bot):
         activity.setup(self)
         self.cooldowns = Cooldowns(self)
         self.solo_ids: set[int] = set()   # typed messages that asked for a solo game
-        self.add_check(self._permission_check)   # members without the permission can't run staff commands at all
+        self.general_chat_channel_id = 1574906532074881105
+        self.general_chat_cooldown = 30
+        self.last_general_chat_message: dict[int, float] = {}
+        self.add_check(self._permission_check)
+        self.add_check(self._general_chat_cooldown_check)   # members without the permission can't run staff commands at all
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
         self.after_invoke(self._activity_after)
 
@@ -113,6 +123,8 @@ class CurrencyBot(commands.Bot):
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
             return
+        if message.channel.id == self.general_chat_channel_id:
+            self.last_general_chat_message[message.guild.id] = time.monotonic()
         # Shortcuts (",hl 100") and custom aliases (made with /alias): swap in the real command before processing
         prefix = self.db.prefix(message.guild.id)
         if message.content.startswith(prefix):
@@ -147,6 +159,24 @@ class CurrencyBot(commands.Bot):
             raise NoPermission(ctx.command.qualified_name)
         return True
 
+    async def _general_chat_cooldown_check(self, ctx: commands.Context) -> bool:
+        income_commands = {
+            "dig", "rob", "fish", "hunt", "slut", "work", "crime",
+            "daily", "collect", "adventure", "exploration",
+        }
+        if ctx.guild is None or ctx.command is None:
+            return True
+        root = ctx.command.qualified_name.split()[0].lower()
+        if root not in income_commands:
+            return True
+        last_message = self.last_general_chat_message.get(ctx.guild.id)
+        if last_message is None:
+            return True
+        remaining = self.general_chat_cooldown - (time.monotonic() - last_message)
+        if remaining > 0:
+            raise ChatRecentlyActive(remaining)
+        return True
+
     async def on_command_error(self, ctx: commands.Context, error: Exception):
         error = getattr(error, "original", error)
         if isinstance(error, commands.CommandNotFound):
@@ -156,6 +186,13 @@ class CurrencyBot(commands.Bot):
             return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=False)
         if isinstance(error, commands.NoPrivateMessage):
             return await ctx.send("Use this command in a server.", ephemeral=False)
+        if isinstance(error, ChatRecentlyActive):
+            seconds = int(error.retry_after + 0.999)
+            return await ctx.send(
+                f"💬 General chat was active recently. Wait **{seconds} seconds** after the latest message "
+                "in <#1574906532074881105> before using income commands.",
+                ephemeral=False,
+            )
         if isinstance(error, commands.CommandOnCooldown):
             return await ctx.send(view=reminders.remind_card(
                 ctx, f"Slow down! You can use `{ctx.command.qualified_name}` again in "
