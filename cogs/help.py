@@ -114,23 +114,41 @@ class Help(commands.Cog):
         if not by_section:
             return await ctx.send("Referee help lists staff commands, and you don't have the permission for any of them "
                                   "(Administrator).", ephemeral=False)
-        parts = [discord.ui.TextDisplay("## Referee help: staff commands\nThese need special permissions, so they aren't in "
-                                        "the main help list. Use the prefix or `/`, e.g. `,Add money role @Members 500`.")]
-        # smallest section first, the same as the main help. Long sections are split across blocks (1 command per line).
+        # Discord caps all the text in one message's components at 4000 characters, so the list is packed into
+        # pages that each stay well under that. Every page is a separate message.
+        LIMIT = 3600
+        intro = ("## Referee help: staff commands\nThese need special permissions, so they aren't in the main help list. "
+                 "Use the prefix or `/`, e.g. `,Add money role @Members 500`.")
+        # 1. split every section into small text blocks (under about 1500 characters each)
+        blocks: list[str] = []
         for section in sorted(by_section, key=lambda s: (len(by_section[s]), s)):
-            parts.append(discord.ui.Separator())
-            block, size, chunk = [], 0, 0
+            header, current = f"**{section}**\n", []
             for line in by_section[section]:
-                if size + len(line) > 3500 and block:
-                    parts.append(discord.ui.TextDisplay(f"**{section}**\n" + "\n".join(block)))
-                    block, size = [], 0
-                block.append(line)
-                size += len(line) + 1
-            parts.append(discord.ui.TextDisplay(f"**{section}**\n" + "\n".join(block)))
-        view = discord.ui.LayoutView(timeout=None)
-        view.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour.blue()))
-        await ctx.send(view=view)
+                candidate = header + "\n".join(current + [line])
+                if current and len(candidate) > 1500:
+                    blocks.append(header + "\n".join(current))
+                    current = []
+                current.append(line)
+            blocks.append(header + "\n".join(current))
+        # 2. pack the blocks into pages, the intro counting toward the first page
+        pages: list[list[str]] = [[intro]]
+        used = len(intro)
+        for text in blocks:
+            if used + len(text) > LIMIT:
+                pages.append([])
+                used = 0
+            pages[-1].append(text)
+            used += len(text)
 
+        total = len(pages)
+        for n, blocks in enumerate(pages, 1):
+            items = []
+            if total > 1:
+                items.append(discord.ui.TextDisplay(f"-# Page {n} of {total}"))
+            items.extend(discord.ui.TextDisplay(t) for t in blocks)
+            view = discord.ui.LayoutView(timeout=None)
+            view.add_item(discord.ui.Container(*items, accent_colour=discord.Colour.blue()))
+            await ctx.send(view=view)
 
 async def setup(bot):
     await bot.add_cog(Help(bot))
