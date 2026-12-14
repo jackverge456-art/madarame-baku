@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import EXOTIC_ITEMS, SHOP_ITEMS, fmt, item_price, symbol
+from config import EXOTIC_ITEMS, PETS, SHOP_ITEMS, fmt, item_price, pets_for, symbol
 from utils import group_help, parse_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -204,6 +204,45 @@ class Shop(commands.Cog):
     @commands.guild_only()
     async def shop(self, ctx: commands.Context):
         await ctx.send(view=StoreView(self, ctx.guild, await self.entries(ctx.guild)))
+
+    @commands.hybrid_command(name="inventory", aliases=["inv"], description="See the items and pets you own")
+    @commands.guild_only()
+    async def inventory(self, ctx: commands.Context, user: discord.Member | None = None):
+        user = user or ctx.author
+        g, uid = ctx.guild.id, user.id
+        db = self.bot.db
+
+        owned_items = await db.items_owned(g, uid)
+        pet_rows = await db.pet_list(g, uid)
+        pet_levels = await db.pet_levels(g, uid)
+        known_pets = pets_for(g)
+
+        embed = discord.Embed(title=f"🎒 {user.display_name}'s inventory",
+                              color=discord.Color.blurple())
+
+        item_lines = [
+            f"{SHOP_ITEMS[item_id][1]} **{SHOP_ITEMS[item_id][0]}**"
+            for item_id in sorted(owned_items)
+            if item_id in SHOP_ITEMS
+        ]
+        embed.add_field(name=f"Items ({len(item_lines)})",
+                        value="\\n".join(item_lines) if item_lines else "No items owned.",
+                        inline=False)
+
+        pet_lines = []
+        for pet_id, count, level in sorted(pet_rows, key=lambda row: known_pets.get(row[0], (row[0],))[0].casefold()):
+            if pet_id not in known_pets:
+                continue
+            name, emoji, rarity = known_pets[pet_id]
+            level = pet_levels.get(pet_id, (level, 0, 0))[0]
+            pet_lines.append(f"{emoji} **{name}** ×{count} • Lv {level} • {rarity}")
+
+        embed.add_field(name=f"Pets ({sum(row[1] for row in pet_rows)})",
+                        value="\\n".join(pet_lines) if pet_lines else "No pets owned.",
+                        inline=False)
+        held, limit = await db.pet_slots(g, uid)
+        embed.set_footer(text=f"Pet capacity: {held}/{limit}")
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command(description="Buy a role or item from the shop")
     @commands.guild_only()
