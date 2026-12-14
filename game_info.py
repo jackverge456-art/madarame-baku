@@ -4,7 +4,7 @@ from collections import Counter
 
 import config
 from config import daily_amount, work_range
-from casino_logic import (GUESS_MAX, GUESS_MAX_WIDTH, KENO_DRAWN, KENO_MAX_PICKS, KENO_POOL, KENO_TABLES, PAIR_PLUS_RETURN,
+from casino_logic import (CRASH_CAP, GUESS_MAX, GUESS_MAX_WIDTH, KENO_DRAWN, KENO_MAX_PICKS, KENO_POOL, KENO_TABLES, PAIR_PLUS_RETURN,
                           PLINKO_ROWS, PLINKO_TABLES, POKER_HANDS, SCRATCH_PRIZES, SICBO_TOTALS, TCP_NAMES, WHEEL,
                           mines_multiplier, poker_dice_multiplier, red_dog_odds)
 from duel_logic import HELP as DUEL_HELP, MAX_ENERGY, MAX_ROUNDS, START_HEALS, START_HP
@@ -169,8 +169,7 @@ GAMES = {
         about="A multiplier climbs. Press Cash out before it crashes. Set an auto cash out and it cashes out for you "
               "when the multiplier gets there. If it crashes first you lose your bet.",
         payouts=f"Cash out: your bet × the multiplier. The chance of reaching x is about {E} ÷ x, up to a cap of "
-                f"{config.CRASH_CAP:g}x." if hasattr(config, "CRASH_CAP") else
-                f"Cash out: your bet × the multiplier. The chance of reaching x is about {E} ÷ x, up to a cap of 100x."),
+                f"{CRASH_CAP:g}x."),
     "scratch": dict(
         title="🎟️ Scratch card", usage="scratch <bet>",
         about="Nine hidden cells. Scratch them and match three of the same symbol to win. Only the winning symbol can "
@@ -347,9 +346,115 @@ GAMES.update({
               "first to win the pot. Pressing before DRAW appears loses. If nobody presses within 10s, the bets are returned."),
 })
 
+_TRAIN_SHARES = ", ".join(f"{r} {f:.0%}" for r, f in config.TRAIN_FACTOR.items())
+
+GAMES.update({
+    "dig": dict(
+        title="⛏️ Dig", usage="dig",
+        about="Dig for ore and treasure and sell what you find.",
+        payouts=f"Base rate × {config.DIG_MULT[0]:g} to × {config.DIG_MULT[1]:g}. Cooldown: {_hours(config.DIG_COOLDOWN)}."),
+    "fish": dict(
+        title="🎣 Fish", usage="fish",
+        about="Go fishing and sell your catch.",
+        payouts=f"Base rate × {config.FISH_MULT[0]:g} to × {config.FISH_MULT[1]:g}. Cooldown: {_hours(config.FISH_COOLDOWN)}."),
+    "hunt": dict(
+        title="🏹 Hunt", usage="hunt",
+        about="Go hunting and sell what you catch. A big risk and a big reward: some hunts barely pay.",
+        payouts=f"Base rate × {config.HUNT_MULT[0]:g} to × {config.HUNT_MULT[1]:g}. Cooldown: {_hours(config.HUNT_COOLDOWN)}."),
+    "collect": dict(
+        title="💵 Collect", usage="collect",
+        about="Collect the income of the roles you have. Each role has its own amount and cooldown, set by the staff.",
+        payouts="You are paid for every role that is off cooldown at once."),
+    "train": dict(
+        title="🏋️ Train", usage="train [pet]",
+        about="Train one of your pets to earn coins. Without a name your strongest pet trains.",
+        payouts=f"A share of work pay by rarity: {_TRAIN_SHARES}. Cooldown: {_hours(config.TRAIN_COOLDOWN)}."),
+    "money": dict(
+        title="💰 Money", usage="money [member]",
+        about="Shows cash, bank, net worth and leaderboard position, yours or another member's."),
+    "deposit": dict(
+        title="🏦 Deposit", usage="deposit <amount>",
+        about="Move cash into your bank, where ,rob can't touch it. Use a number like `500`, `2k`, `1.5m`, `half` or `all`."),
+    "withdraw": dict(
+        title="🏧 Withdraw", usage="withdraw <amount>",
+        about="Move money from your bank back to cash. Asking for too much tells you the most you can withdraw."),
+    "give": dict(
+        title="🎁 Give", usage="give money <member> <amount>",
+        about="Give some of your cash to another member. Amounts like `500`, `2k`, `half` and `all` work."),
+    "give money": dict(
+        title="🎁 Give", usage="give money <member> <amount>",
+        about="Give some of your cash to another member. Amounts like `500`, `2k`, `half` and `all` work."),
+    "rate": dict(
+        title="📊 Rate", usage="rate",
+        about="Shows this server's economy base rate. Work, daily, crime and the other earners scale from it."),
+    "leaderboard cash": dict(
+        title="🏆 Cash leaderboard", usage="leaderboard cash",
+        about="The richest members by cash on hand. The normal leaderboard ranks by net worth (cash + bank)."),
+    "inventory": dict(
+        title="🎒 Inventory", usage="inventory [member]",
+        about="The items and pets you own, or another member's."),
+    "shop": dict(
+        title="🛍️ Shop", usage="shop",
+        about="Opens the store. Items are sorted cheapest first, with separate pages for weapons, armour and pet gear."),
+    "buy": dict(
+        title="🛒 Buy", usage="buy <item>",
+        about="Buy a role or item from the shop by name. Gear wears out with use and can be fixed with `repair`."),
+    "item buy": dict(
+        title="🛒 Buy", usage="item buy <item>",
+        about="Buy a role or item from the shop by name. Gear wears out with use and can be fixed with `repair`."),
+    "item info": dict(
+        title="🔎 Item info", usage="item info <item>",
+        about="See what an item does before you buy it."),
+    "repair": dict(
+        title="🔧 Repair", usage="repair <item>",
+        about="Repair a worn item. You need an Anvil, and the more worn the item is the more it costs. A repair can fail, "
+              "and every repair makes the next one more likely to fail."),
+    "pet sell": dict(
+        title="💸 Sell a pet", usage="pet sell <pet>",
+        about=f"Sell one of your pets to the merchant for 80% of its price. Favourites and Exotic pets can't be sold."),
+    "pet favourite": dict(
+        title="⭐ Favourite", usage="pet favourite <pet>",
+        about="Favourite a pet you own. It can't be swapped out when you tame a rarer one, and you are pinged when it appears."),
+    "wish": dict(
+        title="🌠 Wish", usage="wish <pet>",
+        about="Add a pet to your wishlist. You are tagged when it goes on sale in the market channel."),
+    "unwish": dict(
+        title="🌠 Unwish", usage="unwish <pet>",
+        about="Remove a pet from your wishlist."),
+    "wishlist": dict(
+        title="🌠 Wishlist", usage="wishlist",
+        about="The pets on your wishlist."),
+    "trade": dict(
+        title="🔁 Trade", usage="trade <member> <your pet> for <their pet or coins>",
+        about="Offer a pet to a member for one of theirs of the same rarity, or for coins. "
+              f"They have {config.PET_TRADE_SECONDS}s to accept. Exotic pets can't be traded.",
+        payouts="A pet's worth in coins grows with its level, from "
+                f"{config.PET_TRADE_MIN_SHARE:.0%} of its merchant price at level 1 to all of it at max level."),
+    "market list": dict(
+        title="🏪 Market", usage="market list [page]",
+        about="Pets other players have put up for sale, cheapest first."),
+    "market sell": dict(
+        title="🏷️ Market sell", usage="market sell <pet> <price>",
+        about="List one of your pets for sale at your own price. You get all of it when someone buys. Favourites and Exotic pets can't be listed."),
+    "market buy": dict(
+        title="🛒 Market buy", usage="market buy <listing number>",
+        about="Buy a listed pet. The Buy button in the market channel does the same from a dropdown."),
+    "market cancel": dict(
+        title="↩️ Market cancel", usage="market cancel <listing number>",
+        about="Take one of your listed pets back off the market."),
+    "roll": dict(
+        title="🎲 Roll", usage="roll [dice] [options]",
+        about="Roll dice like `roll 2d6+3`, or pick at random from options like `roll pizza, sushi, tacos`."),
+})
+
+
 CATEGORIES = {
-    "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob"],
-    "Pets": ["pets", "petdex", "pet xp", "pet merchant"],
+    "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train"],
+    "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "inventory"],
+    "Shop": ["shop", "buy", "item info", "repair"],
+    "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "wish", "unwish", "wishlist"],
+    "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
+    "Other": ["roll"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],

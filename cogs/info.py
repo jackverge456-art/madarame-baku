@@ -68,7 +68,7 @@ class Info(commands.Cog):
         cmd = self.bot.get_command(key)
         if key == "race" or (cmd and "bet" in cmd.clean_params):
             text += f"\n**Max bet:** {config.fmt(self.bot.db.bet_limit(ctx.guild.id, key), ctx.guild.id)}"
-        if key not in NO_LOBBY:
+        if key not in NO_LOBBY and (cmd is None or getattr(cmd.callback, "has_lobby", False)):   # only lobby games
             base = re.split(r" [<\[]", usage, maxsplit=1)[0]
             text += f"\n**Skip the lobby:** `{p}{base} solo{usage[len(base):]}`"
         embed = discord.Embed(title=info["title"], description=text)
