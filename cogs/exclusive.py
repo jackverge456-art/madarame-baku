@@ -9,6 +9,7 @@ import time
 import discord
 from discord.ext import commands, tasks
 
+import activity
 from cogs.pets import find_pet
 from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_PET_SHARE, EXCLUSIVE_ROTATION_SECONDS,
                     EXOTIC_ITEMS, PETS, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, RARITIES, SHOP_ITEMS, fmt,
@@ -55,18 +56,38 @@ class ListingModal(discord.ui.Modal, title="Place a pet for sale"):
         await interaction.response.send_message(text, ephemeral=True)
 
 
+class BuySelect(discord.ui.Select):
+    def __init__(self, cog, choices):
+        self.cog = cog
+        super().__init__(placeholder="Choose something to buy",
+                         options=[discord.SelectOption(label=l[:100], value=v, description=d[:100])
+                                  for v, l, d in choices])
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        value = self.values[0]
+        if value == "exclusive":
+            text = await self.cog.buy(interaction.guild, interaction.user)
+        else:
+            text = await self.cog.buy_listing(interaction.guild, interaction.user, int(value.split(":", 1)[1]))
+        await interaction.followup.send(text, ephemeral=True)
+
+
+class BuyView(discord.ui.View):
+    """Private dropdown of everything for sale: the exclusive item and players' listings."""
+    def __init__(self, cog, choices):
+        super().__init__(timeout=120)
+        self.add_item(BuySelect(cog, choices))
+
+
 class ExclusiveView(discord.ui.View):
     def __init__(self, cog, sold: bool = False):
         super().__init__(timeout=None)
-        self.cog = cog
-        if sold:
-            self.buy.disabled = True
+        self.cog = cog   # sold no longer disables Buy: player listings can still be bought
 
     @discord.ui.button(label="Buy", emoji="🛒", style=discord.ButtonStyle.success, custom_id="exclusive:buy")
     async def buy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer(ephemeral=True)
-        text = await self.cog.buy(interaction.guild, interaction.user)
-        await interaction.followup.send(text, ephemeral=True)
+        await self.cog.buy_dropdown(interaction)
 
     @discord.ui.button(label="Place item for sale", emoji="🏷️", style=discord.ButtonStyle.primary,
                        custom_id="exclusive:sell")
@@ -119,11 +140,13 @@ class ExclusiveMarket(commands.Cog):
                 return
             await self._delete(channel, st.get("message_id"))
             await self._delete(channel, st.get("tag_message_id"))
+            for mid in st.get("purchase_ids", []):     # "bought" lines from the last item are cleared at the reset
+                await self._delete(channel, mid)
             kind, iid = roll_exclusive(g)
             full = full_price(db, g, kind, iid)
             st.update(kind=kind, id=iid, full=full, price=max(1, round(full * (1 - EXCLUSIVE_DISCOUNT))),
                       rotates_at=time.time() + EXCLUSIVE_ROTATION_SECONDS, sold_to=None,
-                      message_id=None, tag_message_id=None)
+                      message_id=None, tag_message_id=None, purchase_ids=[])
             msg = await channel.send(embed=await self.build_embed(g, st), view=ExclusiveView(self))
             st["message_id"] = msg.id
             if kind == "pet":
@@ -200,12 +223,64 @@ class ExclusiveMarket(commands.Cog):
         await self.refresh(g)
         channel = self.bot.get_channel(st["channel_id"])
         if channel is not None:
-            await channel.send(f"🛒 {user.mention} bought {label(kind, iid)} for **{fmt(price, g)}**.",
-                               allowed_mentions=NO_MENTIONS)
+            await self.announce(g, channel, f"🛒 {user.mention} bought {label(kind, iid)} for **{fmt(price, g)}**.")
             if kind == "pet" and PETS[iid][2] == "Exotic":
-                await channel.send(f"🔓 **{PETS[iid][0]}** is now unlocked in petdex for everyone on this server.",
-                                   allowed_mentions=NO_MENTIONS)
+                await self.announce(g, channel, f"🔓 **{PETS[iid][0]}** is now unlocked in petdex for everyone on this server.")
         return f"You bought {label(kind, iid)} for **{fmt(price, g)}**."
+
+    async def announce(self, g: int, channel: discord.TextChannel, text: str):
+        """Post a line in the market channel and remember it, so the next reset deletes it."""
+        msg = await channel.send(text, allowed_mentions=NO_MENTIONS)
+        async with self.lock:
+            st = await self.bot.db.exclusive_state_get(g) or {}
+            st.setdefault("purchase_ids", []).append(msg.id)
+            await self.bot.db.exclusive_state_set(g, st)
+
+    async def buy_listing(self, guild: discord.Guild, user: discord.Member, listing_id: int) -> str:
+        """Buy a pet a player put up for sale (the same rules as ,market buy)."""
+        g, db = guild.id, self.bot.db
+        held, limit = await db.pet_slots(g, user.id)
+        if held >= limit:
+            return f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more."
+        row = await db.market_take(g, listing_id)
+        if row is None:
+            return "That listing is gone."
+        seller, pid, level, price = row
+        if seller == user.id:
+            await db.market_restore(g, listing_id, seller, pid, level, price)
+            return "You can't buy your own pet. Cancel the listing to take it back."
+        if not await db.remove(g, user.id, price):
+            await db.market_restore(g, listing_id, seller, pid, level, price)
+            return f"That costs **{fmt(price, g)}** and you don't have enough."
+        await db.add(g, seller, price)
+        await db.pet_give(g, user.id, pid, level)
+        activity.other(g, f"🏪 {user.mention} bought a level {level} {PETS[pid][0]} from <@{seller}> for {fmt(price, g)}")
+        channel = self.bot.get_channel((await db.exclusive_state_get(g) or {}).get("channel_id") or 0)
+        if channel is not None:
+            await self.announce(g, channel, f"🏪 {user.mention} bought a level {level} **{PETS[pid][0]}** from "
+                                            f"<@{seller}> for **{fmt(price, g)}**.")
+        return f"🏪 You bought {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) for **{fmt(price, g)}**."
+
+    async def buy_choices(self, guild: discord.Guild) -> list[tuple[str, str, str]]:
+        """(value, label, description) for the buy dropdown: the exclusive item first, then player listings."""
+        g, db = guild.id, self.bot.db
+        st = await db.exclusive_state_get(g) or {}
+        out = []
+        if st.get("kind") and not st.get("sold_to"):
+            kind, iid = st["kind"], st["id"]
+            name = PETS[iid][0] if kind == "pet" else SHOP_ITEMS[iid][0]
+            out.append(("exclusive", f"⭐ {name} (exclusive)", f"{fmt(st['price'], g)} • first buyer gets it"))
+        for lid, seller, pid, level, price in await db.market_all(g):
+            member = guild.get_member(seller)
+            who = member.display_name if member else "a player"
+            out.append((f"listing:{lid}", f"{PETS[pid][0]} Lv {level}", f"{fmt(price, g)} • from {who}"))
+        return out[:25]     # Discord shows at most 25 choices
+
+    async def buy_dropdown(self, interaction: discord.Interaction):
+        choices = await self.buy_choices(interaction.guild)
+        if not choices:
+            return await interaction.response.send_message("Nothing is for sale right now.", ephemeral=True)
+        await interaction.response.send_message("Choose what to buy:", view=BuyView(self, choices), ephemeral=True)
 
     async def list_pet(self, guild: discord.Guild, user: discord.Member, name: str, price_text: str) -> str:
         g, db = guild.id, self.bot.db
