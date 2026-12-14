@@ -52,16 +52,21 @@ def card(user, game: str, line: str | None = None, fields=(), footer: str | None
 # ---------- colour for plain replies ----------
 
 _GREEN = ("✅", "🎉", "🏆", "💰", "💵", "🏦", "🛍", "🦹", "🕵", "🤑", "📈", "🎁", "💚", "🪙", "🔓", "▶️")
-_RED = ("❌", "💸", "🚔", "🚨", "⛔", "💥", "📉", "😵", "🚫", "🔒")
+_RED = ("❌", "💸", "🚔", "🚓", "🚨", "⛔", "💥", "📉", "😵", "🚫", "🔒")
 _ORANGE = ("⚠", "⏳", "😴", "🕒")
 _GOLD = ("🐾", "🧭", "🎣", "🏕", "🗺", "⭐", "🌟")
 _BAD_WORDS = re.compile(r"\b(can't|cannot|don't|doesn't|isn't|not enough|no longer|need|only have|failed|too broke|tired|"
                         r"come back|try again|already)\b", re.I)
 _MENTION = re.compile(r"<@[!&]?\d+>")
+# success wording: a reply with this is green even when it starts with a red emoji (e.g. 💸 on a good payout)
+_WIN_PHRASE = re.compile(r"\b(nice work|you won|you made|you bought|you sold|you collected|repaired|cashed out|"
+                         r"paid out|you got away)\b", re.I)
 
 
 def tone(text: str, ephemeral: bool = False) -> discord.Color:
     t = text.lstrip()
+    if not ephemeral and _WIN_PHRASE.search(t) and not _BAD_WORDS.search(t):
+        return WIN
     if t.startswith(_GREEN):
         return WIN
     if t.startswith(_RED):
