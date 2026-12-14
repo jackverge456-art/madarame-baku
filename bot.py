@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 
 import discord
 from discord import app_commands
@@ -24,7 +25,7 @@ logging.basicConfig(level=logging.INFO)
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair",
 )
 
 
@@ -36,6 +37,13 @@ def server_prefix(bot, message: discord.Message):
 
 class NoPermission(commands.CheckFailure):
     """Raised when a member runs a command that needs a permission they don't have."""
+
+
+class ChannelRestricted(commands.CheckFailure):
+    """Raised when commands are locked in this channel, or this command is blocked here."""
+    def __init__(self, locked: bool):
+        self.locked = locked
+        super().__init__("locked" if locked else "blocked")
 
 
 class ChatRecentlyActive(commands.CheckFailure):
@@ -72,9 +80,10 @@ class CurrencyBot(commands.Bot):
         self.solo_ids: set[int] = set()   # typed messages that asked for a solo game
         self.general_chat_channel_id = 1574906532074881105
         self.general_chat_cooldown = 30
-        self.last_general_chat_message: dict[int, float] = {}
+        self.last_general_chat_message: dict[int, float] = {}   # guild -> when someone last chatted in the general channel
         self.add_check(self._permission_check)
-        self.add_check(self._general_chat_cooldown_check)   # members without the permission can't run staff commands at all
+        self.add_check(self._channel_rules_check)             # locked channels and per-channel blocked commands
+        self.add_check(self._general_chat_cooldown_check)   # income commands wait for general chat to go quiet
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
         self.after_invoke(self._activity_after)
 
@@ -123,10 +132,12 @@ class CurrencyBot(commands.Bot):
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
             return
-        if message.channel.id == self.general_chat_channel_id:
+        prefix = self.db.prefix(message.guild.id)
+        # Only real chat starts the general chat cooldown. A ,work typed in that channel is a command, not chat,
+        # otherwise it would block itself.
+        if message.channel.id == self.general_chat_channel_id and not message.content.startswith(prefix):
             self.last_general_chat_message[message.guild.id] = time.monotonic()
         # Shortcuts (",hl 100") and custom aliases (made with /alias): swap in the real command before processing
-        prefix = self.db.prefix(message.guild.id)
         if message.content.startswith(prefix):
             parts = message.content[len(prefix):].split(None, 1)
             if parts:
@@ -159,6 +170,21 @@ class CurrencyBot(commands.Bot):
             raise NoPermission(ctx.command.qualified_name)
         return True
 
+    def _channel_rules_check(self, ctx: commands.Context) -> bool:
+        """Locked channel: no command works. Blocked command: that one command doesn't work in this channel.
+        Staff commands always work, so an admin can never lock themselves out of fixing it."""
+        if ctx.guild is None or ctx.command is None:
+            return True
+        name = ctx.command.qualified_name
+        if config.required_permission(name) is not None:
+            return True
+        if self.db.is_locked(ctx.guild.id, ctx.channel.id):
+            raise ChannelRestricted(True)
+        for blocked in self.db.blocked_commands(ctx.guild.id, ctx.channel.id):
+            if name == blocked or name.startswith(blocked + " "):
+                raise ChannelRestricted(False)
+        return True
+
     async def _general_chat_cooldown_check(self, ctx: commands.Context) -> bool:
         income_commands = {
             "dig", "rob", "fish", "hunt", "slut", "work", "crime",
@@ -166,6 +192,8 @@ class CurrencyBot(commands.Bot):
         }
         if ctx.guild is None or ctx.command is None:
             return True
+        if ctx.channel.id != self.general_chat_channel_id:
+            return True   # the chat cooldown only applies in the general chat channel
         root = ctx.command.qualified_name.split()[0].lower()
         if root not in income_commands:
             return True
@@ -186,11 +214,19 @@ class CurrencyBot(commands.Bot):
             return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=False)
         if isinstance(error, commands.NoPrivateMessage):
             return await ctx.send("Use this command in a server.", ephemeral=False)
+        if isinstance(error, ChannelRestricted):
+            where = ctx.channel.mention
+            text = (f"🔒 Commands are locked in {where}." if error.locked
+                    else f"🚫 `{ctx.command.qualified_name}` can't be used in {where}.")
+            try:
+                return await ctx.send(text, ephemeral=True, delete_after=8)
+            except (TypeError, discord.HTTPException):
+                return await ctx.send(text)
         if isinstance(error, ChatRecentlyActive):
             seconds = int(error.retry_after + 0.999)
             return await ctx.send(
                 f"💬 General chat was active recently. Wait **{seconds} seconds** after the latest message "
-                "in <#1574906532074881105> before using income commands.",
+                f"in <#{self.general_chat_channel_id}> before using income commands.",
                 ephemeral=False,
             )
         if isinstance(error, commands.CommandOnCooldown):

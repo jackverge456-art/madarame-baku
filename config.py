@@ -23,7 +23,7 @@ DIG_MULT = (1.75, 2.0)
 HUNT_MULT = (0.3, 2.5)
 # train (pets cog): work pay times this, by the pet's rarity. A common pet trains for 60%, a legendary for 100%.
 TRAIN_COOLDOWN = 60 * 60
-TRAIN_FACTOR = {"Common": 0.6, "Uncommon": 0.7, "Rare": 0.8, "Epic": 0.9, "Legendary": 1.0}
+TRAIN_FACTOR = {"Common": 0.6, "Uncommon": 0.7, "Rare": 0.8, "Epic": 0.9, "Legendary": 1.0, "Exotic": 1.2}
 
 # /crime: like /work but riskier and better paid (rewards and fines are multiples of the base rate)
 CRIME_COOLDOWN = 60 * 60
@@ -111,6 +111,7 @@ RESTRICTED_COMMANDS = {
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
     "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
+    "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
 }
 
 
@@ -130,7 +131,7 @@ def required_permission(command_name: str) -> str | None:
 
 # Pet races: how strong each rarity is. A runner's chance to win = its power / total power of the 6 runners,
 # and bets pay HOUSE_EDGE / that chance, so the odds always match the real chances.
-RACE_POWER = {"Common": 10, "Uncommon": 14, "Rare": 20, "Epic": 30, "Legendary": 45}
+RACE_POWER = {"Common": 10, "Uncommon": 14, "Rare": 20, "Epic": 30, "Legendary": 45, "Exotic": 54}   # Exotic is 20% above Legendary
 RACE_LOBBY_SECONDS = 30
 RACE_BET_SECONDS = 25
 RACE_WIN_PURSE_MULT = 5      # the owner of the winning pet earns base rate x this (0 = off)
@@ -355,6 +356,7 @@ PET_BONUS = {
     "Rare":      (0.12, 0.40),
     "Epic":      (0.18, 0.75),
     "Legendary": (0.25, 1.50),
+    "Exotic":    (0.30, 1.80),   # 20% above Legendary
 }
 PET_BONUS_MAX_COPIES = 5   # duplicates of one pet each roll, up to this many
 

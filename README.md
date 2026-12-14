@@ -36,6 +36,18 @@ Multi word commands are typed with spaces (`,slot machine 100`, `,add money role
 Aliases work with the prefix only (Discord can't register slash commands on the fly). They can't reuse a built-in
 command name, and they never bypass permissions: an alias for an admin command still needs the admin permission.
 
+## Channel locks and blocked commands (Administrator)
+| Command | What it does |
+|---|---|
+| ,lock [#channel] | No command works in that channel (this one if left out) |
+| ,unlock [#channel] | Open it again |
+| ,block #channel command | Stop one command (and its subcommands) in that channel: `,block #general blackjack` |
+| ,unblock #channel command | Allow it again |
+| ,blocked [#channel] | List locked channels and blocked commands |
+
+Staff commands always work, so an admin can't be locked out. The chat cooldown (income commands wait 30s after the
+latest chat message) only applies in the general chat channel, and command messages don't count as chat.
+
 ## Money
 Everyone has **cash** (used for games, robbing, giving) and a **bank** (safe from ,rob).
 The leaderboard ranks by net worth (cash + bank).

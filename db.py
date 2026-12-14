@@ -221,6 +221,21 @@ SCHEMA = [
         listed_at REAL    NOT NULL
     )
     """,    """
+    CREATE TABLE IF NOT EXISTS locked_channels (
+        guild_id   INTEGER NOT NULL,
+        channel_id INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, channel_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS blocked_commands (
+        guild_id   INTEGER NOT NULL,
+        channel_id INTEGER NOT NULL,
+        command    TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, channel_id, command)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS eternal_merchant (
         guild_id   INTEGER PRIMARY KEY,
         channel_id INTEGER NOT NULL,
@@ -239,7 +254,8 @@ SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_chan
 NO_CAP = 2**62
 # Tables holding what admins set up with commands. Saved every hour by the autosave cog.
 SNAPSHOT_TABLES = ("guild_settings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
-                   "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets")
+                   "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets",
+                   "locked_channels", "blocked_commands")
 RESTORE_KEEP_EXTRA = ("custom_pets",)
 # Tables holding what players own and earn: everyone's cash, bank, debt and cooldowns, pets (with levels and xp),
 # items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
@@ -270,6 +286,8 @@ class Database:
         self._item_prices: dict[int, dict[str, int]] = {}
         self._pet_xp: dict[int, dict[str, float]] = {}
         self._log_channels: dict[int, dict[str, int]] = {}
+        self._locked: dict[int, set[int]] = {}                       # guild -> channels where no command works
+        self._blocked: dict[tuple[int, int], set[str]] = {}          # (guild, channel) -> commands not allowed there
         self._pet_prices: dict[int, dict[str, int]] = {}
 
     # ----- setup -----
@@ -341,7 +359,8 @@ class Database:
     async def _load_caches(self):
         """(Re)build the in-memory copies of every per-server setting from the database."""
         for cache in (self._settings, self._aliases, self._cooldowns, self._bet_limits, self._item_prices,
-                      self._pet_xp, self._log_channels, self._pet_prices, config.COMMAND_GRANTS):
+                      self._pet_xp, self._log_channels, self._pet_prices, config.COMMAND_GRANTS,
+                      self._locked, self._blocked):
             cache.clear()
         cur = await self.conn.execute(
             "SELECT guild_id, currency, start_balance, max_cash, max_bank, audit_channel, base_rate, prefix, max_bet, chat_amount, chat_cooldown, rob_immune_role FROM guild_settings"
@@ -366,6 +385,14 @@ class Database:
         cur = await self.conn.execute("SELECT guild_id, kind, channel_id FROM log_channels")
         for guild_id, kind, channel_id in await cur.fetchall():
             self._log_channels.setdefault(guild_id, {})[kind] = channel_id
+
+        cur = await self.conn.execute("SELECT guild_id, channel_id FROM locked_channels")
+        for guild_id, channel_id in await cur.fetchall():
+            self._locked.setdefault(guild_id, set()).add(channel_id)
+
+        cur = await self.conn.execute("SELECT guild_id, channel_id, command FROM blocked_commands")
+        for guild_id, channel_id, command in await cur.fetchall():
+            self._blocked.setdefault((guild_id, channel_id), set()).add(command)
 
         cur = await self.conn.execute("SELECT guild_id, key, value FROM pet_xp_settings")
         for guild_id, key, value in await cur.fetchall():
@@ -510,6 +537,50 @@ class Database:
             self._log_channels.get(guild_id, {}).pop(kind, None)
         else:
             self._log_channels.setdefault(guild_id, {})[kind] = channel_id
+
+    # ----- channel locks and per-channel command blocks -----
+
+    def locked_channels(self, guild_id: int) -> set[int]:
+        return self._locked.get(guild_id, set())
+
+    def is_locked(self, guild_id: int, channel_id: int) -> bool:
+        return channel_id in self._locked.get(guild_id, ())
+
+    async def channel_lock(self, guild_id: int, channel_id: int, locked: bool):
+        async with self.lock:
+            if locked:
+                await self.conn.execute("INSERT OR IGNORE INTO locked_channels (guild_id, channel_id) VALUES (?, ?)",
+                                        (guild_id, channel_id))
+            else:
+                await self.conn.execute("DELETE FROM locked_channels WHERE guild_id=? AND channel_id=?",
+                                        (guild_id, channel_id))
+            await self.conn.commit()
+        if locked:
+            self._locked.setdefault(guild_id, set()).add(channel_id)
+        else:
+            self._locked.get(guild_id, set()).discard(channel_id)
+
+    def blocked_commands(self, guild_id: int, channel_id: int) -> set[str]:
+        return self._blocked.get((guild_id, channel_id), set())
+
+    def blocked_everywhere(self, guild_id: int) -> dict[int, set[str]]:
+        return {c: v for (g, c), v in self._blocked.items() if g == guild_id and v}
+
+    async def command_block(self, guild_id: int, channel_id: int, command: str, blocked: bool):
+        async with self.lock:
+            if blocked:
+                await self.conn.execute(
+                    "INSERT OR IGNORE INTO blocked_commands (guild_id, channel_id, command) VALUES (?, ?, ?)",
+                    (guild_id, channel_id, command))
+            else:
+                await self.conn.execute(
+                    "DELETE FROM blocked_commands WHERE guild_id=? AND channel_id=? AND command=?",
+                    (guild_id, channel_id, command))
+            await self.conn.commit()
+        if blocked:
+            self._blocked.setdefault((guild_id, channel_id), set()).add(command)
+        else:
+            self._blocked.get((guild_id, channel_id), set()).discard(command)
 
     # ----- custom command aliases -----
 

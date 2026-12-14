@@ -24,7 +24,7 @@ COG_SECTION = {
     "Casino": "Gambling", "Arcade": "Gambling",
     "Pets": "Pets", "Race": "Pets", "Spawns": "Pets", "EternalMerchant": "Pets",
     "Trading": "Trading", "ExclusiveMarket": "Trading", "Wishlist": "Trading",
-    "Shop": "Other", "Repair": "Other", "Info": "Other", "Help": "Other", "LogChannels": "Other",
+    "Shop": "Other", "Repair": "Other", "Info": "Other", "Help": "Other", "LogChannels": "Other", "ChannelLock": "Other",
     "Aliases": "Other", "Autosave": "Other", "Cooldown": "Other", "Prefix": "Other", "Admin": "Other",
 }
 STAFF_PERMS = ("Administrator",)
@@ -37,7 +37,7 @@ REFEREE_SECTION = {
     "exclusive": "Market", "stall": "Market",
     "prefix": "Server", "alias": "Server", "cooldown": "Server", "cooldowns": "Server", "log": "Server",
     "clean": "Server", "autosave": "Server", "permit": "Server", "reset": "Server",
-    "forcequit": "Moderation",
+    "forcequit": "Moderation", "lock": "Server", "unlock": "Server", "block": "Server", "unblock": "Server", "blocked": "Server",
 }
 
 
