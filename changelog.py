@@ -1,9 +1,18 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 60
+BUILD = 62
 
 CHANGELOG = {
+    62: [
+        "Gauntlet: the boss's health, attack and armour grow with the number of challengers.",
+        "Gauntlet: weapons and armour wear down, and break and switch to the next best item.",
+        "Gauntlet: the boss gets an 8% bonus on their winnings for taking the hits.",
+    ],
+    61: [
+        "Gauntlet is reworked: one random player is the boss with double stats, and everyone else fights them at once.",
+        "When the boss falls, the survivors fight each other from where they stand. The minimum is now 3 players.",
+    ],
     60: [
         "Every house game takes an extra 2% of its winnings.",
         "Payout multipliers are no longer shown in games, race odds or info. Bets, pots and results still show coins.",

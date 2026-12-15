@@ -287,10 +287,13 @@ GAMES.update({
               "is made for whoever is too slow."),
     "gauntlet": dict(
         title="👑 PvP gauntlet", usage="gauntlet <bet>",
-        about="A single-elimination bracket of 4 to 8 players, one bet each. Players are paired off and duel each round. "
-              "Every win gives you a stat buff (more health and attack) for the rest of the tournament, so the longer you "
-              "last the stronger you get. A player with no opponent gets a bye. The champion takes most of the pot and the "
-              "runner-up takes the rest. Quit ends only your current duel."),
+        about="A group of 3 or more players, one bet each. One random player is the boss. The boss's health, attack and "
+              "armour grow with the number of challengers. Everyone else fights the boss at the same time: each challenger "
+              "fights the boss, and the boss strikes each of them, so the boss takes a lot of hits. When the boss falls, the "
+              "survivors fight each other from where they stand, with their health, energy, heals and gear carried over. "
+              "Weapons and armour wear down as you use them, and break when they run out. The champion takes most of the pot "
+              "and the runner-up takes the rest. The boss gets a small bonus on their winnings for taking the hits. "
+              "Quit ends you in the fight: you fall and the others carry on."),
     "nim": dict(
         title="🪵 Nim", usage="nim <member> <bet>",
         about="Challenge a member. There are 15 sticks, and you take turns taking 1 to 3. Whoever takes the last stick loses "

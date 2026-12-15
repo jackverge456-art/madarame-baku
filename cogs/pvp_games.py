@@ -549,14 +549,14 @@ class PvPGames(commands.Cog):
     async def pvp_closest(self, ctx: commands.Context, user: discord.Member, bet: Bet):
         await self.challenge(ctx, user, bet, ClosestChallengeView, "🎯 **Closest!**")
 
-    @commands.hybrid_command(name="gauntlet", description="One player is the boss. Beat them to enter the final bracket")
+    @commands.hybrid_command(name="gauntlet", description="One player is the boss with double stats. Everyone else fights them at once, then the survivors fight")
     @commands.guild_only()
     @game_cooldown()
     async def pvp_gauntlet(self, ctx: commands.Context, bet: Bet):
         if await self.bot.db.balance(ctx.guild.id, ctx.author.id) < bet:
             ctx.bot.cooldowns.reset(ctx)
             return await ctx.send(NO_FUNDS, ephemeral=True)
-        view = GameLobby(ctx, "PvP gauntlet", bet, min_players=4, solo_ok=False)
+        view = GameLobby(ctx, "PvP gauntlet", bet, min_players=3, solo_ok=False)
         view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
         await view.wait()
         view.release()
