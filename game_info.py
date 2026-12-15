@@ -199,7 +199,7 @@ GAMES = {
               "pet's rarity and level plus any pet gear from the shop. Both pets earn XP, double for the winner.\n"
               f"Stats at level {config.PET_MAX_LEVEL} (a lower level pet is weaker, and each "
               f"level adds a bit more):\n" + "\n".join(
-                  f"{r}: {hp} HP, +{atk} attack, {arm} armour" for r, (hp, atk, arm) in config.PET_DUEL_STATS.items())
+                  f"{r}: {hp} HP, +{atk} attack" for r, (hp, atk) in config.PET_DUEL_STATS.items())
               + f"\n\nPicks stay hidden until you've both picked, and a round times out after 30s (a random move is played for whoever is too slow).\n\n{DUEL_HELP}",
         payouts="The winner takes the pot. A tie or a timeout returns both bets."),
     # ----- economy and pet commands (not games, but explained the same way) -----
@@ -289,7 +289,8 @@ GAMES.update({
         title="💰 Income channel", usage="incomechannel <channel>",
         about="Admin: block income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, "
               "rob) in a channel. Run it on a channel to block it, and again to unblock it. A member who uses one there "
-              "gets a private message."),
+              "gets a private message. A blocked channel opens for income commands after 30 seconds with no chat in it "
+              "(commands and bots don't count)."),
     "incomemessage": dict(
         title="💰 Income message", usage="incomemessage [text | reset]",
         about="Admin: set the private message for an income command used where it's blocked. Use {command} for the "

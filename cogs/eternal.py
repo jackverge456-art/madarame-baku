@@ -40,7 +40,7 @@ class EternalMerchantView(discord.ui.LayoutView):
             f"The stock is the same for everyone, each pet can only be bought once, and he gets a new stock every day.")]
         for pet_id in self.offers:
             name, emoji, rarity = PETS[pet_id]
-            hp, atk, arm = PET_DUEL_STATS[rarity]
+            hp, atk = PET_DUEL_STATS[rarity]
             sold = pet_id in self.sold
             if sold:
                 button = discord.ui.Button(label="Sold", style=discord.ButtonStyle.secondary, disabled=True,
@@ -51,7 +51,7 @@ class EternalMerchantView(discord.ui.LayoutView):
                 button.callback = self.buy_callback(pet_id)
             parts.append(discord.ui.Separator())
             parts.append(discord.ui.Section(f"{emoji} **{name}**\n-# {RARITIES[rarity][1]} {rarity} | "
-                                            f"❤️ {hp} ⚔️ +{atk} 🛡️ -{arm} in pet duels at level {PET_MAX_LEVEL}",
+                                            f"❤️ {hp} ⚔️ +{atk} in pet duels at level {PET_MAX_LEVEL}",
                                             accessory=button))
         self.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour.gold()))
 

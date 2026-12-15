@@ -85,7 +85,7 @@ class MerchantView(discord.ui.LayoutView):
                                         "This stock is yours to buy from, and he won't be back for 36 hours.")]
         for pet_id in self.offers:
             name, emoji, rarity = PETS[pet_id]
-            hp, atk, arm = PET_DUEL_STATS[rarity]
+            hp, atk = PET_DUEL_STATS[rarity]
             sold = pet_id in self.sold
             if sold or self.expired:
                 button = discord.ui.Button(label="Sold" if sold else "Gone", style=discord.ButtonStyle.secondary,
@@ -95,7 +95,7 @@ class MerchantView(discord.ui.LayoutView):
                 button.callback = self.buy_callback(pet_id)
             parts.append(discord.ui.Separator())
             parts.append(discord.ui.Section(f"{emoji} **{name}**\n-# {RARITIES[rarity][1]} {rarity} | "
-                                            f"❤️ {hp} ⚔️ +{atk} 🛡️ -{arm} in pet duels at level {PET_MAX_LEVEL}", accessory=button))
+                                            f"❤️ {hp} ⚔️ +{atk} in pet duels at level {PET_MAX_LEVEL}", accessory=button))
         self.add_item(discord.ui.Container(*parts, accent_colour=discord.Colour.gold()))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

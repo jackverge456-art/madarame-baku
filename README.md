@@ -131,7 +131,7 @@ The store lists everything cheapest first and has two tabs: **Items** (and roles
 In a duel your best weapon and best armour are used automatically (minimum 1 damage). Items are defined in `config.py` (`SHOP_ITEMS`).
 
 ## Pet duels and the pet merchant
-`,pet duel @user 500` is the same turn based fight, but each side fights with their strongest pet (rarity and level). Stats at level 20 come from rarity (health / attack bonus / armour): Common 60/0/0, Uncommon 65/1/1, Rare 70/2/2, Epic 80/3/3, Legendary 90/5/4, plus any pet gear from the shop. Both players need a pet.
+`,pet duel @user 500` is the same turn based fight, but each side fights with their strongest pet (rarity and level). Stats at level 20 come from rarity (health / attack bonus): Common 60/0, Uncommon 65/1, Rare 70/2, Epic 80/3, Legendary 90/5, plus any pet gear from the shop. Both players need a pet.
 
 `,pet merchant` shows 3 random Rare, Epic or Legendary pets for sale (15x, 50x and 75x the base rate). The tier odds are the same as finding a pet while exploring (Rare 10 : Epic 4 : Legendary 1). Each person can open the merchant once every 36 hours. Settings are in `config.py` (`MERCHANT_*`, `PET_DUEL_STATS`).
 
@@ -140,7 +140,7 @@ Solo games give you 60s per move: run out and the game is aborted and your bet i
 
 ## Pets
 **Pet limit:** you can hold 3 pets at once (duplicates count). Buy a 🎒 Pet Pouch from the shop to hold 2 more. Buying a pet past your limit is refused, and a wild pet you beat while you're full gets away. Admins can still give pets past the limit with `,pet give`.
-Every `,exploration` has a 20% chance (`EXPLORE_PET_CHANCE`) to run into a wild pet. You have to duel it and win to catch it. Wild pets fight at their max level stats plus 25% more health, attack and armour. A pet you tame starts at a random level from 1 to 5 (`WILD_PET_MAX_LEVEL`). **Pet levels:** pets go from level 1 to 20 (Legendary to 25). `PET_DUEL_STATS` and `RACE_POWER` are the stats of a level 20 pet and each level below takes off 2.5%, so level 1 has 52.5% of them. A pet earns XP in pet duels and races (double for a win), once per 15 minutes per pet. Admins change the XP gain, win multiplier, cooldown and level requirement with `,pet xpset`, and `,pet xp` shows the current values. Pets come in five rarities
+Every `,exploration` has a 20% chance (`EXPLORE_PET_CHANCE`) to run into a wild pet. You have to duel it and win to catch it. Wild pets fight at their max level stats plus 25% more health and attack. A pet you tame starts at a random level from 1 to 5 (`WILD_PET_MAX_LEVEL`). **Pet levels:** pets go from level 1 to 20 (Legendary to 25). `PET_DUEL_STATS` and `RACE_POWER` are the stats of a level 20 pet and each level below takes off 2.5%, so level 1 has 52.5% of them. A pet earns XP in pet duels and races (double for a win), once per 15 minutes per pet. Admins change the XP gain, win multiplier, cooldown and level requirement with `,pet xpset`, and `,pet xp` shows the current values. Pets come in five rarities
 (Common, Uncommon, Rare, Epic, Legendary) and duplicates stack.
 
 **Cash bonuses:** every pet you own gets a roll on each `,work` and `,daily` and can pay a bonus. Rarer pets roll more

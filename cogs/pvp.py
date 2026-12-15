@@ -108,7 +108,7 @@ class DuelFightView(discord.ui.View):
             st = self.stats[p.id]
             w, a = (SHOP_ITEMS[i] if i else None for i in (st["gear"]["weapon"], st["gear"]["armour"]))
             bonus.append(st["base_bonus"] + (w[3] if w else 0))
-            armour.append(st["base_armour"] + (a[3] if a else 0))
+            armour.append(a[3] if a else 0)
             st["kit"] = st["prefix"] + gear_text((w[0], w[1], w[3]) if w else None, (a[0], a[1], a[3]) if a else None)
         self.bonus, self.armour = tuple(bonus), tuple(armour)
 
@@ -363,7 +363,7 @@ class DuelView(ChallengeView):
         for p in (self.challenger, self.opponent):
             owned = await self.db.items_owned(self.guild_id, p.id)
             stats[p.id] = {"name": p.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
-                           "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""}
+                           "gear": best_gear_ids(owned), "base_bonus": 0, "prefix": "", "kit": ""}
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats)
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
@@ -382,12 +382,12 @@ class PetDuelView(ChallengeView):
         for p in (self.challenger, self.opponent):
             pet_id, level = await best_pet_level(self.db, self.guild_id, p.id)
             name, emoji, rarity = PETS[pet_id]
-            hp, atk, arm = pet_stats_at(rarity, level)
+            hp, atk = pet_stats_at(rarity, level)
             owned = await self.db.items_owned(self.guild_id, p.id)
             stats[p.id] = {"name": f"{emoji} {name} Lv {level} ({p.display_name})", "max_hp": hp, "owned": owned,
                            "pet": True, "pet_id": pet_id,
-                           "gear": best_gear_ids(owned, pet=True), "base_bonus": atk, "base_armour": arm,
-                           "prefix": f"{rarity} Lv {level} | ⚔️ +{atk} 🛡️ -{arm}\n", "kit": ""}
+                           "gear": best_gear_ids(owned, pet=True), "base_bonus": atk,
+                           "prefix": f"{rarity} Lv {level} | ⚔️ +{atk}\n", "kit": ""}
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats, "🐾 Pet Duel")
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
@@ -416,7 +416,7 @@ class WildEncounterView(DuelFightView):
     def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str):
         name, emoji, rarity = PETS[pet_id]
         level = pet_max_level(rarity)
-        hp, atk, arm = wild_pet_stats(rarity, level)
+        hp, atk = wild_pet_stats(rarity, level)
         foe = WildFoe(f"{emoji} Wild {name} Lv {level}")
         wild_armour = None
         if random.random() < config.WILD_ARMOUR_CHANCE:
@@ -424,10 +424,10 @@ class WildEncounterView(DuelFightView):
                                          weights=list(config.WILD_ARMOUR_WEIGHTS.values()))[0]
         stats = {
             player.id: {"name": player.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
-                        "gear": best_gear_ids(owned), "base_bonus": 0, "base_armour": 0, "prefix": "", "kit": ""},
+                        "gear": best_gear_ids(owned), "base_bonus": 0, "prefix": "", "kit": ""},
             foe.id: {"name": foe.display_name, "max_hp": hp, "owned": set(), "pet": True, "wild": True,
-                     "gear": {"weapon": None, "armour": wild_armour}, "base_bonus": atk, "base_armour": arm,
-                     "prefix": f"Wild {rarity} Lv {level} | ⚔️ +{atk} 🛡️ -{arm}\n", "kit": ""},
+                     "gear": {"weapon": None, "armour": wild_armour}, "base_bonus": atk,
+                     "prefix": f"Wild {rarity} Lv {level} | ⚔️ +{atk}\n", "kit": ""},
         }
         super().__init__(db, guild_id, player, foe, 0, stats, "🐾 Wild encounter")
         self.player, self.foe, self.pet_id, self.level = player, foe, pet_id, level

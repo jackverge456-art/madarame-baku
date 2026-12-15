@@ -108,6 +108,10 @@ INCOME_COMMANDS = frozenset({"dig", "rob", "fish", "hunt", "slut", "work", "crim
                              "exploration"})
 # What a member is told when an income command is blocked in a channel. {command} and {channel} are filled in.
 INCOME_NOTICE_DEFAULT = "💰 `{command}` can't be used in {channel}."
+# A blocked income channel opens for income commands once this many seconds pass with no chat in it. Commands,
+# bots and the names below don't count as chat.
+INCOME_QUIET_SECONDS = 30
+INCOME_QUIET_IGNORE_NAMES = {"bakus"}
 
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
@@ -143,9 +147,9 @@ RACE_LOBBY_SECONDS = 30
 RACE_BET_SECONDS = 25
 RACE_WIN_PURSE_MULT = 5      # the owner of the winning pet earns base rate x this (0 = off)
 
-# /pet duel: your highest rarity pet fights with these base stats (health, attack bonus, armour) plus any pet gear
-PET_DUEL_STATS = {"Common": (60, 0, 0), "Uncommon": (65, 1, 1), "Rare": (70, 2, 2), "Epic": (80, 3, 3),
-                  "Legendary": (90, 5, 4), "Exotic": (108, 6, 5)}   # Exotic is 20% above Legendary
+# /pet duel: your highest rarity pet fights with these base stats (health, attack bonus) plus any pet gear
+PET_DUEL_STATS = {"Common": (60, 0), "Uncommon": (65, 1), "Rare": (70, 2), "Epic": (80, 3),
+                  "Legendary": (90, 5), "Exotic": (108, 6)}   # Exotic is 20% above Legendary
 
 # /pet merchant: 3 random Rare+ pets for sale. Price = base rate x multiple. Tier odds match the exploration find rates.
 MERCHANT_COOLDOWN = 36 * 60 * 60
@@ -192,7 +196,7 @@ PET_LIMIT = 3
 CHAT_MONEY_AMOUNT = 5
 CHAT_MONEY_COOLDOWN = 60
 EXPLORE_PET_CHANCE = 0.20
-# Wild pets are this much stronger (health, attack and armour) than the same rarity in a pet duel.
+# Wild pets are this much stronger (health and attack) than the same rarity in a pet duel.
 WILD_PET_BOOST = 1.25
 
 
@@ -240,19 +244,19 @@ def pet_level_mult(level: int) -> float:
     return 1 + PET_LEVEL_STAT_STEP * (level - PET_REFERENCE_LEVEL)
 
 
-def _scaled_stats(rarity: str, level: int, boost: float = 1.0) -> tuple[int, int, int]:
+def _scaled_stats(rarity: str, level: int, boost: float = 1.0) -> tuple[int, int]:
     level = max(1, min(level, pet_max_level(rarity)))
     m = pet_level_mult(level) * boost
-    hp, atk, arm = PET_DUEL_STATS[rarity]
-    return max(1, int(hp * m + 0.5)), int(atk * m + 0.5), int(arm * m + 0.5)
+    hp, atk = PET_DUEL_STATS[rarity]
+    return max(1, int(hp * m + 0.5)), int(atk * m + 0.5)
 
 
-def pet_stats_at(rarity: str, level: int) -> tuple[int, int, int]:
-    """(health, attack bonus, armour) of a pet of this rarity and level in a pet duel."""
+def pet_stats_at(rarity: str, level: int) -> tuple[int, int]:
+    """(health, attack bonus) of a pet of this rarity and level in a pet duel."""
     return _scaled_stats(rarity, level)
 
 
-def wild_pet_stats(rarity: str, level: int | None = None) -> tuple[int, int, int]:
+def wild_pet_stats(rarity: str, level: int | None = None) -> tuple[int, int]:
     """Stats of a wild pet: its max level stats (or those of a given level), plus WILD_PET_BOOST."""
     return _scaled_stats(rarity, pet_max_level(rarity) if level is None else level, WILD_PET_BOOST)
 

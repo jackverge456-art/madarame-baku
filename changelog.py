@@ -1,9 +1,15 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 78
+BUILD = 80
 
 CHANGELOG = {
+    80: [
+        "Income channels: a channel blocked with `incomechannel` now allows income commands after 30 seconds with no chat in it. Commands, bots and Bakus don't count as chat.",
+    ],
+    79: [
+        "Pets no longer have a base armour stat. Armour in pet duels now only comes from pet gear from the shop (and wild pet armour).",
+    ],
     78: [
         "New `resend` command (type `,resend`) re-posts your unfinished game messages, including gauntlets, with working buttons.",
     ],

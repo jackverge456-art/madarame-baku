@@ -110,6 +110,7 @@ class CurrencyBot(commands.Bot):
         self.general_chat_channel_id = 1574906532074881105
         self.general_chat_cooldown = 30
         self.last_general_chat_message: dict[int, float] = {}   # guild -> when someone last chatted in the general channel
+        self.last_chat_message: dict[int, float] = {}           # channel -> when a member last chatted there
         self.add_check(self._permission_check)
         self.add_check(self._ban_match_check)                # the BAN match limits what teams and outlaws can do
         self.add_check(self._channel_rules_check)             # locked channels and per-channel blocked commands
@@ -203,6 +204,9 @@ class CurrencyBot(commands.Bot):
         # otherwise it would block itself.
         if message.channel.id == self.general_chat_channel_id and not message.content.startswith(prefix):
             self.last_general_chat_message[message.guild.id] = time.monotonic()
+        # Quiet time for blocked income channels: plain chat only. Commands, bots and the ignored names don't count.
+        if not message.content.startswith(prefix) and not self._quiet_ignored(message.author):
+            self.last_chat_message[message.channel.id] = time.monotonic()
         # Shortcuts (",hl 100") and custom aliases (made with /alias): swap in the real command before processing
         if message.content.startswith(prefix):
             parts = message.content[len(prefix):].split(None, 1)
@@ -281,8 +285,17 @@ class CurrencyBot(commands.Bot):
         if root not in config.INCOME_COMMANDS:
             return True
         if ctx.channel.id in self.db.income_restricted(ctx.guild.id):
+            last = self.last_chat_message.get(ctx.channel.id)
+            if last is None or time.monotonic() - last >= config.INCOME_QUIET_SECONDS:
+                return True   # the channel has been quiet long enough
             raise IncomeBlocked()
         return True
+
+    @staticmethod
+    def _quiet_ignored(author) -> bool:
+        """Messages from bots (including the ones named in INCOME_QUIET_IGNORE_NAMES) don't count as chat."""
+        names = {author.name.lower(), author.display_name.lower()}
+        return getattr(author, "bot", False) or bool(names & config.INCOME_QUIET_IGNORE_NAMES)
 
     async def _general_chat_cooldown_check(self, ctx: commands.Context) -> bool:
         if ctx.guild is None or ctx.command is None:
