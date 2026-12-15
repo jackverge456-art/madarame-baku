@@ -132,7 +132,7 @@ class Shop(commands.Cog):
 
     def price_of(self, guild_id: int, item_id: str) -> int:
         """An admin's price from /shop price, else the default from the server's base rate."""
-        return self.bot.db.shop_price(guild_id, item_id)
+        return self.bot.db.item_shop_price(guild_id, item_id)
 
     async def refresh_market(self, guild_id: int):
         """Tell the market channel a shop price changed so its exclusive item shows the new price."""

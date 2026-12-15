@@ -103,16 +103,20 @@ def item_price(item_id: str, base: int) -> int:
 
 HELP_EXAMPLE = "work"
 
+# Income commands. In a channel an admin reserves for income (/incomechannel) these only work in the income channel.
+INCOME_COMMANDS = frozenset({"dig", "rob", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure",
+                             "exploration"})
+
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
 RESTRICTED_COMMANDS = {
-    "banmatch": "Administrator", "payrule": "Administrator", "pet grant": "Administrator",
+    "banmatch": "Administrator", "payrule": "Administrator", "pet grant": "Administrator", "tutorial": "Administrator",
     "chatmoney": "Administrator", "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
     "economy": "Administrator", "autosave": "Administrator", "clean": "Administrator", "reset": "Administrator",
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
     "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
-    "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
+    "incomechannel": "Administrator", "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
 }
 
 

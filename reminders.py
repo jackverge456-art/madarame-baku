@@ -1,5 +1,5 @@
 """'Remind me' cards for cooldown messages. The button sits inside a coloured card, under the message text. When the
-cooldown is up, the bot pings the member in the channel where they ran the command. Reminders are stored in the
+cooldown is up, the bot DMs the member (or posts in the channel where they ran the command if their DMs are closed). Reminders are stored in the
 database, so they still fire after a restart."""
 import asyncio
 import logging
@@ -39,7 +39,7 @@ class RemindCard(discord.ui.LayoutView):
         due = time.time() + self.seconds
         rid = await db.reminder_add(self.guild_id, self.channel_id, self.user_id, self.command, due)
         schedule(self.bot, rid, self.guild_id, self.channel_id, self.user_id, self.command, due)
-        await interaction.followup.send(f"⏰ I'll ping you when `{self.command}` is ready.", ephemeral=False)
+        await interaction.followup.send(f"⏰ I'll DM you when `{self.command}` is ready.", ephemeral=False)
 
 
 def cooldown_card(bot, guild_id: int, channel_id: int, user_id: int, command: str, seconds: float,
@@ -62,15 +62,23 @@ async def _fire(bot, rid: int, guild_id: int, channel_id: int, user_id: int, com
     await asyncio.sleep(max(0.0, due - time.time()))
     if not await bot.db.reminder_delete(rid):   # already fired or removed
         return
+    prefix = bot.db.prefix(guild_id)
+    text = f"⏰ Your **{command}** cooldown is up! Use `{prefix}{command}` to go again."
+    try:
+        user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        await user.send(text)
+        return
+    except discord.HTTPException:
+        logging.info("Couldn't DM the %s reminder to user %s, so it goes in the channel", command, user_id)
+    # DMs are closed: post it in the channel where the command was run, so the reminder isn't lost
     channel = bot.get_channel(channel_id)
     if channel is None:
         try:
             channel = await bot.fetch_channel(channel_id)
         except discord.HTTPException:
             return
-    prefix = bot.db.prefix(guild_id)
     try:
-        await channel.send(f"<@{user_id}> ⏰ Your **{command}** cooldown is up! Use `{prefix}{command}` to go again.",
+        await channel.send(f"<@{user_id}> {text}",
                            allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=user_id)]))
     except discord.HTTPException:
         logging.warning("Couldn't send the %s reminder in channel %s", command, channel_id)

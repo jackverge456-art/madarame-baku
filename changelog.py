@@ -1,9 +1,20 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 74
+BUILD = 77
 
 CHANGELOG = {
+    77: [
+        "New `incomechannel` admin command: pick one channel where income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, rob) work, and channels where they don't. A member who types one in a restricted channel gets a private message pointing to the income channel. Toggle it with `incomechannel on` and `incomechannel off`.",
+        "Cooldown reminders are sent as a DM when the cooldown is up. If DMs are closed, the reminder is posted in the channel instead.",
+    ],
+    76: [
+        "The exclusive market updates straight away when a shop price or the base rate changes.",
+        "The chart is a weekly report with the top 3 in each category.",
+    ],
+    75: [
+        "New `tutorial` admin command posts a tutorial panel in a channel. Pick a topic from the dropdown and only you see the answer. Topics cover income, pets, the market, the shop, the bank, every game, examples and channel rules.",
+    ],
     74: [
         "BAN match: teams and Outlaws can use every PvP command (duels, card and dice duels, odd or even, nim, closest, quick draw, rock paper scissors, gauntlet, pet duels). Dead Outlaws still can't.",
     ],

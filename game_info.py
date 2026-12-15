@@ -285,6 +285,12 @@ GAMES.update({
         about="Challenge a member. Once they accept, you each secretly pick odd or even. Then 2d6 is rolled, and whoever's "
               "pick matches the total wins the pot. If you both pick the same, the bets are returned. After 30s a random pick "
               "is made for whoever is too slow."),
+    "incomechannel": dict(
+        title="💰 Income channel", usage="incomechannel [view|on|off|channel|add|remove]",
+        about="Admin: keep income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, "
+              "rob) in one channel. Set the income channel with `channel`, then `on`. Use `add` and `remove` to choose "
+              "channels where income commands don't work. A member who types one there is sent a private message "
+              "pointing to the income channel."),
     "chart": dict(
         title="📊 Chart", usage="chart [players|commands]",
         about="A weekly report of the last 7 days of money, showing the top 3 in each category. Players: who gained and lost "
