@@ -286,11 +286,15 @@ GAMES.update({
               "pick matches the total wins the pot. If you both pick the same, the bets are returned. After 30s a random pick "
               "is made for whoever is too slow."),
     "incomechannel": dict(
-        title="💰 Income channel", usage="incomechannel [view|on|off|channel|add|remove]",
-        about="Admin: keep income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, "
-              "rob) in one channel. Set the income channel with `channel`, then `on`. Use `add` and `remove` to choose "
-              "channels where income commands don't work. A member who types one there is sent a private message "
-              "pointing to the income channel."),
+        title="💰 Income channel", usage="incomechannel <channel>",
+        about="Admin: block income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, "
+              "rob) in a channel. Run it on a channel to block it, and again to unblock it. A member who uses one there "
+              "gets a private message."),
+    "incomemessage": dict(
+        title="💰 Income message", usage="incomemessage [text | reset]",
+        about="Admin: set the private message for an income command used where it's blocked. Use {command} for the "
+              "command and {channel} for the channel. Run it with no text to see the current message, or with reset to "
+              "go back to the default."),
     "chart": dict(
         title="📊 Chart", usage="chart [players|commands]",
         about="A weekly report of the last 7 days of money, showing the top 3 in each category. Players: who gained and lost "

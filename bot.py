@@ -70,11 +70,8 @@ class ChannelRestricted(commands.CheckFailure):
         super().__init__("locked" if locked else "blocked")
 
 
-class IncomeElsewhere(commands.CheckFailure):
-    """Raised when an income command is used in a channel where income is kept out, pointing to the income channel."""
-    def __init__(self, channel_id: int):
-        self.channel_id = channel_id
-        super().__init__("income elsewhere")
+class IncomeBlocked(commands.CheckFailure):
+    """Raised when an income command is used in a channel where income commands are blocked."""
 
 
 class ChatRecentlyActive(commands.CheckFailure):
@@ -116,7 +113,7 @@ class CurrencyBot(commands.Bot):
         self.add_check(self._permission_check)
         self.add_check(self._ban_match_check)                # the BAN match limits what teams and outlaws can do
         self.add_check(self._channel_rules_check)             # locked channels and per-channel blocked commands
-        self.add_check(self._income_channel_check)           # income commands only in the income channel, if set up
+        self.add_check(self._income_channel_check)           # income commands blocked in chosen channels (/incomechannel)
         self.add_check(self._general_chat_cooldown_check)   # income commands wait for general chat to go quiet
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
         self.after_invoke(self._activity_after)
@@ -277,17 +274,14 @@ class CurrencyBot(commands.Bot):
         return True
 
     def _income_channel_check(self, ctx: commands.Context) -> bool:
-        """With the income channel on, income commands don't run in the channels an admin kept them out of."""
+        """Income commands don't run in the channels an admin has blocked them in."""
         if ctx.guild is None or ctx.command is None:
             return True
         root = ctx.command.qualified_name.split()[0].lower()
         if root not in config.INCOME_COMMANDS:
             return True
-        enabled, income_channel = self.db.income_rule(ctx.guild.id)
-        if not enabled or income_channel is None or ctx.channel.id == income_channel:
-            return True
         if ctx.channel.id in self.db.income_restricted(ctx.guild.id):
-            raise IncomeElsewhere(income_channel)
+            raise IncomeBlocked()
         return True
 
     async def _general_chat_cooldown_check(self, ctx: commands.Context) -> bool:
@@ -325,9 +319,10 @@ class CurrencyBot(commands.Bot):
                 return await ctx.send(text, ephemeral=True, delete_after=8)
             except (TypeError, discord.HTTPException):
                 return await ctx.send(text)
-        if isinstance(error, IncomeElsewhere):
-            text = (f"💰 Income commands don't work in {ctx.channel.mention}. "
-                    f"Use `{ctx.command.qualified_name}` in <#{error.channel_id}> instead.")
+        if isinstance(error, IncomeBlocked):
+            template = self.db.income_notice(ctx.guild.id) or config.INCOME_NOTICE_DEFAULT
+            text = (template.replace("{command}", ctx.command.qualified_name)
+                            .replace("{channel}", ctx.channel.mention))
             if ctx.interaction is not None:
                 return await ctx.send(text, ephemeral=True)
             try:

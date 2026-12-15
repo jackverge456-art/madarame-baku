@@ -318,10 +318,9 @@ SCHEMA = [
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS income_channel (
-        guild_id   INTEGER PRIMARY KEY,
-        enabled    INTEGER NOT NULL DEFAULT 0,
-        channel_id INTEGER
+    CREATE TABLE IF NOT EXISTS income_notice (
+        guild_id INTEGER PRIMARY KEY,
+        text     TEXT    NOT NULL
     )
     """,
     """
@@ -343,8 +342,8 @@ LEDGER_DAYS = 30        # how long money changes are kept for the chart command
 
 SNAPSHOT_TABLES = ("guild_settings", "pay_rules", "pay_warnings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
                    "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets",
-                   "locked_channels", "blocked_commands", "income_channel",
-                   "income_restricted")
+                   "locked_channels", "blocked_commands", "income_restricted",
+                   "income_notice")
 RESTORE_KEEP_EXTRA = ("custom_pets",)
 # Tables holding what players own and earn: everyone's cash, bank, debt and cooldowns, pets (with levels and xp),
 # items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
@@ -373,8 +372,8 @@ class Database:
         self._cooldowns: dict[int, dict[str, int]] = {}
         self._bet_limits: dict[int, dict[str, int]] = {}
         self._item_prices: dict[int, dict[str, int]] = {}
-        self._income: dict[int, tuple[bool, int | None]] = {}     # guild -> (enabled, income channel)
-        self._income_channels: dict[int, set[int]] = {}           # guild -> channels income commands are kept out of
+        self._income_channels: dict[int, set[int]] = {}           # guild -> channels where income commands are blocked
+        self._income_notice: dict[int, str] = {}                  # guild -> custom message for a blocked income command
         self._pet_xp: dict[int, dict[str, float]] = {}
         self._log_channels: dict[int, dict[str, int]] = {}
         self._locked: dict[int, set[int]] = {}                       # guild -> channels where no command works
@@ -488,15 +487,15 @@ class Database:
         for guild_id, channel_id, command in await cur.fetchall():
             self._blocked.setdefault((guild_id, channel_id), set()).add(command)
 
-        self._income.clear()
         self._income_channels.clear()
-        cur = await self.conn.execute("SELECT guild_id, enabled, channel_id FROM income_channel")
-        for guild_id, enabled, channel_id in await cur.fetchall():
-            self._income[guild_id] = (bool(enabled), channel_id)
-
         cur = await self.conn.execute("SELECT guild_id, channel_id FROM income_restricted")
         for guild_id, channel_id in await cur.fetchall():
             self._income_channels.setdefault(guild_id, set()).add(channel_id)
+
+        self._income_notice.clear()
+        cur = await self.conn.execute("SELECT guild_id, text FROM income_notice")
+        for guild_id, text in await cur.fetchall():
+            self._income_notice[guild_id] = text
 
         cur = await self.conn.execute("SELECT guild_id, key, value FROM pet_xp_settings")
         for guild_id, key, value in await cur.fetchall():
@@ -642,21 +641,10 @@ class Database:
         else:
             self._log_channels.setdefault(guild_id, {})[kind] = channel_id
 
-    # ----- income channel: income commands only work in one channel -----
-
-    def income_rule(self, guild_id: int) -> tuple[bool, int | None]:
-        return self._income.get(guild_id, (False, None))
+    # ----- income commands blocked in chosen channels -----
 
     def income_restricted(self, guild_id: int) -> set[int]:
         return self._income_channels.get(guild_id, set())
-
-    async def income_rule_set(self, guild_id: int, enabled: bool, channel_id: int | None):
-        async with self.lock:
-            await self.conn.execute(
-                "INSERT OR REPLACE INTO income_channel (guild_id, enabled, channel_id) VALUES (?, ?, ?)",
-                (guild_id, int(enabled), channel_id))
-            await self.conn.commit()
-        self._income[guild_id] = (enabled, channel_id)
 
     async def income_restrict(self, guild_id: int, channel_id: int, restricted: bool):
         async with self.lock:
@@ -672,6 +660,22 @@ class Database:
             channels.add(channel_id)
         else:
             channels.discard(channel_id)
+
+    def income_notice(self, guild_id: int) -> str | None:
+        return self._income_notice.get(guild_id)
+
+    async def income_notice_set(self, guild_id: int, text: str | None):
+        async with self.lock:
+            if text is None:
+                await self.conn.execute("DELETE FROM income_notice WHERE guild_id=?", (guild_id,))
+            else:
+                await self.conn.execute("INSERT OR REPLACE INTO income_notice (guild_id, text) VALUES (?, ?)",
+                                        (guild_id, text))
+            await self.conn.commit()
+        if text is None:
+            self._income_notice.pop(guild_id, None)
+        else:
+            self._income_notice[guild_id] = text
 
     # ----- channel locks and per-channel command blocks -----
 

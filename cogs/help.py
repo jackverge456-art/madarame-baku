@@ -30,7 +30,7 @@ COG_SECTION = {
 STAFF_PERMS = ("Administrator",)
 # Referee help groups each staff command under its command group (by its first word)
 REFEREE_SECTION = {
-    "incomechannel": "Economy", "add": "Economy", "remove": "Economy", "set": "Economy", "maximum": "Economy", "income": "Economy",
+    "incomechannel": "Economy", "incomemessage": "Economy", "add": "Economy", "remove": "Economy", "set": "Economy", "maximum": "Economy", "income": "Economy",
     "rate": "Economy", "money": "Economy", "economy": "Economy", "chatmoney": "Economy", "robimmunity": "Economy",
     "pet": "Pets", "eternalmerchant": "Pets",
     "shop": "Shop",

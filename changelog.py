@@ -5,7 +5,8 @@ BUILD = 77
 
 CHANGELOG = {
     77: [
-        "New `incomechannel` admin command: pick one channel where income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, rob) work, and channels where they don't. A member who types one in a restricted channel gets a private message pointing to the income channel. Toggle it with `incomechannel on` and `incomechannel off`.",
+        "New `incomechannel` admin command blocks income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, rob) in a channel. Run it again on the same channel to unblock it.",
+        "New `incomemessage` admin command sets the private message a member gets when they use an income command in a blocked channel. Use {command} and {channel} in the text, or `reset` to go back to the default.",
         "Cooldown reminders are sent as a DM when the cooldown is up. If DMs are closed, the reminder is posted in the channel instead.",
     ],
     76: [

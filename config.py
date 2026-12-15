@@ -106,6 +106,8 @@ HELP_EXAMPLE = "work"
 # Income commands. In a channel an admin reserves for income (/incomechannel) these only work in the income channel.
 INCOME_COMMANDS = frozenset({"dig", "rob", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure",
                              "exploration"})
+# What a member is told when an income command is blocked in a channel. {command} and {channel} are filled in.
+INCOME_NOTICE_DEFAULT = "💰 `{command}` can't be used in {channel}."
 
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
@@ -116,7 +118,7 @@ RESTRICTED_COMMANDS = {
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
     "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
-    "incomechannel": "Administrator", "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
+    "incomechannel": "Administrator", "incomemessage": "Administrator", "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
 }
 
 
