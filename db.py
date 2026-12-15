@@ -225,6 +225,40 @@ SCHEMA = [
     CREATE INDEX IF NOT EXISTS ledger_guild_ts ON ledger (guild_id, ts)
     """,
     """
+    CREATE TABLE IF NOT EXISTS ban_matches (
+        guild_id    INTEGER PRIMARY KEY,
+        active      INTEGER NOT NULL DEFAULT 0,
+        start_ts    REAL,
+        end_ts      REAL,
+        item        TEXT,
+        channel_id  INTEGER,
+        prize       INTEGER NOT NULL DEFAULT 0,
+        team_start  INTEGER NOT NULL DEFAULT 10000000,
+        winner      TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ban_members (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        team     TEXT    NOT NULL,
+        role     TEXT    NOT NULL DEFAULT '',
+        robber   INTEGER NOT NULL DEFAULT 0,
+        dead     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ban_daily (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        kind     TEXT    NOT NULL,
+        day      TEXT    NOT NULL,
+        count    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id, kind, day)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS update_state (
         guild_id INTEGER PRIMARY KEY,
         build    INTEGER NOT NULL
@@ -685,6 +719,77 @@ class Database:
             if random.random() < 0.01:      # now and then, drop entries older than the retention window
                 await self.conn.execute("DELETE FROM ledger WHERE ts < ?", (time.time() - LEDGER_DAYS * 86400,))
             await self.conn.commit()
+
+    # ----- ban match -----
+
+    async def ban_get(self, guild_id: int) -> dict | None:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT active, start_ts, end_ts, item, channel_id, prize, team_start, winner FROM ban_matches "
+                "WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        keys = ("active", "start", "end", "item", "channel_id", "prize", "team_start", "winner")
+        return dict(zip(keys, row))
+
+    async def ban_set(self, guild_id: int, **fields):
+        cols = {"active": "active", "start": "start_ts", "end": "end_ts", "item": "item", "channel_id": "channel_id",
+                "prize": "prize", "team_start": "team_start", "winner": "winner"}
+        async with self.lock:
+            await self.conn.execute("INSERT OR IGNORE INTO ban_matches (guild_id) VALUES (?)", (guild_id,))
+            for key, value in fields.items():
+                await self.conn.execute(f"UPDATE ban_matches SET {cols[key]}=? WHERE guild_id=?", (value, guild_id))
+            await self.conn.commit()
+
+    async def ban_members(self, guild_id: int) -> dict[int, dict]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT user_id, team, role, robber, dead FROM ban_members WHERE guild_id=?",
+                                          (guild_id,))
+            rows = await cur.fetchall()
+        return {uid: {"team": t, "role": r, "robber": bool(rb), "dead": bool(d)} for uid, t, r, rb, d in rows}
+
+    async def ban_member_set(self, guild_id: int, user_id: int, **fields):
+        async with self.lock:
+            await self.conn.execute("INSERT OR IGNORE INTO ban_members (guild_id, user_id, team) VALUES (?, ?, '')",
+                                    (guild_id, user_id))
+            for key, value in fields.items():
+                await self.conn.execute(f"UPDATE ban_members SET {key}=? WHERE guild_id=? AND user_id=?",
+                                        (value, guild_id, user_id))
+            await self.conn.commit()
+
+    async def ban_member_clear(self, guild_id: int):
+        async with self.lock:
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=?", (guild_id,))
+            await self.conn.execute("DELETE FROM ban_daily WHERE guild_id=?", (guild_id,))
+            await self.conn.commit()
+
+    async def ban_daily_add(self, guild_id: int, user_id: int, kind: str, day: str) -> int:
+        """Adds one to a daily count and returns the new total (for a count of one a day, check it before adding)."""
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT INTO ban_daily (guild_id, user_id, kind, day, count) VALUES (?, ?, ?, ?, 1) "
+                "ON CONFLICT(guild_id, user_id, kind, day) DO UPDATE SET count = count + 1",
+                (guild_id, user_id, kind, day))
+            cur = await self.conn.execute("SELECT count FROM ban_daily WHERE guild_id=? AND user_id=? AND kind=? AND day=?",
+                                          (guild_id, user_id, kind, day))
+            total = (await cur.fetchone())[0]
+            await self.conn.commit()
+            return total
+
+    async def ban_daily_get(self, guild_id: int, user_id: int, kind: str, day: str) -> int:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT count FROM ban_daily WHERE guild_id=? AND user_id=? AND kind=? AND day=?",
+                                          (guild_id, user_id, kind, day))
+            row = await cur.fetchone()
+        return row[0] if row else 0
+
+    async def ban_rank(self, guild_id: int) -> list[int]:
+        """Member ids by bank balance, richest first."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT user_id FROM users WHERE guild_id=? ORDER BY bank DESC, user_id",
+                                          (guild_id,))
+            return [row[0] for row in await cur.fetchall()]
 
     async def ledger_rows(self, guild_id: int, since: float) -> list[tuple[int, str, int]]:
         """(user id, command, change) for every cash and bank change since the given time."""

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -27,7 +28,9 @@ _converter.CONVERTER_MAPPING[discord.Member] = MemberOrIdConverter
 from dotenv import load_dotenv
 
 import activity
+import banmatch
 import ledger
+from banmatch import BanMatchBlocked
 import config
 import reminders
 from cogs.eternal import resume_eternal
@@ -46,7 +49,7 @@ ledger.install()   # tag views with the command that made them, so game payouts 
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart", "cogs.banmatch",
 )
 
 
@@ -104,6 +107,7 @@ class CurrencyBot(commands.Bot):
         self.general_chat_cooldown = 30
         self.last_general_chat_message: dict[int, float] = {}   # guild -> when someone last chatted in the general channel
         self.add_check(self._permission_check)
+        self.add_check(self._ban_match_check)                # the BAN match limits what teams and outlaws can do
         self.add_check(self._channel_rules_check)             # locked channels and per-channel blocked commands
         self.add_check(self._general_chat_cooldown_check)   # income commands wait for general chat to go quiet
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
@@ -153,6 +157,9 @@ class CurrencyBot(commands.Bot):
         if not getattr(self, "_updates_posted", False):    # on_ready can run again after a reconnect
             self._updates_posted = True
             await self.post_updates()
+        if not getattr(self, "_ban_watch", False):
+            self._ban_watch = True
+            asyncio.create_task(banmatch.watch(self))
 
     async def post_updates(self):
         """Post every build newer than the one each server last saw into its updates channel."""
@@ -223,6 +230,12 @@ class CurrencyBot(commands.Bot):
             raise NoPermission(ctx.command.qualified_name)
         return True
 
+    async def _ban_match_check(self, ctx: commands.Context) -> bool:
+        reason = await banmatch.gate(self, ctx)
+        if reason:
+            raise BanMatchBlocked(reason)
+        return True
+
     def _channel_rules_check(self, ctx: commands.Context) -> bool:
         """Locked channel: no command works. Blocked command: that one command doesn't work in this channel.
         Staff commands always work, so an admin can never lock themselves out of fixing it."""
@@ -267,6 +280,8 @@ class CurrencyBot(commands.Bot):
             return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=False)
         if isinstance(error, commands.NoPrivateMessage):
             return await ctx.send("Use this command in a server.", ephemeral=False)
+        if isinstance(error, BanMatchBlocked):
+            return await ctx.send(str(error), ephemeral=False)
         if isinstance(error, ChannelRestricted):
             where = ctx.channel.mention
             text = (f"🔒 Commands are locked in {where}." if error.locked

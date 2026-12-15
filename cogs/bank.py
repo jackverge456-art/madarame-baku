@@ -1,6 +1,8 @@
 from typing import Optional
 
 import discord
+
+import banmatch
 from discord import app_commands
 from discord.ext import commands
 
@@ -120,6 +122,9 @@ class Bank(commands.Cog):
         value = cash if value is None else value
         if value <= 0 or value > cash:
             return await ctx.send(f"You only have {fmt(cash, g)} in cash.", ephemeral=False)
+        reason = await banmatch.transfer_allowed(db, g, me.id, user.id)
+        if reason:
+            return await ctx.send(reason, ephemeral=False)
         rule = await db.pay_rule(g)
         if rule["enabled"]:
             recv_cash, recv_bank = await db.accounts(g, user.id)

@@ -1,9 +1,12 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 70
+BUILD = 71
 
 CHANGELOG = {
+    71: [
+        "New `banmatch` admin event: two teams of up to 7 and an Outlaws team, a deadline, a target item and a prize. Teams and Outlaws can't gamble with commands (except Russian roulette), teammates can send money once a day, and only designated robbers can rob.",
+    ],
     70: [
         "New `chart` command: the last 7 days of money, showing who gained and lost the most, and which commands are the most profitable for the house and for players.",
     ],
