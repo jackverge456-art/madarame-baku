@@ -31,6 +31,12 @@ def today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
+def pvp_names(bot) -> set[str]:
+    """Every PvP command (player against player): duels, card and dice duels, nim, gauntlet, pet duels and so on."""
+    return {c.qualified_name for c in bot.walk_commands()
+            if (c.cog is not None and c.cog.qualified_name in ("PvP", "PvPGames")) or c.qualified_name == "pet duel"}
+
+
 def is_gamble(qualified: str) -> bool:
     root = qualified.split()[0]
     return root in GAMBLE_ROOTS
@@ -95,6 +101,8 @@ async def gate(bot, ctx) -> str | None:
                 return "💀 You're out of the BAN match: you have no money left."
     if qual == "rob" and not member["robber"]:
         return "Only the robbers picked by your leader can rob during the BAN match."
+    if qual in pvp_names(bot):          # every PvP command is open to teams and outlaws
+        return None
     if is_gamble(qual):
         if qual != "russian roulette":      # everyone in the match, teams and outlaws alike
             return "Teams and outlaws can't gamble with commands during the BAN match. Only Russian roulette against other players."

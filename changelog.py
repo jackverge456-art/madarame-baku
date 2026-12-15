@@ -1,9 +1,12 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 73
+BUILD = 74
 
 CHANGELOG = {
+    74: [
+        "BAN match: teams and Outlaws can use every PvP command (duels, card and dice duels, odd or even, nim, closest, quick draw, rock paper scissors, gauntlet, pet duels). Dead Outlaws still can't.",
+    ],
     73: [
         "Every command that needs permissions is in `referee help`, not `help`. This includes `pet grant`, `payrule` and `banmatch`.",
     ],
