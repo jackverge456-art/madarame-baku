@@ -35,7 +35,7 @@ def roll_exclusive(g: int) -> tuple[str, str]:
 def full_price(db, g: int, kind: str, iid: str) -> int:
     if kind == "pet":
         return db.merchant_price(g, iid)
-    return db.item_shop_price(g, iid)
+    return db.shop_price(g, iid)
 
 
 def live_prices(db, g: int, st: dict) -> tuple[int, int]:

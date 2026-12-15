@@ -49,7 +49,7 @@ ledger.install()   # tag views with the command that made them, so game payouts 
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart", "cogs.banmatch", "cogs.tutorial",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart", "cogs.banmatch",
 )
 
 

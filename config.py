@@ -106,7 +106,7 @@ HELP_EXAMPLE = "work"
 # Commands that need a special permission. They are left out of help and listed by referee help instead.
 # Matches the command and everything under it (so "add" covers "add money role"). Longest match wins.
 RESTRICTED_COMMANDS = {
-    "banmatch": "Administrator", "payrule": "Administrator", "pet grant": "Administrator", "tutorial": "Administrator",
+    "banmatch": "Administrator", "payrule": "Administrator", "pet grant": "Administrator",
     "chatmoney": "Administrator", "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
     "economy": "Administrator", "autosave": "Administrator", "clean": "Administrator", "reset": "Administrator",
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
