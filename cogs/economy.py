@@ -275,6 +275,9 @@ class Economy(commands.Cog):
             return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         g = ctx.guild.id
         await self.bot.db.set_setting(g, "base_rate", amount)
+        market = self.bot.get_cog("ExclusiveMarket")
+        if market is not None:
+            await market.refresh(g)     # the exclusive item's price follows the new rate
         low, high = work_range(amount)
         await ctx.send(f"Base rate is now **{fmt(amount, g)}**.\n"
                        f"Daily: {fmt(daily_amount(amount), g)} | Work: {fmt(low, g)} to {fmt(high, g)}")

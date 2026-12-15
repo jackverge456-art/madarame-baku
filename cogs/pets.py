@@ -373,6 +373,7 @@ class Pets(commands.Cog):
         default = config.merchant_base_price(db.settings(g)["base_rate"], pid)
         if price_text.lower() == "reset":
             await db.pet_price_set(g, pid, None)
+            await self._refresh_market(g)
             return await ctx.send(f"{PETS[pid][1]} **{PETS[pid][0]}** is back to the default price of "
                                   f"{fmt(default, g)}.", ephemeral=False)
         ok, value = parse_amount(price_text)
@@ -380,8 +381,15 @@ class Pets(commands.Cog):
             return await ctx.send("The price has to be a whole number of at least 1 (2k and 1.5m work too).",
                                   ephemeral=False)
         await db.pet_price_set(g, pid, value)
+        await self._refresh_market(g)
         await ctx.send(f"The merchant now charges {fmt(value, g)} for {PETS[pid][1]} **{PETS[pid][0]}** "
                        f"(default {fmt(default, g)}).", ephemeral=False)
+
+    async def _refresh_market(self, g: int):
+        """Keep the market channel's exclusive item in step with a changed price."""
+        market = self.bot.get_cog("ExclusiveMarket")
+        if market is not None:
+            await market.refresh(g)
 
     @commands.hybrid_command(description="Train a pet to earn coins. Rarer pets earn more")
     @commands.guild_only()

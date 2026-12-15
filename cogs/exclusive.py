@@ -14,7 +14,7 @@ from cogs.pets import find_pet
 import config
 from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_PET_SHARE, EXCLUSIVE_ROTATION_SECONDS,
                     EXOTIC_ITEMS, PETS, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, RARITIES, SHOP_ITEMS, fmt,
-                    is_unsellable_pet, item_price, pets_for)
+                    is_unsellable_pet, pets_for)
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -35,7 +35,14 @@ def roll_exclusive(g: int) -> tuple[str, str]:
 def full_price(db, g: int, kind: str, iid: str) -> int:
     if kind == "pet":
         return db.merchant_price(g, iid)
-    return item_price(iid, db.settings(g)["base_rate"])
+    return db.shop_price(g, iid)
+
+
+def live_prices(db, g: int, st: dict) -> tuple[int, int]:
+    """(full price, discounted price) of the current exclusive item at today's server prices, so a /shop price or
+    /rate change shows up straight away instead of waiting for the next rotation."""
+    full = full_price(db, g, st["kind"], st["id"])
+    return full, max(1, round(full * (1 - EXCLUSIVE_DISCOUNT)))
 
 
 def label(kind: str, iid: str) -> str:
@@ -144,8 +151,9 @@ class ExclusiveMarket(commands.Cog):
             for mid in st.get("purchase_ids", []):     # "bought" lines from the last item are cleared at the reset
                 await self._delete(channel, mid)
             kind, iid = roll_exclusive(g)
-            full = full_price(db, g, kind, iid)
-            st.update(kind=kind, id=iid, full=full, price=max(1, round(full * (1 - EXCLUSIVE_DISCOUNT))),
+            st.update(kind=kind, id=iid)
+            full, price = live_prices(db, g, st)
+            st.update(full=full, price=price,
                       rotates_at=time.time() + EXCLUSIVE_ROTATION_SECONDS, sold_to=None,
                       message_id=None, tag_message_id=None, purchase_ids=[])
             msg = await channel.send(embed=await self.build_embed(g, st), view=ExclusiveView(self))
@@ -163,6 +171,7 @@ class ExclusiveMarket(commands.Cog):
         db = self.bot.db
         emb = discord.Embed(title="🏪 Market", colour=discord.Colour.gold())
         if st.get("kind"):
+            st["full"], st["price"] = live_prices(db, g, st)
             if st.get("sold_to"):
                 status = f"Sold to <@{st['sold_to']}>"
             else:
@@ -203,6 +212,7 @@ class ExclusiveMarket(commands.Cog):
                 return "Nothing is on sale right now."
             if st.get("sold_to"):
                 return "Sold already."
+            st["full"], st["price"] = live_prices(db, g, st)
             kind, iid, price = st["kind"], st["id"], st["price"]
             if kind == "pet":
                 held, limit = await db.pet_slots(g, user.id)
@@ -276,7 +286,8 @@ class ExclusiveMarket(commands.Cog):
         if st.get("kind") and not st.get("sold_to"):
             kind, iid = st["kind"], st["id"]
             name = PETS[iid][0] if kind == "pet" else SHOP_ITEMS[iid][0]
-            out.append(("exclusive", f"⭐ {name} (exclusive)", f"{st['price']:,} • first buyer gets it", icon))
+            _, price_now = live_prices(db, g, st)
+            out.append(("exclusive", f"⭐ {name} (exclusive)", f"{price_now:,} • first buyer gets it", icon))
         for lid, seller, pid, level, price in await db.market_all(g):
             member = guild.get_member(seller)
             who = member.display_name if member else "a player"

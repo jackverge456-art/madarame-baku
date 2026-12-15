@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import EXOTIC_ITEMS, PETS, SHOP_ITEMS, fmt, item_price, pets_for, symbol
+from config import EXOTIC_ITEMS, PETS, SHOP_ITEMS, fmt, pets_for, symbol
 from utils import group_help, parse_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -132,8 +132,13 @@ class Shop(commands.Cog):
 
     def price_of(self, guild_id: int, item_id: str) -> int:
         """An admin's price from /shop price, else the default from the server's base rate."""
-        base = self.bot.db.settings(guild_id)["base_rate"]
-        return self.bot.db.item_price_overrides(guild_id).get(item_id) or item_price(item_id, base)
+        return self.bot.db.shop_price(guild_id, item_id)
+
+    async def refresh_market(self, guild_id: int):
+        """Tell the market channel a shop price changed so its exclusive item shows the new price."""
+        market = self.bot.get_cog("ExclusiveMarket")
+        if market is not None:
+            await market.refresh(guild_id)
 
     async def entries(self, guild: discord.Guild) -> list[dict]:
         base = self.bot.db.settings(guild.id)["base_rate"]
@@ -305,12 +310,14 @@ class Shop(commands.Cog):
         name, emoji = SHOP_ITEMS[ident][0], SHOP_ITEMS[ident][1]
         if price.strip().lower() == "reset":
             await self.bot.db.item_price_reset(g, ident)
+            await self.refresh_market(g)
             return await ctx.send(f"{emoji} **{name}** is back to its default price of "
                                   f"{fmt(self.price_of(g, ident), g)}.", ephemeral=False)
         ok, value = parse_amount(price)
         if not ok or value is None:
             return await ctx.send("The price must be a number like 5000 or 2k, or reset.", ephemeral=False)
         await self.bot.db.item_price_set(g, ident, value)
+        await self.refresh_market(g)
         await ctx.send(f"{emoji} **{name}** now costs {fmt(value, g)}.", ephemeral=False)
 
     async def item_autocomplete(self, interaction: discord.Interaction, current: str):
