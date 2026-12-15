@@ -7,7 +7,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import HOUSE_EDGE, fmt
+from config import EXTRA_HOUSE_EDGE, HOUSE_EDGE, fmt
 from casino_logic import payout
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import intro, reveal, swap
@@ -130,13 +130,13 @@ class BlackjackView(OwnedView):
             elif p > 21:
                 ret, text = 0, "Bust"
             elif natural and not dealer_natural:
-                ret, text = int(bet * 2.5), "Blackjack"
+                ret, text = payout(bet, 2.5), "Blackjack"
             elif dealer_natural and not natural:
                 ret, text = 0, "Dealer has blackjack"
             elif d > 21:
-                ret, text = bet * 2, "Dealer busts"
+                ret, text = payout(bet, 2), "Dealer busts"
             elif p > d:
-                ret, text = bet * 2, "You win"
+                ret, text = payout(bet, 2), "You win"
             elif p == d:
                 ret, text = bet, "Push"
             else:
@@ -215,9 +215,9 @@ class HigherLowerView(OwnedView):
     def refresh(self):
         hi, lo = (13 - self.card) / 13, (self.card - 1) / 13
         self.higher.disabled = hi == 0
-        self.higher.label = f"Higher ({HOUSE_EDGE / hi:.2f}x)" if hi else "Higher"
+        self.higher.label = "Higher"
         self.lower.disabled = lo == 0
-        self.lower.label = f"Lower ({HOUSE_EDGE / lo:.2f}x)" if lo else "Lower"
+        self.lower.label = "Lower"
         self.cashout.disabled = self.streak == 0
 
     def embed(self, line: str | None = None, shown: int | None = None, nxt: int | None = None, color=None) -> discord.Embed:
@@ -227,7 +227,7 @@ class HigherLowerView(OwnedView):
         return card(self.user, "⬆️ Higher or lower", line, fields, footer, color or LIVE)
 
     async def guess(self, interaction: discord.Interaction, higher: bool | None):
-        """higher=True/False for higher/lower, None for 'same' (pays 13x)."""
+        """higher=True/False for higher/lower, None for 'same' (a tie on the same card pays the most)."""
         nxt = random.randint(1, 13)
         if higher is None:
             won, mult = nxt == self.card, SAME_MULTIPLIER
@@ -237,7 +237,7 @@ class HigherLowerView(OwnedView):
         guess = "same" if higher is None else "higher" if higher else "lower"
         old = self.card
         if won:
-            self.pot = int(self.pot * mult)
+            self.pot = payout(self.pot, mult)
             self.streak += 1
             self.card = nxt
             self.refresh()
@@ -299,7 +299,7 @@ class RussianRouletteView(OwnedView):
     def pot(self) -> int:
         if not self.pulls:
             return 0
-        return int(self.bet * HOUSE_EDGE / self.chance_to_survive(self.pulls) + 1e-9)
+        return payout(self.bet, HOUSE_EDGE / self.chance_to_survive(self.pulls))
 
     def embed(self, line: str | None = None, color=None, final: bool = False) -> discord.Embed:
         chambers = "🔫 " + "🟢" * self.pulls + "⚪" * (CHAMBERS - self.pulls)
@@ -409,11 +409,11 @@ class SharedRouletteView(discord.ui.View):
     async def _finish(self, note: str, winners: list[discord.Member]):
         self.done = True
         self.token += 1
-        share, extra = divmod(int(self.pot * HOUSE_EDGE), len(winners))
+        share, extra = divmod(int(self.pot * HOUSE_EDGE * (1 - EXTRA_HOUSE_EDGE)), len(winners))
         for i, w in enumerate(winners):
             await self.bot.db.add(self.guild_id, w.id, share + (extra if i == 0 else 0))
         names = ", ".join(w.display_name for w in winners)
-        self.log.append(f"{note} {names} share **{fmt(int(self.pot * HOUSE_EDGE), self.guild_id)}**.")
+        self.log.append(f"{note} {names} share **{fmt(int(self.pot * HOUSE_EDGE * (1 - EXTRA_HOUSE_EDGE)), self.guild_id)}**.")
         self.stop()
         await self._show(view=False)
         offer(self.guild_id, self.host.id)
@@ -503,7 +503,7 @@ class Games(commands.Cog):
         result = random.choice(["heads", "tails"])
         net = bet if result == side else -bet
         if net > 0:
-            await db.add(g, u, bet * 2)
+            await db.add(g, u, payout(bet, 2))
         await reveal(ctx, "🪙 Coin flip", ["🪙 Flipping…"], verdict(g, net), net,
                      fields=[("Pick", side.title()), ("Landed", result.title())])
 
@@ -528,10 +528,10 @@ class Games(commands.Cog):
             mult, text = 1.5, "Two of a kind!"
         else:
             mult, text = 0, "No luck."
-        payout = int(bet * mult)
-        if payout:
-            await db.add(g, u, payout)
-        net = payout - bet
+        win_back = payout(bet, mult)
+        if win_back:
+            await db.add(g, u, win_back)
+        net = win_back - bet
         await reveal(ctx, "🎰 Slots", ["🎰 🔄 🔄 🔄", f"🎰 {reels[0]} 🔄 🔄"], verdict(g, net), net,
                      fields=[("Reels", " ".join(reels)), ("Result", text)])
 
@@ -574,7 +574,11 @@ class Games(commands.Cog):
     @game_cooldown()
     @app_commands.describe(bullets="1 to 5 bullets in the six chambers. More bullets pay more per pull")
     @lobby(shared=True)
-    async def russian_roulette(self, ctx: commands.Context, bet: Bet, bullets: commands.Range[int, 1, 5] = 1, solo: bool = False):
+    async def russian_roulette(self, ctx: commands.Context, bet: Bet, bullets: str = "1"):
+        # "solo" is taken out by the lobby before this runs, so here `bullets` is only the number
+        if not bullets.isdigit() or not 1 <= int(bullets) <= 5:
+            return await ctx.send("Bullets must be a number from 1 to 5, e.g. `russian roulette 100 3`.", ephemeral=False)
+        bullets = int(bullets)
         lobby_players = getattr(ctx, "lobby_players", None)
         if lobby_players and len(lobby_players) > 1:
             return await start_shared_roulette(self.bot, ctx, lobby_players, bet, bullets)
@@ -588,7 +592,7 @@ class Games(commands.Cog):
     @commands.guild_only()
     @game_cooldown()
     @app_commands.describe(
-        bet_on="red/black/even/odd/low/high pay 2x, 1-12 pays 3x, 12-24 and 24-36 pay 2.77x, columns pay 3x, green (0) or number pay 36x",
+        bet_on="red, black, even, odd, low, high, a range, a column, green (0) or a number",
         number="Only needed when betting on a number (0-36)",
     )
     @lobby()
@@ -614,7 +618,7 @@ class Games(commands.Cog):
             await db.add(g, u, credit)
         net = credit - bet
         await reveal(ctx, "🎡 Roulette", spinning, verdict(g, net), net,
-                     fields=[("Ball", ball), ("Your bet", label)], footer=f"Pays {mult:.2f}x")
+                     fields=[("Ball", ball), ("Your bet", label)], footer="Roulette")
 
     @commands.hybrid_command(description="Roll a dice or select a random option")
     @app_commands.describe(

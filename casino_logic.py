@@ -8,11 +8,16 @@ import random
 from collections import Counter
 from itertools import product
 
-from config import HOUSE_EDGE
+from config import EXTRA_HOUSE_EDGE, HOUSE_EDGE
 
 def payout(bet: int, mult: float) -> int:
-    """Whole coins back for a bet at a multiplier (the 1e-9 guards against float rounding like 194.999...)."""
-    return int(bet * mult + 1e-9)
+    """Whole coins back for a bet at a multiplier, with the extra house edge taken off the winnings.
+    A push (mult 1) still returns the bet. The 1e-9 guards against float rounding like 194.999..."""
+    if bet <= 0 or mult <= 0:
+        return 0
+    keep = 1 - EXTRA_HOUSE_EDGE
+    back = bet + (mult - 1) * bet * keep if mult >= 1 else mult * bet * keep
+    return int(back + 1e-9)
 
 
 # ---------------------------------------------------------------- cards
@@ -192,12 +197,12 @@ def baccarat_round():
 
 def baccarat_return(bet: int, side: str, winner: str) -> int:
     if side == "tie":
-        return bet * 9 if winner == "tie" else 0       # tie pays 8:1
+        return payout(bet, 9) if winner == "tie" else 0       # tie pays 8:1
     if winner == "tie":
         return bet                                      # player/banker bets push on a tie
     if side != winner:
         return 0
-    return bet * 2 if side == "player" else payout(bet, 1.95)   # banker pays 1:1 less 5% commission
+    return payout(bet, 2) if side == "player" else payout(bet, 1.95)   # banker pays 1:1 less 5% commission
 
 
 # ---------------------------------------------------------------- keno (pick 1-10 of 80, 20 are drawn)

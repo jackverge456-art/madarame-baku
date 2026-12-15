@@ -193,6 +193,12 @@ SCHEMA = [
         PRIMARY KEY (guild_id, user_id, item_id)
     )
     """,    """
+    CREATE TABLE IF NOT EXISTS update_state (
+        guild_id INTEGER PRIMARY KEY,
+        build    INTEGER NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS pet_unlocks (
         guild_id INTEGER NOT NULL,
         pet_id   TEXT    NOT NULL,
@@ -581,6 +587,19 @@ class Database:
             self._blocked.setdefault((guild_id, channel_id), set()).add(command)
         else:
             self._blocked.get((guild_id, channel_id), set()).discard(command)
+
+    # ----- updates channel: the last build each server was told about -----
+
+    async def last_build_seen(self, guild_id: int) -> int | None:
+        cur = await self.conn.execute("SELECT build FROM update_state WHERE guild_id=?", (guild_id,))
+        row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def set_build_seen(self, guild_id: int, build: int):
+        async with self.lock:
+            await self.conn.execute("INSERT OR REPLACE INTO update_state (guild_id, build) VALUES (?, ?)",
+                                    (guild_id, build))
+            await self.conn.commit()
 
     # ----- custom command aliases -----
 

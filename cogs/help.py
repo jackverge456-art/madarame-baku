@@ -76,7 +76,7 @@ class Help(commands.Cog):
         total = sum(len(v) for v in sections.values())
         embed = discord.Embed(title="Command reference", colour=discord.Colour.dark_gold(),
                               description=(f"Put `{p}` before a command, for example `{cap(config.HELP_EXAMPLE)}`.\n"
-                                           f"For how a game or command works and what it pays, use "
+                                           f"For how a game or command works, use "
                                            f"`{p}{cap('info')} <name>`."))
         # locked: fixed section order, and any section that isn't in SECTION_ORDER goes into Other
         for stray in [s for s in sections if s not in SECTION_ORDER]:

@@ -34,7 +34,7 @@ class Info(commands.Cog):
         matches = [k for k in GAMES if k.startswith(name + " ")]      # 'slot' -> 'slot machine'
         return matches[0] if len(matches) == 1 else None
 
-    @commands.hybrid_command(name="info", description="A quick overview of a game: how it works and what it pays")
+    @commands.hybrid_command(name="info", description="A quick overview of a game: how it works")
     @commands.guild_only()
     @app_commands.describe(game="The game, e.g. blackjack or slot machine (leave empty for the list)")
     async def info(self, ctx: commands.Context, *, game: Optional[str] = None):
@@ -42,7 +42,7 @@ class Info(commands.Cog):
         if not game:
             embed = discord.Embed(
                 title="Info",
-                description=f"Use `{p}info <name>` for how a game or command works and what it pays, e.g. `{p}info blackjack` or `{p}info exploration`.\n"
+                description=f"Use `{p}info <name>` for how a game or command works, e.g. `{p}info blackjack` or `{p}info exploration`.\n"
                             f"Bets are a number like `500`, `2k` or `all` (up to {self.bot.db.bet_limit(ctx.guild.id):,} unless you bet all).\n"
                             f"x is what you get back per coin bet, so 2x doubles your bet.\n\n"
                             f"**Lobbies:** every bet game opens a lobby first. Others press Join to play the same bet "

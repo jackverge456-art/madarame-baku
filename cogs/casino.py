@@ -56,11 +56,11 @@ class ThreeCardView(OwnedView):
         qualifies = d_rank[0] > 0 or d_rank[1][0] >= 12
         bonus = ANTE_BONUS.get(self.p_rank[0], 0) * self.bet     # paid even if the dealer wins
         if not qualifies:
-            ret, note = self.bet * 3 + bonus, "Dealer doesn't qualify"
+            ret, note = payout(self.bet, 3) + bonus, "Dealer doesn't qualify"
         elif self.p_rank > d_rank:
-            ret, note = self.bet * 4 + bonus, "You beat the dealer"
+            ret, note = payout(self.bet, 4) + bonus, "You beat the dealer"
         elif self.p_rank == d_rank:
-            ret, note = self.bet * 2 + bonus, "Tie"
+            ret, note = payout(self.bet, 2) + bonus, "Tie"
         else:
             ret, note = bonus, "Dealer wins"
         if bonus:
@@ -106,7 +106,7 @@ class Casino(commands.Cog):
         if mult == 0:
             return await ctx.send(f"Two dice can't land {choice} {target}.", ephemeral=False)
         if mult < MIN_MULTIPLIER:
-            return await ctx.send(f"{choice} {target} only pays {mult:.2f}x. Pick a tighter target.", ephemeral=False)
+            return await ctx.send(f"{choice.title()} {target} is too easy. Pick a tighter target.", ephemeral=False)
         if not await take_bet(self.bot, ctx, bet):
             return
         d = [random.randint(1, 6), random.randint(1, 6)]
@@ -114,7 +114,7 @@ class Casino(commands.Cog):
         win = total > target if choice == "over" else total < target
         await self.settle(ctx, bet, payout(bet, mult) if win else 0,
                           [("Dice", dice_text(d)), ("Total", str(total))],
-                          title="🎲 Dice over/under", frames=dice_frames(2), footer=f"{choice.title()} {target} • pays {mult:.2f}x")
+                          title="🎲 Dice over/under", frames=dice_frames(2), footer=f"{choice.title()} {target}")
 
     # ---------- Poker dice ----------
 
@@ -139,7 +139,7 @@ class Casino(commands.Cog):
         await self.settle(ctx, bet, payout(bet, mult) if got == hand else 0,
                           [("Dice", dice_text(dice)), ("Hand", got.replace("-", " "))],
                           title="🎲 Poker dice", frames=dice_frames(5),
-                          footer=f"Bet on {hand.replace('-', ' ')} • pays {mult:.2f}x")
+                          footer=f"Bet on {hand.replace('-', ' ')}")
 
     # ---------- Sic Bo ----------
 
@@ -152,7 +152,7 @@ class Casino(commands.Cog):
     @commands.guild_only()
     @game_cooldown()
     @app_commands.describe(
-        bet_on="big/small 1x, total (4-17) up to 60x, single/double/triple need a die number, any-triple 30x",
+        bet_on="big or small, a total (4-17), single, double or triple (single/double/triple need a die number), or any triple",
         number="Total 4-17 for total, or die number 1-6 for single/double/triple",
     )
     @lobby()
@@ -168,7 +168,7 @@ class Casino(commands.Cog):
         dice = [random.randint(1, 6) for _ in range(3)]
         mult = sic_bo_return(bet_on, number, dice)
         label = bet_on if number is None or bet_on in ("big", "small", "any-triple") else f"{bet_on} {number}"
-        await self.settle(ctx, bet, bet * mult, [("Dice", dice_text(dice)), ("Total", str(sum(dice)))],
+        await self.settle(ctx, bet, payout(bet, mult), [("Dice", dice_text(dice)), ("Total", str(sum(dice)))],
                           title="🎲 Sic bo", frames=dice_frames(3), footer=f"Bet: {label}")
 
     # ---------- Three card poker ----------
@@ -201,7 +201,7 @@ class Casino(commands.Cog):
             view.message = await swap(ctx, msg, embed=view.embed(), view=view)
             return
         rank = tcp_rank(player)[0]
-        await self.settle(ctx, bet, bet * PAIR_PLUS_RETURN.get(rank, 0),
+        await self.settle(ctx, bet, payout(bet, PAIR_PLUS_RETURN.get(rank, 0)),
                           [("Your hand", cards_text(player)), ("Rank", TCP_NAMES[rank])], title="🃏 Three card poker",
                           frames=frames, footer="Pair plus")
 
@@ -210,7 +210,7 @@ class Casino(commands.Cog):
     @commands.hybrid_command(description="Bet on the player, banker or a tie in baccarat", aliases=["bac"])
     @commands.guild_only()
     @game_cooldown()
-    @app_commands.describe(side="player pays 1x, banker pays 0.95x, tie pays 8x (player/banker bets push on a tie)")
+    @app_commands.describe(side="player, banker or tie (player and banker bets push on a tie)")
     @lobby()
     async def baccarat(self, ctx: commands.Context, bet: Bet, side: Literal["player", "banker", "tie"], solo: bool = False):
         if not await take_bet(self.bot, ctx, bet):
@@ -302,8 +302,8 @@ class Casino(commands.Cog):
             return
         path, slot, mult = plinko_drop(risk)
         arrows = "".join("↘" if step else "↙" for step in path)
-        slots = " ".join(f"**[{m:g}x]**" if n == slot else f"{m:g}x" for n, m in enumerate(PLINKO_TABLES[risk]))
-        await self.settle(ctx, bet, payout(bet, mult), [("Path", arrows), ("Landed", f"{mult:g}x"), ("Slots", slots, False)],
+        slots = " ".join(f"**[{n + 1}]**" if n == slot else str(n + 1) for n in range(len(PLINKO_TABLES[risk])))
+        await self.settle(ctx, bet, payout(bet, mult), [("Path", arrows), ("Landed", f"Slot {slot + 1}"), ("Slots", slots, False)],
                           title="⚪ Plinko", frames=[f"⚪ {arrows[:k]}" for k in (3, 6)], footer=f"{risk.title()} risk")
 
     # ---------- Guess the number ----------
@@ -316,7 +316,7 @@ class Casino(commands.Cog):
     @guess.command(name="number", description="Guess the secret number 1-100, or a range of up to 50 numbers")
     @commands.guild_only()
     @game_cooldown()
-    @app_commands.describe(guess="An exact number like 42 (pays 95x) or a range like 40-60 (smaller range pays more)")
+    @app_commands.describe(guess="An exact number like 42, or a range like 40-60 (a smaller range pays more)")
     @lobby()
     async def guess_number(self, ctx: commands.Context, bet: Bet, guess: str, solo: bool = False):
         parsed, error = parse_guess(guess)
@@ -330,7 +330,7 @@ class Casino(commands.Cog):
         pick = str(lo) if lo == hi else f"{lo}-{hi}"
         await self.settle(ctx, bet, payout(bet, mult) if lo <= secret <= hi else 0,
                           [("Secret", str(secret)), ("Your guess", pick)], title="🔮 Guess the number",
-                          frames=[f"🔮 {random.randint(1, 100)}"], footer=f"Pays {mult:g}x")
+                          frames=[f"🔮 {random.randint(1, 100)}"], footer="Guess")
 
 
 async def setup(bot):

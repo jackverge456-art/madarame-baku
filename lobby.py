@@ -152,7 +152,11 @@ def lobby(shared: bool = False):
 
         @functools.wraps(func)
         async def wrapper(self, ctx, *args, solo: bool = False, **kwargs):
-            # "blackjack solo 100" plays straight away, no lobby
+            # "blackjack solo 100" plays straight away, no lobby. The word can sit anywhere after the bet:
+            # "rr all solo" or "rr 100 3 solo". It is taken out so it isn't read as an argument.
+            if any(isinstance(a, str) and a.lower() == "solo" for a in args):
+                solo = True
+                args = tuple(a for a in args if not (isinstance(a, str) and a.lower() == "solo"))
             if ctx.message is not None and ctx.interaction is None and ctx.message.id in ctx.bot.solo_ids:
                 ctx.bot.solo_ids.discard(ctx.message.id)
                 solo = True

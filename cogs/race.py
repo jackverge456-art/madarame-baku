@@ -65,7 +65,7 @@ class LobbyView(discord.ui.View):
 
 class RunnerSelect(discord.ui.Select):
     def __init__(self, race: "BetView"):
-        options = [discord.SelectOption(label=f"{i + 1}. {PETS[pet][0]} Lv {level} ({race.mults[i]:.2f}x)", value=str(i),
+        options = [discord.SelectOption(label=f"{i + 1}. {PETS[pet][0]} Lv {level}", value=str(i),
                                         emoji=PETS[pet][1]) for i, (pet, _, level) in enumerate(race.lineup)]
         super().__init__(placeholder="Choose the pet you think will win", options=options)
         self.race = race
@@ -102,8 +102,7 @@ class AmountModal(discord.ui.Modal):
         r.bets[uid] = (self.lane, value)
         pet_id, _, level = r.lineup[self.lane]
         await interaction.response.send_message(
-            f"Bet {fmt(value, r.g)} on {pet_label(pet_id, level)}. It pays {fmt(payout(value, r.mults[self.lane]), r.g)} "
-            f"if it wins.", ephemeral=False)
+            f"Bet {fmt(value, r.g)} on {pet_label(pet_id, level)}.", ephemeral=False)
         if r.message:
             await r.message.edit(embed=r.embed())
 
@@ -125,8 +124,8 @@ class BetView(discord.ui.View):
         return self.owner_names.get(owner, "wild") if owner else "wild"
 
     def embed(self) -> discord.Embed:
-        lines = [f"{DIGITS[i]} {pet_label(pet, level)}: {self.owner_text(i)} | {self.chances[i]:.0%} to win, pays "
-                 f"**{self.mults[i]:.2f}x**" for i, (pet, _, level) in enumerate(self.lineup)]
+        lines = [f"{DIGITS[i]} {pet_label(pet, level)}: {self.owner_text(i)} | {self.chances[i]:.0%} to win"
+                 for i, (pet, _, level) in enumerate(self.lineup)]
         e = discord.Embed(title="🏁 Pet Race: place your bets", description="\n".join(lines),
                           color=discord.Color.orange())
         pool = sum(amount for _, amount in self.bets.values())

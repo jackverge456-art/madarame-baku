@@ -370,6 +370,7 @@ SHORTCUTS = {
 
 # Higher-lower and russian roulette pay out at fair odds times this (0.95 = 5% house edge)
 HOUSE_EDGE = 0.95
+EXTRA_HOUSE_EDGE = 0.02        # taken off every house-game win on top of HOUSE_EDGE
 
 # /rob
 ROB_COOLDOWN = 36 * 60 * 60

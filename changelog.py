@@ -1,0 +1,48 @@
+"""What changed in each build. Add a new entry at the top each time you ship a zip.
+The bot posts every build newer than the last one a server saw into its updates channel."""
+
+BUILD = 60
+
+CHANGELOG = {
+    60: [
+        "Every house game takes an extra 2% of its winnings.",
+        "Payout multipliers are no longer shown in games, race odds or info. Bets, pots and results still show coins.",
+        "Info describes payouts in general terms instead of exact numbers.",
+        "Russian roulette: `rr all solo` works. `solo` can go anywhere after the bet.",
+    ],
+    59: [
+        "New updates channel: set it with `log updates #channel`. Each new build posts what changed.",
+    ],
+    58: [
+        "The Anvil and Pet Pouch are in the shop under \"Roles & more\". The Anvil was hidden before.",
+        "The market Buy dropdown shows the currency icon instead of raw emoji text.",
+        "Commands that take a member accept a user ID, e.g. `,rob 149137185856894157`.",
+    ],
+    57: [
+        "`info` covers 24 more commands: dig, fish, hunt, collect, train, bank, shop, repair, pet sell, wishlist, trade, market and roll.",
+        "`info` shows \"Skip the lobby\" only for games that have a lobby.",
+        "The crash info shows the real cash-out cap.",
+    ],
+    56: [
+        "Market buy dropdown: buy the exclusive item or any player's listing from one menu.",
+        "Market purchase messages are cleared when the market resets.",
+    ],
+    55: [
+        "Exotic pets: bought exotics stay unlocked after an autosave restore, and show as market-only in petdex.",
+        "Admins can create Exotic pets with `pet add` and `pet move`.",
+        "Exotic pets no longer appear as wild race lanes.",
+    ],
+    54: [
+        "Race bet button responds straight away, so it no longer times out.",
+        "Exotic pets have race, train and work bonus values.",
+    ],
+    53: [
+        "`referee help` splits long lists across pages so it doesn't fail.",
+    ],
+    52: [
+        "Channel locks: `lock` and `unlock` stop all commands in a channel.",
+        "`block` and `unblock` stop one command in one channel. `blocked` lists them.",
+        "The chat cooldown only applies in the general chat channel.",
+        "Fixed the pet race error for Exotic pets.",
+    ],
+}

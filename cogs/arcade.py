@@ -30,8 +30,8 @@ class HighLowDiceView(OwnedView):
         self.hi_mult = HOUSE_EDGE / self.hi_chance if self.hi_chance else 0
         self.lo_mult = HOUSE_EDGE / self.lo_chance if self.lo_chance else 0
         self.higher.disabled, self.lower.disabled = not self.hi_chance, not self.lo_chance
-        self.higher.label = f"Higher ({self.hi_mult:.2f}x)" if self.hi_chance else "Higher"
-        self.lower.label = f"Lower ({self.lo_mult:.2f}x)" if self.lo_chance else "Lower"
+        self.higher.label = "Higher"
+        self.lower.label = "Lower"
 
     def embed(self, line: str | None = None, second: int | None = None, color=None) -> discord.Embed:
         fields = [("First roll", DIE[self.first - 1]), ("Second roll", DIE[second - 1] if second else "❔")]
@@ -86,7 +86,7 @@ class MinesView(OwnedView):
         return payout(self.bet, self.mult) if self.safe else self.bet
 
     def embed(self, line: str | None = None, color=None) -> discord.Embed:
-        fields = [("Mines", str(self.mines)), ("Multiplier", f"{self.mult:.2f}x"), ("Cash out", fmt(self.pot, self.g))]
+        fields = [("Mines", str(self.mines)), ("Cash out", fmt(self.pot, self.g))]
         return card(self.user, "💣 Mines", line, fields, f"Bet {fmt(self.bet, self.g)}", color or LIVE)
 
     def reveal_board(self):
@@ -119,7 +119,7 @@ class MinesView(OwnedView):
             self.safe.add(i)
             btn.label, btn.emoji, btn.disabled, btn.style = None, "💎", True, discord.ButtonStyle.success
             self.cash.disabled = False
-            self.cash.label = f"Cash out ({self.mult:.2f}x)"
+            self.cash.label = "Cash out"
             if len(self.safe) == MINES_TILES - self.mines:
                 await self.finish(interaction, self.pot, f"✅ Cleared the board! Won **{fmt(self.pot - self.bet, self.g)}**!", WIN)
             else:
@@ -182,7 +182,7 @@ class CrashView(OwnedView):
         self.stop()
         ret = payout(self.bet, self.mult)
         await pay(self.db, self.g, self.user.id, ret)
-        e = self.embed(outcome(self.g, self.bet, ret).replace("You won", f"Cashed out at {self.mult:.2f}x and won"), WIN)
+        e = self.embed(outcome(self.g, self.bet, ret).replace("You won", "Cashed out and won"), WIN)
         if interaction:
             await interaction.response.edit_message(embed=e, view=None)
         else:
@@ -284,7 +284,7 @@ class WarView(OwnedView):
             self.deck.pop()      # burn three cards
         p2, d2 = self.deck.pop(), self.deck.pop()
         win = p2[0] >= d2[0]     # a tie in the war also wins
-        ret = self.bet * 3 if win else 0     # ante pushes and the raise pays 1:1, or both are lost
+        ret = payout(self.bet, 3) if win else 0     # ante pushes and the raise pays 1:1, or both are lost
         await pay(self.db, self.g, self.user.id, ret)
         e = self.embed(outcome(self.g, self.bet * 2, ret), shade(ret - self.bet * 2), (p2, d2))
         await interaction.response.edit_message(embed=e, view=None)
@@ -336,7 +336,7 @@ class RedDogView(OwnedView):
         self.stop()
         third = self.deck.pop()
         win = self.lo[0] < third[0] < self.hi[0]
-        ret = stake * (self.odds + 1) if win else 0
+        ret = payout(stake, self.odds + 1) if win else 0
         await pay(self.db, self.g, self.user.id, ret)
         e = self.embed(outcome(self.g, stake, ret), shade(ret - stake), third)
         if interaction:
@@ -431,7 +431,7 @@ class Arcade(commands.Cog):
         if p[0] == d[0]:
             view.message = await swap(ctx, msg, embed=view.embed("🤝 Tie!"), view=view)
             return
-        ret = bet * 2 if p[0] > d[0] else 0
+        ret = payout(bet, 2) if p[0] > d[0] else 0
         await pay(self.bot.db, g, u, ret)
         await swap(ctx, msg, embed=view.embed(outcome(g, bet, ret), shade(ret - bet)))
 
@@ -454,7 +454,7 @@ class Arcade(commands.Cog):
         msg = await intro(ctx, "🐕 Red dog", ["🐕 Dealing…"])
         if lo[0] == hi[0]:       # a pair: third card decides, matching it pays 11:1, anything else pushes
             third = deck.pop()
-            ret = bet * 12 if third[0] == lo[0] else bet
+            ret = payout(bet, 12) if third[0] == lo[0] else bet
             view.spread, view.odds = -1, 11
             await pay(self.bot.db, g, u, ret)
             e = view.embed(outcome(g, bet, ret), shade(ret - bet), third)

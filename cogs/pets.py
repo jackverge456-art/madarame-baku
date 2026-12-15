@@ -274,7 +274,7 @@ class Pets(commands.Cog):
         else:
             await ctx.send(f"{emoji} **{pname}** is no longer a favourite.", ephemeral=False)
 
-    @pet.command(name="sell", description="Sell one of your pets for 80% of the pet merchant's price")
+    @pet.command(name="sell", description="Sell one of your pets for part of the pet merchant's price")
     @commands.guild_only()
     @app_commands.describe(name="The pet to sell")
     async def pet_sell(self, ctx: commands.Context, *, name: str):
@@ -317,7 +317,7 @@ class Pets(commands.Cog):
         await ctx.send(f"The merchant now charges {fmt(value, g)} for {PETS[pid][1]} **{PETS[pid][0]}** "
                        f"(default {fmt(default, g)}).", ephemeral=False)
 
-    @commands.hybrid_command(description="Train a pet to earn coins: a common pet pays 60% of work, a legendary 100%")
+    @commands.hybrid_command(description="Train a pet to earn coins. Rarer pets earn more")
     @commands.guild_only()
     @app_commands.describe(name="The pet to train (your strongest if you leave it out)")
     async def train(self, ctx: commands.Context, *, name: str = ""):
@@ -495,7 +495,7 @@ class Pets(commands.Cog):
                 label = f"{RARITIES[rarity][1]} {rarity} (exclusive market only)"
             else:
                 share = RARITIES[rarity][0] / total_weight * 100
-                label = f"{RARITIES[rarity][1]} {rarity} ({share:g}% of finds)"
+                label = f"{RARITIES[rarity][1]} {rarity}"
             embed.add_field(name=label,
                             value="\n".join(lines), inline=False)
         have = sum(1 for pid in owned if pid in pool)

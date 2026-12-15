@@ -4,10 +4,13 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from changelog import BUILD
+
 LABELS = {
     "transactions": "money changes: game results, work, crime, shop, gifts, debt",
     "staff": "every staff (restricted) command that is run",
     "other": "pet XP, pet finds, tamed pets, broken gear",
+    "updates": "what changed in each new build of the bot (features and fixes)",
 }
 
 
@@ -54,6 +57,13 @@ class LogChannels(commands.Cog):
                         disable: bool = False):
         await self._set(ctx, "other", channel, disable)
 
+    @log.command(name="updates", description="Post what changed in each new build into a channel")
+    @commands.guild_only()
+    @app_commands.describe(channel="Channel for updates", disable="Turn this off")
+    async def log_updates(self, ctx: commands.Context, channel: Optional[discord.TextChannel] = None,
+                          disable: bool = False):
+        await self._set(ctx, "updates", channel, disable)
+
     async def _set(self, ctx, kind: str, channel: Optional[discord.TextChannel], disable: bool):
         if not self._allowed(ctx):
             return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
@@ -69,6 +79,10 @@ class LogChannels(commands.Cog):
             return await ctx.send(f"I need View Channel, Send Messages and Embed Links in {channel.mention}.",
                                   ephemeral=False)
         await db.log_channel_set(g, kind, channel.id)
+        if kind == "updates":
+            # Start from the current build: a new channel gets what's new from now on, not the whole history
+            await db.set_build_seen(g, BUILD)
+            return await ctx.send(f"Updates will be posted in {channel.mention} from now on.")
         await ctx.send(f"{kind.title()} activity will be logged in {channel.mention}.")
 
 

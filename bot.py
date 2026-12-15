@@ -146,6 +146,37 @@ class CurrencyBot(commands.Bot):
 
     async def on_ready(self):
         logging.info("Logged in as %s", self.user)
+        if not getattr(self, "_updates_posted", False):    # on_ready can run again after a reconnect
+            self._updates_posted = True
+            await self.post_updates()
+
+    async def post_updates(self):
+        """Post every build newer than the one each server last saw into its updates channel."""
+        from changelog import BUILD, CHANGELOG
+        for guild in self.guilds:
+            cid = self.db.log_channel(guild.id, "updates")
+            channel = guild.get_channel(cid) if cid else None
+            if channel is None:
+                continue
+            seen = await self.db.last_build_seen(guild.id)
+            if seen is None:                  # never set up before: start from now, don't post the history
+                await self.db.set_build_seen(guild.id, BUILD)
+                continue
+            if seen >= BUILD:
+                continue
+            lines = []
+            for build in range(seen + 1, BUILD + 1):
+                for item in CHANGELOG.get(build, []):
+                    lines.append(f"• {item}")
+            if lines:
+                try:
+                    await channel.send(embed=discord.Embed(
+                        title=f"🆕 What's new (build {BUILD})", description="\n".join(lines)[:4000],
+                        color=discord.Color.green()))
+                except discord.HTTPException as e:
+                    logging.warning("Could not post updates in %s: %s", guild.id, e)
+                    continue
+            await self.db.set_build_seen(guild.id, BUILD)
 
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
