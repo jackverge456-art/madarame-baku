@@ -1,9 +1,15 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 71
+BUILD = 73
 
 CHANGELOG = {
+    73: [
+        "Every command that needs permissions is in `referee help`, not `help`. This includes `pet grant`, `payrule` and `banmatch`.",
+    ],
+    72: [
+        "The BAN match and pay limit admin commands are in `referee help` instead of `help`.",
+    ],
     71: [
         "New `banmatch` admin event: two teams of up to 7 and an Outlaws team, a deadline, a target item and a prize. Teams and Outlaws can't gamble with commands (except Russian roulette), teammates can send money once a day, and only designated robbers can rob.",
     ],

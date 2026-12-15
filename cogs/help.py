@@ -34,6 +34,7 @@ REFEREE_SECTION = {
     "rate": "Economy", "money": "Economy", "economy": "Economy", "chatmoney": "Economy", "robimmunity": "Economy",
     "pet": "Pets", "eternalmerchant": "Pets",
     "shop": "Shop",
+    "banmatch": "BAN match", "payrule": "Pay limit",
     "exclusive": "Market", "stall": "Market",
     "prefix": "Server", "alias": "Server", "cooldown": "Server", "cooldowns": "Server", "log": "Server",
     "clean": "Server", "autosave": "Server", "permit": "Server", "reset": "Server",

@@ -157,6 +157,7 @@ class CurrencyBot(commands.Bot):
         if not getattr(self, "_updates_posted", False):    # on_ready can run again after a reconnect
             self._updates_posted = True
             await self.post_updates()
+        self.audit_permissions()
         if not getattr(self, "_ban_watch", False):
             self._ban_watch = True
             asyncio.create_task(banmatch.watch(self))
@@ -229,6 +230,22 @@ class CurrencyBot(commands.Bot):
         if ctx.guild is not None and ctx.command is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
             raise NoPermission(ctx.command.qualified_name)
         return True
+
+    def audit_permissions(self):
+        """Logs any command that checks Administrator but isn't listed in config.RESTRICTED_COMMANDS. Those commands
+        would show in ,help; add them to the list so they move to ,referee help."""
+        import inspect
+        import re
+        pattern = re.compile(r"guild_permissions\.(administrator|manage_\w+)|self\.check\(ctx\)|_admin\(|lacks_permission|has_permissions")
+        for command in self.walk_commands():
+            if config.required_permission(command.qualified_name):
+                continue
+            try:
+                source = inspect.getsource(command.callback)
+            except (OSError, TypeError):
+                continue
+            if pattern.search(source):
+                logging.warning("Command '%s' checks permissions but isn't in config.RESTRICTED_COMMANDS", command.qualified_name)
 
     async def _ban_match_check(self, ctx: commands.Context) -> bool:
         reason = await banmatch.gate(self, ctx)
