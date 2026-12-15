@@ -1,9 +1,29 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 62
+BUILD = 68
 
 CHANGELOG = {
+    68: [
+        "Over-limit payments now give a warning first. Set how many warnings come before the penalty with `payrule warnings <count>` (default 1).",
+    ],
+    67: [
+        "New `payrule` admin command: limit each payment to a base amount plus a percent of the receiver's net worth. Turn it on or off, and change the base, percent and penalty.",
+        "`pay` works as an alias of `give`.",
+    ],
+    66: [
+        "Only the race bet menus are private to the player. Other replies are public again.",
+    ],
+    65: [
+        "Replies to your own button and menu presses are only visible to you: errors, sold-out notices, lobby and cooldown replies.",
+    ],
+    64: [
+        "Race betting: the Place bet prompts, the bet confirmation and bet errors are only visible to you.",
+    ],
+    63: [
+        "`pet give @player <pet>` now sends an offer. The receiver accepts or declines, and the pet only leaves you when they accept.",
+        "The old free admin command is now `pet grant`.",
+    ],
     62: [
         "Gauntlet: the boss's health, attack and armour grow with the number of challengers.",
         "Gauntlet: weapons and armour wear down, and break and switch to the next best item.",

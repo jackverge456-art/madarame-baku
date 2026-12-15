@@ -202,6 +202,72 @@ class SellView(discord.ui.LayoutView):
                 pass
 
 
+class GiftView(discord.ui.View):
+    """A player offers one of their pets to another player. Only the receiver can accept. The giver can cancel.
+    The pet only leaves the giver when the receiver accepts."""
+
+    def __init__(self, bot, guild_id: int, giver: discord.Member, receiver: discord.Member, pet_id: str, level: int):
+        super().__init__(timeout=config.PET_TRADE_SECONDS)
+        self.bot, self.db, self.g = bot, bot.db, guild_id
+        self.giver, self.receiver = giver, receiver
+        self.pet_id, self.level = pet_id, level
+        self.done = False
+        self.message: discord.Message | None = None
+
+    def describe(self) -> str:
+        name, emoji, _ = PETS[self.pet_id]
+        return (f"🎁 {self.giver.mention} offers {emoji} **{name}** (level {self.level}) to {self.receiver.mention}. "
+                f"{self.receiver.mention}, accept or decline.")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.giver.id, self.receiver.id):
+            await interaction.response.send_message("This gift isn't yours.", ephemeral=True)
+            return False
+        return True
+
+    async def _execute(self) -> str:
+        g, db = self.g, self.db
+        held, limit = await db.pet_slots(g, self.receiver.id)
+        if held >= limit:
+            return f"🎁 Not sent: {self.receiver.mention}'s pets are full ({held}/{limit}). {self.giver.mention} keeps the pet."
+        level = await db.pet_take(g, self.giver.id, self.pet_id)     # the pet leaves the giver only now
+        if level is None:
+            return f"🎁 Not sent: {self.giver.mention} no longer has that pet, or it's a favourite."
+        await db.pet_give(g, self.receiver.id, self.pet_id, level)
+        name, emoji, _ = PETS[self.pet_id]
+        activity.other(g, f"🎁 {self.giver.mention} gave a level {level} {name} to {self.receiver.mention}")
+        return f"🎁 {self.giver.mention} gave {emoji} **{name}** (level {level}) to {self.receiver.mention}."
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.send_message("This gift is over.", ephemeral=True)
+        if interaction.user.id != self.receiver.id:
+            return await interaction.response.send_message("Only the player being given the pet can accept.",
+                                                           ephemeral=True)
+        self.done = True
+        self.stop()
+        text = await self._execute()
+        await interaction.response.edit_message(content=text, view=None)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.send_message("This gift is over.", ephemeral=True)
+        who = "declined" if interaction.user.id == self.receiver.id else "cancelled"
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(content=f"❌ Gift {who}. {self.giver.mention} keeps the pet.", view=None)
+
+    async def on_timeout(self):
+        self.done = True
+        if self.message is not None:
+            try:
+                await self.message.edit(content="⌛ That gift offer expired. The pet stays with its owner.", view=None)
+            except discord.HTTPException:
+                pass
+
+
 class Pets(commands.Cog):
     """Pets are found at random while exploring (/exploration)."""
 
@@ -448,18 +514,39 @@ class Pets(commands.Cog):
         await self.bot.db.custom_pet_save(g, pid, pname, emoji, rarity)
         await ctx.send(f"{emoji} **{pname}** is now a {rarity} pet.", ephemeral=False)
 
-    @pet.command(name="give", description="Admin: give a member a pet (built-in or custom)")
+    @pet.command(name="grant", description="Admin: give a member a pet for free (built-in or custom)")
     @commands.guild_only()
     @app_commands.describe(user="The member to give it to", name="The pet's name")
-    async def pet_give(self, ctx: commands.Context, user: discord.Member, *, name: str):
+    async def pet_grant(self, ctx: commands.Context, user: discord.Member, *, name: str):
         if not ctx.author.guild_permissions.administrator:
-            return await ctx.send("You need the Administrator permission to give pets.", ephemeral=False)
+            return await ctx.send("You need the Administrator permission to grant pets.", ephemeral=False)
         g = ctx.guild.id
         pid = find_pet(g, name)
         if pid is None or user.bot:
             return await ctx.send("I couldn't find that pet, or that member is a bot.", ephemeral=False)
         await self.bot.db.pet_add(g, user.id, pid)   # admins can give past the limit
         await ctx.send(f"Gave {user.display_name} a {PETS[pid][1]} **{PETS[pid][0]}**.", ephemeral=False)
+
+    @pet.command(name="give", description="Give one of your pets to another player. They have to accept")
+    @commands.guild_only()
+    @app_commands.describe(user="The player to give it to", name="The pet's name")
+    async def pet_give(self, ctx: commands.Context, user: discord.Member, *, name: str):
+        g, me, db = ctx.guild.id, ctx.author, self.bot.db
+        if user.bot or user.id == me.id:
+            return await ctx.send("Pick another player to give it to.", ephemeral=False)
+        pid = find_pet(g, name)
+        levels = await db.pet_levels(g, me.id)
+        if pid is None or pid not in levels:
+            return await ctx.send("You don't have a pet with that name.", ephemeral=False)
+        if PETS[pid][2] == "Exotic":
+            return await ctx.send("Exotic pets can't be given away.", ephemeral=False)
+        if await db.pet_is_favourite(g, me.id, pid):
+            return await ctx.send("Favourite pets can't be given away. Unfavourite it first.", ephemeral=False)
+        held, limit = await db.pet_slots(g, user.id)
+        if held >= limit:
+            return await ctx.send(f"{user.display_name}'s pets are full ({held}/{limit}).", ephemeral=False)
+        view = GiftView(self.bot, g, me, user, pid, levels[pid][0])
+        view.message = await ctx.send(view.describe(), view=view)
 
     @pet.command(name="spawn", description="Admin: make a wild pet appear in this channel right now")
     @commands.guild_only()

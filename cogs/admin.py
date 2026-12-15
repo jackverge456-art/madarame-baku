@@ -126,6 +126,76 @@ class Admin(commands.Cog):
             await self.bot.audit(g, f"⚙️ {ctx.author.mention} changed the balance limits.\n{text}")
         await ctx.send(text)
 
+    @commands.hybrid_group(name="payrule", description="Limit how much money a member can give another", fallback="status")
+    @commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def payrule_group(self, ctx: commands.Context):
+        if not await self.check(ctx):
+            return
+        await self.payrule_status(ctx)
+
+    async def payrule_status(self, ctx: commands.Context):
+        r = await self.bot.db.pay_rule(ctx.guild.id)
+        g = ctx.guild.id
+        await ctx.send(f"**Pay limit:** {'on' if r['enabled'] else 'off'}\n"
+                       f"Limit per payment = **{fmt(r['base'], g)}** + **{r['percent']}%** of the receiver's net worth\n"
+                       f"Warnings before a penalty: **{r['warnings']}**\n"
+                       f"Penalty for going over: **{'on (sender reset to 0)' if r['penalty'] else 'off'}**")
+
+    @payrule_group.command(name="on", description="Turn the pay limit on")
+    @commands.guild_only()
+    async def payrule_on(self, ctx: commands.Context):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, enabled=True)
+        await self.bot.audit(ctx.guild.id, f"⚙️ {ctx.author.mention} turned the pay limit on.")
+        await self.payrule_status(ctx)
+
+    @payrule_group.command(name="off", description="Turn the pay limit off")
+    @commands.guild_only()
+    async def payrule_off(self, ctx: commands.Context):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, enabled=False)
+        await self.bot.audit(ctx.guild.id, f"⚙️ {ctx.author.mention} turned the pay limit off.")
+        await self.payrule_status(ctx)
+
+    @payrule_group.command(name="base", description="Set the base amount a payment can always reach")
+    @commands.guild_only()
+    @app_commands.describe(amount="Base limit in coins, e.g. 300000")
+    async def payrule_base(self, ctx: commands.Context, amount: commands.Range[int, 0, 10**15]):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, base=amount)
+        await self.payrule_status(ctx)
+
+    @payrule_group.command(name="percent", description="Set the percent of the receiver's net worth added to the limit")
+    @commands.guild_only()
+    @app_commands.describe(percent="Percent of their net worth, e.g. 125")
+    async def payrule_percent(self, ctx: commands.Context, percent: commands.Range[int, 0, 100000]):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, percent=percent)
+        await self.payrule_status(ctx)
+
+    @payrule_group.command(name="warnings", description="How many warnings a player gets before a penalty")
+    @commands.guild_only()
+    @app_commands.describe(count="Warnings before the penalty (0 = penalty on the first attempt)")
+    async def payrule_warnings(self, ctx: commands.Context, count: commands.Range[int, 0, 10]):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, warnings=count)
+        await self.payrule_status(ctx)
+
+    @payrule_group.command(name="penalty", description="Reset the sender's cash and bank to 0 when they go over the limit")
+    @commands.guild_only()
+    @app_commands.describe(state="on or off")
+    async def payrule_penalty(self, ctx: commands.Context, state: Literal["on", "off"]):
+        if not await self.check(ctx):
+            return
+        await self.bot.db.set_pay_rule(ctx.guild.id, penalty=(state == "on"))
+        await self.payrule_status(ctx)
+
     def bettable(self) -> list[str]:
         """Every game that takes a bet, by name (race sets its own bets, so it's added by hand)."""
         names = {c.qualified_name for c in self.bot.walk_commands() if "bet" in c.clean_params}

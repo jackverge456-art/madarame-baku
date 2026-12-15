@@ -193,6 +193,24 @@ SCHEMA = [
         PRIMARY KEY (guild_id, user_id, item_id)
     )
     """,    """
+    CREATE TABLE IF NOT EXISTS pay_rules (
+        guild_id INTEGER PRIMARY KEY,
+        enabled  INTEGER NOT NULL DEFAULT 0,
+        base     INTEGER NOT NULL DEFAULT 300000,
+        percent  INTEGER NOT NULL DEFAULT 125,
+        penalty  INTEGER NOT NULL DEFAULT 0,
+        warnings INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pay_warnings (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        count    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS update_state (
         guild_id INTEGER PRIMARY KEY,
         build    INTEGER NOT NULL
@@ -259,7 +277,7 @@ SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_chan
                 "chat_amount", "chat_cooldown", "rob_immune_role")
 NO_CAP = 2**62
 # Tables holding what admins set up with commands. Saved every hour by the autosave cog.
-SNAPSHOT_TABLES = ("guild_settings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
+SNAPSHOT_TABLES = ("guild_settings", "pay_rules", "pay_warnings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
                    "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets",
                    "locked_channels", "blocked_commands")
 RESTORE_KEEP_EXTRA = ("custom_pets",)
@@ -338,6 +356,9 @@ class Database:
             if name not in columns:
                 kind = "INTEGER" if name in ("bank", "debt") else "REAL"
                 await self.conn.execute(f"ALTER TABLE users ADD COLUMN {name} {kind} NOT NULL DEFAULT 0")
+        cur = await self.conn.execute("PRAGMA table_info(pay_rules)")
+        if "warnings" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE pay_rules ADD COLUMN warnings INTEGER NOT NULL DEFAULT 1")
         cur = await self.conn.execute("PRAGMA table_info(pets)")
         pet_columns = {row[1] for row in await cur.fetchall()}
         for name, ddl in (("level", "INTEGER NOT NULL DEFAULT 1"), ("xp", "INTEGER NOT NULL DEFAULT 0"),
@@ -587,6 +608,49 @@ class Database:
             self._blocked.setdefault((guild_id, channel_id), set()).add(command)
         else:
             self._blocked.get((guild_id, channel_id), set()).discard(command)
+
+    # ----- pay limit (the rule for giving money to other members) -----
+
+    async def pay_rule(self, guild_id: int) -> dict:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT enabled, base, percent, penalty, warnings FROM pay_rules WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+        if row is None:
+            return {"enabled": False, "base": 300000, "percent": 125, "penalty": False, "warnings": 1}
+        return {"enabled": bool(row[0]), "base": row[1], "percent": row[2], "penalty": bool(row[3]),
+                "warnings": row[4]}
+
+    async def set_pay_rule(self, guild_id: int, **fields):
+        current = await self.pay_rule(guild_id)
+        current.update(fields)
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO pay_rules (guild_id, enabled, base, percent, penalty, warnings) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (guild_id, int(current["enabled"]), current["base"], current["percent"], int(current["penalty"]),
+                 current["warnings"]))
+            await self.conn.commit()
+
+    async def add_pay_warning(self, guild_id: int, user_id: int) -> int:
+        """Counts one more over-limit attempt by this sender and returns the new total."""
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT INTO pay_warnings (guild_id, user_id, count) VALUES (?, ?, 1) "
+                "ON CONFLICT(guild_id, user_id) DO UPDATE SET count = count + 1", (guild_id, user_id))
+            cur = await self.conn.execute("SELECT count FROM pay_warnings WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            total = (await cur.fetchone())[0]
+            await self.conn.commit()
+            return total
+
+    async def zero_accounts(self, guild_id: int, user_id: int):
+        """Penalty: cash and bank both go to 0."""
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            await self.conn.execute("UPDATE users SET balance=0, bank=0 WHERE guild_id=? AND user_id=?",
+                                    (guild_id, user_id))
+            await self.conn.commit()
 
     # ----- updates channel: the last build each server was told about -----
 
@@ -1241,6 +1305,12 @@ class Database:
             level = await self._pet_take_locked(guild_id, user_id, pet_id)
             await self.conn.commit()
             return level
+
+    async def pet_is_favourite(self, guild_id: int, user_id: int, pet_id: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT 1 FROM pet_favourites WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                          (guild_id, user_id, pet_id))
+            return await cur.fetchone() is not None
 
     async def pet_give(self, guild_id: int, user_id: int, pet_id: str, level: int):
         async with self.lock:

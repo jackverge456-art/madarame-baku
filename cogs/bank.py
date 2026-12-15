@@ -97,7 +97,7 @@ class Bank(commands.Cog):
     async def withdraw(self, ctx: commands.Context, amount: str):
         await self._move(ctx, amount, False)
 
-    @commands.hybrid_group(name="give", description="Give coins to another member", fallback="coins")
+    @commands.hybrid_group(name="give", aliases=["pay"], description="Give coins to another member", fallback="coins")
     @commands.guild_only()
     @app_commands.describe(amount=AMOUNT_HELP)
     async def give(self, ctx: commands.Context, user: discord.Member, amount: str):
@@ -120,6 +120,30 @@ class Bank(commands.Cog):
         value = cash if value is None else value
         if value <= 0 or value > cash:
             return await ctx.send(f"You only have {fmt(cash, g)} in cash.", ephemeral=False)
+        rule = await db.pay_rule(g)
+        if rule["enabled"]:
+            recv_cash, recv_bank = await db.accounts(g, user.id)
+            limit = rule["base"] + rule["percent"] * (recv_cash + recv_bank) // 100   # base + % of their net worth
+            if value > limit:
+                attempts = await db.add_pay_warning(g, me.id)
+                over = f"{fmt(value, g)} to {user.mention} is over their limit of **{fmt(limit, g)}**."
+                if attempts <= rule["warnings"]:
+                    left = rule["warnings"] - attempts
+                    await self.bot.audit(g, f"⚠️ {me.mention} tried to give {fmt(value, g)} to {user.mention} "
+                                            f"(limit {fmt(limit, g)}). Warning {attempts}/{rule['warnings']}.")
+                    tail = ("Going over again resets your account to 0." if rule["penalty"] and left == 0
+                            else f"{left} warning(s) left before a penalty." if rule["penalty"]
+                            else "Your payment was not sent.")
+                    return await ctx.send(f"⚠️ Warning {attempts}/{rule['warnings']}: {over} Your payment was not sent. "
+                                          f"{tail}", ephemeral=False)
+                if rule["penalty"]:
+                    await db.zero_accounts(g, me.id)
+                    await self.bot.audit(g, f"🚫 {me.mention} went over the pay limit again. Penalty: their account "
+                                            f"was reset to 0.")
+                    return await ctx.send(f"🚫 {over} You've had your warnings, so your account has been reset to 0.",
+                                          ephemeral=False)
+                await self.bot.audit(g, f"⚠️ {me.mention} went over the pay limit again (limit {fmt(limit, g)}).")
+                return await ctx.send(f"🚫 {over} Your payment was not sent.", ephemeral=False)
         cap = db.settings(g)["max_cash"]
         if cap is not None:
             theirs = await db.balance(g, user.id)
@@ -129,7 +153,6 @@ class Bank(commands.Cog):
         if not await db.transfer(g, me.id, user.id, value):
             return await ctx.send("That transfer failed, try again.", ephemeral=False)
         await ctx.send(f"{me.mention} gave {fmt(value, g)} to {user.mention}.")
-        await self.bot.audit(g, f"💸 {me.mention} gave {fmt(value, g)} to {user.mention}.")
         await self.bot.audit(g, f"💸 {me.mention} gave {fmt(value, g)} to {user.mention}.")
 
 

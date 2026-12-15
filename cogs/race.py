@@ -84,25 +84,25 @@ class AmountModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         r, uid = self.race, interaction.user.id
         if not r.open:
-            return await interaction.response.send_message("Betting is closed.", ephemeral=False)
+            return await interaction.response.send_message("Betting is closed.", ephemeral=True)
         if uid in r.bets:
-            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=False)
+            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=True)
         ok, value = await resolve_amount(r.db, r.g, uid, self.amount.value)
         if not ok:
-            return await interaction.response.send_message("Enter a bet like `500`, `2k`, `half` or `all`.", ephemeral=False)
+            return await interaction.response.send_message("Enter a bet like `500`, `2k`, `half` or `all`.", ephemeral=True)
         if value is None:
             value = await r.db.balance(r.g, uid)
             if value < 1:
-                return await interaction.response.send_message("You don't have any cash to bet.", ephemeral=False)
+                return await interaction.response.send_message("You don't have any cash to bet.", ephemeral=True)
         elif value > r.db.bet_limit(r.g, "race"):
             return await interaction.response.send_message(
-                f"The maximum bet is {r.db.bet_limit(r.g, 'race'):,}. Use `all` to bet everything.", ephemeral=False)
+                f"The maximum bet is {r.db.bet_limit(r.g, 'race'):,}. Use `all` to bet everything.", ephemeral=True)
         if not await r.db.remove(r.g, uid, value):
-            return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
+            return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
         r.bets[uid] = (self.lane, value)
         pet_id, _, level = r.lineup[self.lane]
         await interaction.response.send_message(
-            f"Bet {fmt(value, r.g)} on {pet_label(pet_id, level)}.", ephemeral=False)
+            f"Bet {fmt(value, r.g)} on {pet_label(pet_id, level)}.", ephemeral=True)
         if r.message:
             await r.message.edit(embed=r.embed())
 
@@ -135,12 +135,12 @@ class BetView(discord.ui.View):
     @discord.ui.button(label="Place bet", emoji="💰", style=discord.ButtonStyle.success)
     async def place(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id in self.bets:
-            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=False)
+            return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=True)
         # Acknowledge straight away: Discord drops the click if nothing answers within 3 seconds
         await interaction.response.defer()
         picker = discord.ui.View(timeout=60)
         picker.add_item(RunnerSelect(self))
-        await interaction.followup.send("Pick the pet you think will win:", view=picker, ephemeral=False)
+        await interaction.followup.send("Pick the pet you think will win:", view=picker, ephemeral=True)
 
 
 class Race(commands.Cog):
