@@ -287,8 +287,8 @@ GAMES.update({
               "is made for whoever is too slow."),
     "chart": dict(
         title="📊 Chart", usage="chart [players|commands]",
-        about="The last 7 days of money. Players: who gained and lost the most. Commands: which commands earn the house the "
-              "most, and which pay players the most. Data starts from the latest build and is kept for 30 days."),
+        about="A weekly report of the last 7 days of money, showing the top 3 in each category. Players: who gained and lost "
+              "the most. Commands: which commands earn the house the most, and which pay players the most. Data starts from the latest build and is kept for 30 days."),
     "gauntlet": dict(
         title="👑 PvP gauntlet", usage="gauntlet <bet>",
         about="A group of 3 or more players, one bet each. One random player is the boss. The boss's health, attack and "
