@@ -9,7 +9,7 @@ from discord.ext import commands
 from config import fmt
 from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_ENERGY, START_HEALS, START_HP,
                         resolve)
-from config import PETS, RARITIES, SHOP_ITEMS, WILD_PET_MAX_LEVEL, pet_max_level, pet_stats_at, wild_pet_stats
+from config import PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, pet_max_level, pet_stats_at, wild_pet_stats
 from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
 from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card

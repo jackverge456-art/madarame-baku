@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-import config
+
 
 NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 MAX_ALIASES = 50

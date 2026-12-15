@@ -1,10 +1,8 @@
 from favourites import ping_favourites
 """Wild pets that wander into active channels. Anyone can take the fight, and it's the usual wild pet duel."""
-import asyncio
 import logging
 import random
 import time
-from collections import deque
 
 import discord
 from discord.ext import commands
@@ -121,9 +119,11 @@ class RoamingMerchantView(discord.ui.LayoutView):
 class SpawnView(discord.ui.View):
     """A wild pet waiting in a channel. The first person to press Fight takes the duel."""
 
-    def __init__(self, cog: "Spawns", guild_id: int, channel_id: int, pet_id: str):
+    def __init__(self, cog: "Spawns", guild_id: int, channel_id: int, pet_id: str, trigger_id: int | None = None):
         super().__init__(timeout=config.SPAWN_LIFETIME_SECONDS)
         self.cog, self.g, self.channel_id, self.pet_id = cog, guild_id, channel_id, pet_id
+        self.trigger_id = trigger_id          # the member whose message brought the pet in (None for admin spawns)
+        self.created = time.monotonic()
         self.taken = False
         self.message: discord.Message | None = None
 
@@ -131,6 +131,11 @@ class SpawnView(discord.ui.View):
     async def fight(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.taken:
             return await interaction.response.send_message("Someone else got there first.", ephemeral=False)
+        left = config.SPAWN_GRACE_SECONDS - (time.monotonic() - self.created)
+        if self.trigger_id and interaction.user.id != self.trigger_id and left > 0:
+            return await interaction.response.send_message(
+                f"<@{self.trigger_id}> has first go at this pet. Anyone can fight it in {int(left) + 1}s.",
+                ephemeral=True)
         self.taken = True
         self.cog.live.discard(self.channel_id)
         self.stop()
@@ -159,47 +164,32 @@ class SpawnView(discord.ui.View):
 
 
 class Spawns(commands.Cog):
-    """Wild pets appear in channels that are chatting. Roughly once a day per active channel."""
+    """Wild pets wander into channels as people chat: each message has a small chance, and a channel gets at most
+    one natural spawn every SPAWN_COOLDOWN_SECONDS."""
 
     def __init__(self, bot):
         self.bot = bot
-        self.activity: dict[int, deque] = {}     # channel id -> times of its most recent messages
         self.live: set[int] = set()              # channels with a spawn waiting to be fought
-        self.task: asyncio.Task | None = None
-
-    async def cog_load(self):
-        self.task = asyncio.create_task(self.loop())
-
-    async def cog_unload(self):
-        if self.task:
-            self.task.cancel()
+        self.last_spawn: dict[int, float] = {}   # channel id -> when its last natural spawn was rolled
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
             return
-        q = self.activity.setdefault(message.channel.id, deque(maxlen=config.SPAWN_ACTIVE_MESSAGES))
-        q.append(time.time())
-
-    def is_active(self, q: deque) -> bool:
-        return len(q) == q.maxlen and time.time() - q[0] <= config.SPAWN_ACTIVE_WINDOW
-
-    async def loop(self):
-        await self.bot.wait_until_ready()
-        while True:
-            await asyncio.sleep(config.SPAWN_CHECK_SECONDS)
-            try:
-                for cid, q in list(self.activity.items()):
-                    if not self.is_active(q) or cid in self.live or random.random() >= config.SPAWN_CHANCE:
-                        continue
-                    channel = self.bot.get_channel(cid)
-                    if channel is not None:
-                        if random.random() < config.MERCHANT_SPAWN_SHARE:
-                            await self.spawn_merchant(channel)
-                        else:
-                            await self.spawn(channel)
-            except Exception:
-                logging.exception("Wild pet spawn check failed")
+        cid = message.channel.id
+        now = time.monotonic()
+        if cid in self.live or now - self.last_spawn.get(cid, float("-inf")) < config.SPAWN_COOLDOWN_SECONDS:
+            return
+        if random.random() >= config.SPAWN_CHANCE:
+            return
+        self.last_spawn[cid] = now
+        try:
+            if random.random() < config.MERCHANT_SPAWN_SHARE:
+                await self.spawn_merchant(message.channel)
+            else:
+                await self.spawn(message.channel, trigger=message.author)
+        except Exception:
+            logging.exception("Wild pet spawn failed")
 
     async def spawn_merchant(self, channel: discord.abc.Messageable):
         """The pet merchant wanders in with one stock for everyone. Anyone who owns a favourited pet in it is tagged."""
@@ -222,18 +212,27 @@ class Spawns(commands.Cog):
             await channel.send("\n".join(lines),
                                allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=u) for u in tagged]))
 
-    async def spawn(self, channel: discord.abc.Messageable, rarity: str | None = None) -> str | None:
-        """Post a wild pet in the channel. Returns the pet id, or None if nothing spawned."""
+    async def spawn(self, channel: discord.abc.Messageable, rarity: str | None = None,
+                    trigger: discord.abc.User | None = None) -> str | None:
+        """Post a wild pet in the channel. Returns the pet id, or None if nothing spawned.
+        trigger is the member whose message brought it in: they're tagged and get first go at it."""
         pid = roll_spawn(channel.guild.id, rarity)
         if pid is None:
             return None
         name, emoji, rarity = PETS[pid]
-        view = SpawnView(self, channel.guild.id, channel.id, pid)
+        trigger_id = trigger.id if trigger else None
+        view = SpawnView(self, channel.guild.id, channel.id, pid, trigger_id)
+        if trigger_id:
+            who = f"<@{trigger_id}>, you have **{config.SPAWN_GRACE_SECONDS}s** to fight it first. "
+        else:
+            who = ""
         try:
             view.message = await channel.send(
-                embed=card(None, "🌿 Wild pet", f"{emoji} A wild {RARITIES[rarity][1]} **{rarity} {name}** wandered into the "
-                                              f"chat! Press **Fight it!** to duel it. Win to tame it.", color=LIVE),
+                content=f"<@{trigger_id}>" if trigger_id else None,
+                embed=card(None, "🌿 Wild pet", f"{who}{emoji} A wild {RARITIES[rarity][1]} **{rarity} {name}** wandered "
+                                              f"into the chat! Press **Fight it!** to duel it. Win to tame it.", color=LIVE),
                 view=view,
+                allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=trigger_id)] if trigger_id else []),
             )
         except discord.HTTPException:
             return None

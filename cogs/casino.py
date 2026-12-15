@@ -239,7 +239,7 @@ class Casino(commands.Cog):
         hits = sum(1 for n in chosen if n in drawn)
         table = KENO_TABLES[len(chosen)]
         mult = table.get(hits, 0)
-        frames = [f"🔢 " + " ".join(f"**{n}**" if n in chosen else str(n) for n in order[:k]) for k in (7,)]
+        frames = ["🔢 " + " ".join(f"**{n}**" if n in chosen else str(n) for n in order[:k]) for k in (7,)]
         shown = " ".join(f"**{n}**" if n in drawn else str(n) for n in chosen)
         await self.settle(ctx, bet, payout(bet, mult),
                           [("Your picks", shown), ("Hits", f"{hits}/{len(chosen)}"),

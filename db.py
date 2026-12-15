@@ -889,7 +889,7 @@ class Database:
 
     async def alias_remove(self, guild_id: int, alias: str) -> bool:
         async with self.lock:
-            cur = await self.conn.execute("DELETE FROM aliases WHERE guild_id=? AND alias=?", (guild_id, alias))
+            await self.conn.execute("DELETE FROM aliases WHERE guild_id=? AND alias=?", (guild_id, alias))
             await self.conn.commit()
         return self._aliases.get(guild_id, {}).pop(alias, None) is not None
 
@@ -949,7 +949,7 @@ class Database:
 
     async def cooldown_remove(self, guild_id: int, command: str) -> bool:
         async with self.lock:
-            cur = await self.conn.execute(
+            await self.conn.execute(
                 "DELETE FROM command_cooldowns WHERE guild_id=? AND command=?", (guild_id, command))
             await self.conn.commit()
         return self._cooldowns.get(guild_id, {}).pop(command, None) is not None

@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import fmt
+
 
 WEEK = 7 * 24 * 3600
 BAR = 10            # longest bar, in characters

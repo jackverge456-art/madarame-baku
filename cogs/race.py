@@ -1,5 +1,5 @@
 import asyncio
-import random
+
 
 import discord
 from discord.ext import commands
@@ -7,7 +7,8 @@ from discord.ext import commands
 from casino_logic import payout
 from config import (MAX_BET, PETS, RACE_BET_SECONDS, RACE_LOBBY_SECONDS, RACE_WIN_PURSE_MULT, RARITIES, fmt)
 from race_logic import LANES, TRACK, fill_lineup, finishing_order, multipliers, race_frames, win_chances
-from utils import NO_FUNDS, award_pet_xp, best_pet_level, game_cooldown, parse_amount, resolve_amount
+from lobby import deny
+from utils import NO_FUNDS, award_pet_xp, best_pet_level, game_cooldown, resolve_amount
 
 DIGITS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -43,9 +44,9 @@ class LobbyView(discord.ui.View):
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in self.joined:
-            return await interaction.response.send_message("You're already in this race.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "You're already in this race.")
         if len(self.joined) >= LANES:
-            return await interaction.response.send_message("The race is full.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "The race is full.")
         best = await best_pet_level(self.db, self.g, uid)
         if best is None:
             return await interaction.response.send_message(
@@ -58,7 +59,7 @@ class LobbyView(discord.ui.View):
     @discord.ui.button(label="Start now", style=discord.ButtonStyle.primary)
     async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
-            return await interaction.response.send_message("Only the host can start the race early.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "Only the host can start the race early.")
         await interaction.response.defer()
         self.stop()
 

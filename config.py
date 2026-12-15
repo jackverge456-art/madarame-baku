@@ -206,13 +206,12 @@ PET_MAX_LEVEL = 20
 PET_REFERENCE_LEVEL = 20
 PET_LEGENDARY_EXTRA_LEVELS = 5        # Legendary pets can reach level 25, with 12.5% more than the base stats
 PET_LEVEL_STAT_STEP = 0.025           # 2.5% of the base stats per level
-# Wild pet spawns: a wild pet wanders into a channel that is chatting. Each check, an active channel has
-# SPAWN_CHANCE to spawn one, so about once a day per channel on average. SPAWN_RARE_BOOST multiplies the odds of
+# Wild pet spawns: every message sent in a channel has SPAWN_CHANCE to bring a wild pet into it. A channel can't get
+# another natural spawn until SPAWN_COOLDOWN_SECONDS after the last one. SPAWN_RARE_BOOST multiplies the odds of
 # every rarity above Common, so rarer pets come up more often than they do when exploring.
-SPAWN_CHECK_SECONDS = 600             # how often channels are checked
-SPAWN_CHANCE = 1 / 144                # 144 checks a day (10 minute checks), so about once a day
-SPAWN_ACTIVE_MESSAGES = 10            # a channel counts as active after this many messages...
-SPAWN_ACTIVE_WINDOW = 30 * 60         # ...within this many seconds
+SPAWN_CHANCE = 1 / 500                # chance per message sent in the channel
+SPAWN_COOLDOWN_SECONDS = 2 * 60 * 60  # a channel gets at most one natural spawn per this long
+SPAWN_GRACE_SECONDS = 10              # the member whose message caused a spawn gets first go at it for this long
 SPAWN_LIFETIME_SECONDS = 15 * 60      # how long a spawn waits to be fought
 SPAWN_RARE_BOOST = 2
 
@@ -276,17 +275,26 @@ PETS = {
     "goldfish": ("Goldfish", "🐟", "Common"),
     "hamster":  ("Hamster",  "🐹", "Common"),
     "frog":     ("Frog",     "🐸", "Common"),
+    "turtle":   ("Turtle",   "🐢", "Common"),
+    "duck":     ("Duck",     "🦆", "Common"),
+    "snail":    ("Snail",    "🐌", "Common"),
+    "chick":    ("Chick",    "🐥", "Common"),
     "cat":      ("Cat",      "🐱", "Uncommon"),
     "dog":      ("Dog",      "🐶", "Uncommon"),
     "rabbit":   ("Rabbit",   "🐰", "Uncommon"),
     "parrot":   ("Parrot",   "🦜", "Uncommon"),
+    "hedgehog": ("Hedgehog", "🦔", "Uncommon"),
+    "pig":      ("Pig",      "🐷", "Uncommon"),
     "fox":      ("Fox",      "🦊", "Rare"),
     "owl":      ("Owl",      "🦉", "Rare"),
     "raccoon":  ("Raccoon",  "🦝", "Rare"),
     "penguin":  ("Penguin",  "🐧", "Rare"),
+    "otter":    ("Otter",    "🦦", "Rare"),
+    "koala":    ("Koala",    "🐨", "Rare"),
     "panda":    ("Panda",    "🐼", "Epic"),
     "tiger":    ("Tiger",    "🐯", "Epic"),
     "wolf":     ("Wolf",     "🐺", "Epic"),
+    "lion":     ("Lion",     "🦁", "Epic"),
     "unicorn":  ("Unicorn",  "🦄", "Legendary"),
     "dragon":   ("Dragon",   "🐉", "Legendary"),
     "phoenix":  ("Phoenix",  "🦅", "Legendary"),
@@ -370,6 +378,8 @@ PET_BONUS = {
     "Exotic":    (0.30, 1.80),   # 20% above Legendary
 }
 PET_BONUS_MAX_COPIES = 5   # duplicates of one pet each roll, up to this many
+# Exploration and adventure pay more if you own a pet: the best pet you own (by rarity) adds this share to the pay.
+PET_PAY_BOOST = {"Common": 0.15, "Uncommon": 0.19, "Rare": 0.22, "Epic": 0.26, "Legendary": 0.30, "Exotic": 0.30}
 
 # Typed shortcuts for multi word commands (prefix only), e.g. ",hl 100" runs ",higher lower 100"
 SHORTCUTS = {

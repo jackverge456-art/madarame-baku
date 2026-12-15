@@ -5,6 +5,7 @@ import functools
 import inspect
 import logging
 import random
+import time
 
 import discord
 
@@ -13,6 +14,28 @@ from activegames import MULTI, track, untrack
 from cooldowns import retry_text
 from replay import remember
 from config import fmt
+
+DENY_COOLDOWN = 10          # seconds a member must wait between "you can't do that" replies
+_denied_at: dict[int, float] = {}
+
+
+async def deny(interaction: discord.Interaction, text: str | None = None, view=None):
+    """A private "can't do that" reply. After one, the member has to wait DENY_COOLDOWN seconds before the next."""
+    now = time.monotonic()
+    uid = interaction.user.id
+    last = _denied_at.get(uid)
+    if last is not None and now - last < DENY_COOLDOWN:
+        wait = int(DENY_COOLDOWN - (now - last)) + 1
+        return await interaction.response.send_message(f"Slow down. You can try again in {wait}s.", ephemeral=True)
+    if len(_denied_at) > 5000:
+        _denied_at.clear()
+    _denied_at[uid] = now
+    kwargs = {}
+    if text is not None:
+        kwargs["content"] = text
+    if view is not None:
+        kwargs["view"] = view
+    return await interaction.response.send_message(ephemeral=True, **kwargs)
 from gamefmt import INFO, LIVE, LOSS, card
 from reminders import cooldown_card
 
@@ -72,25 +95,23 @@ class GameLobby(discord.ui.View):
     async def host_only(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.host.id:
             return True
-        await interaction.response.send_message("Only the host can start the game.", ephemeral=False, delete_after=5)
+        await deny(interaction, "Only the host can start the game.")
         return False
 
     @discord.ui.button(label="Join", style=discord.ButtonStyle.success)
     async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         user, bot, g = interaction.user, self.ctx.bot, self.ctx.guild.id
         if any(p.id == user.id for p in self.players):
-            return await interaction.response.send_message("You're already in.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "You're already in.")
         if len(self.players) >= config.GAME_LOBBY_MAX:
-            return await interaction.response.send_message("This game is full.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "This game is full.")
         if self.bet is not None and await bot.db.balance(g, user.id) < self.bet:
-            return await interaction.response.send_message(
-                f"You need {fmt(self.bet, g)} in cash to join.", ephemeral=False, delete_after=5)
+            return await deny(interaction, f"You need {fmt(self.bet, g)} in cash to join.")
         wait = bot.cooldowns.take(g, user.id, self.ctx.command)
         if wait:
             text = f"You can play `{self.ctx.command.qualified_name}` again in **{retry_text(wait)}**."
-            return await interaction.response.send_message(
-                view=cooldown_card(bot, g, interaction.channel_id, user.id, self.ctx.command.qualified_name, wait, text),
-                ephemeral=False, delete_after=5)
+            return await deny(interaction, view=cooldown_card(bot, g, interaction.channel_id, user.id,
+                                                              self.ctx.command.qualified_name, wait, text))
         self.players.append(user)
         track(self.ctx.guild.id, user.id, self)
         await self.update(interaction)
@@ -98,7 +119,7 @@ class GameLobby(discord.ui.View):
     @discord.ui.button(label="Leave", style=discord.ButtonStyle.secondary)
     async def leave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id == self.host.id or not any(p.id == interaction.user.id for p in self.players):
-            return await interaction.response.send_message("You can't leave this one.", ephemeral=False, delete_after=5)
+            return await deny(interaction, "You can't leave this one.")
         self.players = [p for p in self.players if p.id != interaction.user.id]
         untrack(self.ctx.guild.id, interaction.user.id, self)
         self.ctx.bot.cooldowns.give_back(self.ctx.guild.id, interaction.user.id, self.ctx.command)

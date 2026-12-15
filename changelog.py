@@ -1,9 +1,36 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 80
+BUILD = 88
 
 CHANGELOG = {
+    88: [
+        "Exploration and adventure pay more if you own a pet: your best pet adds 15% (Common) up to 30% (Legendary and Exotic) to the pay.",
+        "Info and tutorial text updated: pet bonus and pet spawn details, pet limit, trade rules, and removed commands that don't exist.",
+    ],
+    87: [
+        "Fixed `gauntlet` showing an object address instead of its message when there aren't enough players who can pay.",
+        "Can't-join and can't-start replies in game lobbies, races and the gauntlet are private. After one, you wait 10 seconds before the next.",
+    ],
+    86: [
+        "Rarity odds are back to the original rates. Finds roll the rarity first, then a pet from that rarity.",
+    ],
+    85: [
+        "Eight new pets: Turtle, Duck, Snail and Chick (Common), Hedgehog and Pig (Uncommon), Otter and Koala (Rare), Lion (Epic).",
+        "Rarity odds are unchanged. A find rolls the rarity first, then picks a pet from that rarity, so each new pet shares its rarity's chance.",
+    ],
+    84: [
+        "Natural wild pet spawns tag the member whose message brought the pet in. They get 10 seconds to fight it before anyone else can.",
+    ],
+    83: [
+        "Wild pets spawn naturally from chat: every message has a 1 in 500 chance to bring one into the channel, and each channel gets at most one every 2 hours.",
+    ],
+    82: [
+        "`referee help` lists its sections from the fewest words to the most.",
+    ],
+    81: [
+        "Code cleanup: unused imports and variables removed. No change to how the bot plays.",
+    ],
     80: [
         "Income channels: a channel blocked with `incomechannel` now allows income commands after 30 seconds with no chat in it. Commands, bots and Bakus don't count as chat.",
     ],

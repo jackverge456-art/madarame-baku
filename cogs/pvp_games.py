@@ -311,7 +311,7 @@ class NimView(discord.ui.View):
         self.take3.disabled = self.sticks < 3
 
     def embed(self, line: str) -> discord.Embed:
-        sticks = "🪵 " * self.sticks if self.sticks else "none"
+
         return card(None, self.game, line, [("Sticks left", str(self.sticks)), ("Turn", self.turn.display_name)],
                     f"Pot {fmt(self.bet * 2, self.guild_id)} • last stick loses", LIVE)
 

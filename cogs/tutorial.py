@@ -4,10 +4,15 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import config
 from game_info import CATEGORIES, GAMES
 
 PANEL_TEXT = ("Pick a topic below to learn how things work. Only you can see your answer.\n"
               "Games have a full explanation with examples under **Games: how to play**.")
+
+
+_PET_LOW = f"{min(config.PET_PAY_BOOST.values()):.0%}"
+_PET_HIGH = f"{max(config.PET_PAY_BOOST.values()):.0%}"
 
 
 def _page(title: str, body: str, color=discord.Color.blurple()) -> discord.Embed:
@@ -33,29 +38,34 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         f"• `{p}collect`: role income, paid for each role you have that's off cooldown.\n"
         f"• `{p}crime` and `{p}slut`: risky earners. You can win a lot or lose some coins.\n"
         f"• `{p}dig`, `{p}fish`, `{p}hunt`: earn by going out. `{p}hunt` is the riskiest.\n"
-        f"• `{p}exploration` and `{p}adventure`: go out to find pets. See **Pets**.\n"
+        f"• `{p}exploration` and `{p}adventure`: go out for coins. Your best pet adds to their pay. Exploring can find pets.\n"
         f"• `{p}train <pet>`: train a pet for coins. Rarer pets earn more.\n"
-        f"• `{p}rob @member`: take some of someone's cash. Their bank is safe.\n\n"
-        "Income commands wait while the general chat is busy, so give the chat a moment after someone talks.\n"
+        f"• `{p}rob @member`: take some of someone's cash. Their bank is safe.\n"
+        f"• `{p}chatmoney`: members earn a little for chatting, once per cooldown. Admins set it with `{p}chatmoney set`.\n\n"
+        "Income commands in the general chat wait until it has been quiet. In a channel an admin has blocked for income, "
+        "they open after 30 seconds with no chat.\n"
         f"`{p}info <command>` shows the cooldown and what each command pays.")
 
     pets = (
-        "Pets are found while exploring and can be raised.\n"
-        "• `/pets` lists your pets. `{p}petdex` shows every pet, and which ones you have.\n"
+        "Pets are found while exploring, from wild pets that wander into busy chat, and from the pet merchant.\n"
+        f"• `{p}pets` lists your pets. `{p}petdex` shows every pet, and which ones you have.\n"
+        f"• Exploring can find a wild pet. Beat it in a duel to tame it. Wild pets in chat are fought the same way, and the member whose message brought one in gets the first 10 seconds.\n"
         "• A pet levels up with XP from races, duels and training. Higher levels are stronger.\n"
-        f"• Rarity matters: Common → Uncommon → Rare → Epic → Legendary → Exotic. Exotic pets can't be found, only bought in the exclusive market.\n"
+        "• Rarity matters: Common → Uncommon → Rare → Epic → Legendary → Exotic. Exotic pets can't be found, only bought in the exclusive market.\n"
+        f"• Your best pet adds {_PET_LOW} to {_PET_HIGH} to exploration and adventure pay, by its rarity.\n"
         f"• `{p}pet favourite <pet>`: protects a pet. Favourites can't be sold, traded or given away.\n"
         f"• `{p}pet give @member <pet>`: offers a pet to a member. It only leaves you when they accept.\n"
         f"• `{p}pet sell <pet>`: sells to the merchant for part of its price.\n"
         f"• `{p}pet xp` shows how XP works on this server. `{p}pet duel` and `{p}race` put pets to use.\n"
-        f"• Pets need room: `{p}pet slots` shows how many you can hold. A Pet Pouch adds more.").replace("{p}", p)
+        f"• You can hold {config.PET_LIMIT} pets at once (duplicates count). A Pet Pouch from the shop holds 2 more.\n"
+    )
 
     market = (
         f"• **Pet merchant:** `{p}pet merchant` shows pets for sale. Offers change over time.\n"
         f"• **Player market:** `{p}market sell <pet> <price>` lists a pet at your price. `{p}market list` shows the listings.\n"
         f"• `{p}market buy <number>` buys one. `{p}market cancel <number>` takes your listing back.\n"
         "• **Exclusive market:** rotates on a timer in its own channel. Press **Buy** for a dropdown of everything for sale.\n"
-        f"• **Trading:** `{p}trade @member <your pet> for <their pet or coins>`. They have a short time to accept.\n"
+        f"• **Trading:** `{p}trade @member <your pet> for <their pet of the same rarity, or coins>`. They have a short time to accept.\n"
         f"• **Wishlist:** `{p}wish <pet>` gets you tagged when that pet goes on sale. `{p}wishlist` shows your list.")
 
     shop = (
@@ -69,7 +79,7 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
     bank = (
         f"• `{p}deposit <amount>` and `{p}withdraw <amount>` move coins between cash and bank.\n"
         "• Cash can be robbed. The bank can't be.\n"
-        f"• `{p}give @member <amount>` (or `{p}pay`) sends cash to a member. Amounts can be `500`, `2k`, `1.5m`, `half` or `all`.\n"
+        f"• `{p}give @member <amount>` sends cash to a member. Amounts can be `500`, `2k`, `1.5m`, `half` or `all`.\n"
         "• Admins can limit how much one payment can send. If it's on, going over the limit gets you a warning first.\n"
         f"• `{p}money` shows your cash, bank and net worth. `{p}leaderboard` ranks members. `{p}rate` shows the base rate.")
 
@@ -128,6 +138,7 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         "Admins can control the channels:\n"
         f"• `{p}lock` stops every command in a channel. `{p}unlock` opens it again.\n"
         f"• `{p}block #channel <command>` stops one command in one channel. `{p}blocked` lists them.\n"
+        f"• `{p}incomechannel #channel` blocks income commands in a channel. It opens after 30 seconds with no chat.\n"
         "• The general chat has a cooldown: income commands wait until the chat has been quiet.\n"
         f"• Staff and admin commands are in `{p}referee help`.")
 

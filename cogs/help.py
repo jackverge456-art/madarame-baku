@@ -122,7 +122,10 @@ class Help(commands.Cog):
                  "Use the prefix or `/`, e.g. `,Add money role @Members 500`.")
         # 1. split every section into small text blocks (under about 1500 characters each)
         blocks: list[str] = []
-        for section in sorted(by_section, key=lambda s: (len(by_section[s]), s)):
+        # sections run from the fewest words to the most (words counted over the lines shown), ties by name
+        def words(section: str) -> int:
+            return sum(len(line.split()) for line in by_section[section])
+        for section in sorted(by_section, key=lambda s: (words(s), s)):
             header, current = f"**{section}**\n", []
             for line in by_section[section]:
                 candidate = header + "\n".join(current + [line])

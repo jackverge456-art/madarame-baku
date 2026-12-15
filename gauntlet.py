@@ -338,7 +338,7 @@ async def run_gauntlet(bot, ctx, bet: int, players: list[discord.Member]):
             await db.add(g, p.id, bet)
         for p in players:
             bot.cooldowns.give_back(g, p.id, ctx.command)
-        return await ctx.send(card(ctx.author, "👑 Gauntlet",
+        return await ctx.send(embed=card(ctx.author, "👑 Gauntlet",
                                    f"❌ Not enough players could pay (need {MIN_PLAYERS}). Stakes returned.", color=LIVE))
     players = paid
     pool = bet * len(players)

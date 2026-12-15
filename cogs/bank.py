@@ -6,8 +6,8 @@ import banmatch
 from discord import app_commands
 from discord.ext import commands
 
-from config import MAX_BET, fmt
-from utils import group_help, parse_amount, resolve_amount
+from config import fmt
+from utils import group_help, resolve_amount
 
 AMOUNT_HELP = "A number (1000, 2k, 1.5m, 5e6), 'half' or 'all'"
 BAD_AMOUNT = "Enter a positive amount like `500`, `2k`, `half` or `all`."

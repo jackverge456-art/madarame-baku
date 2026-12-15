@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import EXOTIC_ITEMS, PETS, SHOP_ITEMS, fmt, pets_for, symbol
+from config import EXOTIC_ITEMS, SHOP_ITEMS, fmt, pets_for, symbol
 from utils import group_help, parse_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -141,7 +141,7 @@ class Shop(commands.Cog):
             await market.refresh(guild_id)
 
     async def entries(self, guild: discord.Guild) -> list[dict]:
-        base = self.bot.db.settings(guild.id)["base_rate"]
+
         out = [{"key": f"item:{i}", "emoji": v[1], "name": v[0], "desc": v[5], "price": self.price_of(guild.id, i),
                 "cat": SHOP_CATEGORY.get(v[2], "other")} for i, v in SHOP_ITEMS.items() if i not in EXOTIC_ITEMS]
         for role_id, price in await self.bot.db.shop_items(guild.id):

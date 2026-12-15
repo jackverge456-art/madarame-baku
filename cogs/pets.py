@@ -1,5 +1,5 @@
 from reminders import remind_card
-from favourites import ping_favourites
+
 import config
 from config import pet_sell_value
 import activity
@@ -18,7 +18,7 @@ from config import (is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_ra
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
 from utils import buy_retry_wait, mark_buy_try
-from utils import Bet, best_pet, game_cooldown, group_help, parse_amount
+from utils import Bet, best_pet, game_cooldown, parse_amount, pet_pay_boost
 
 CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
 
@@ -460,14 +460,16 @@ class Pets(commands.Cog):
     async def adventure(self, ctx: commands.Context):
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         base = db.settings(g)["base_rate"]
-        pay = round(random.randint(*work_range(base)) * ADVENTURE_PAY_MULT)
+        pet_boost, boost_rarity = pet_pay_boost(await db.pet_collection(g, uid))
+        pay = round(random.randint(*work_range(base)) * ADVENTURE_PAY_MULT * (1 + pet_boost))
         left = await db.claim(g, uid, "last_adventure", self.bot.cooldowns.seconds(g, "adventure"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're still recovering from your last adventure. Try again in "
                                   f"**{human_time(left)}**.", left), ephemeral=False)
         place = random.choice(["a dark forest", "an abandoned mine", "a sunken ship", "a mountain pass",
                                "a hidden cave", "a ruined castle"])
-        await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!")
+        extra = f"\n🐾 Your {boost_rarity} pet adds {pet_boost:.0%} to your pay." if boost_rarity else ""
+        await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!{extra}")
 
     @pet.command(name="add", description="Admin: create a custom pet and place it in a rarity")
     @commands.guild_only()
@@ -581,7 +583,6 @@ class Pets(commands.Cog):
         pool = {p: v for p, v in pets_for(g).items() if v[2] != "Exotic" or p in unlocked}
         owned = await self.bot.db.pet_collection(g, ctx.author.id)
         tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
-        total_weight = sum(RARITIES[r][0] for r in tiers)
         embed = discord.Embed(title="📖 Petdex", color=discord.Color.gold(), description="Pets are found at random when you explore. ✅ = you have it.")
         for rarity in tiers:
             lines = [f"{'✅' if pid in owned else '▫️'} {emoji} {name}"
@@ -589,7 +590,7 @@ class Pets(commands.Cog):
             if RARITIES[rarity][0] == 0:   # Exotic: only from the exclusive market, never a find
                 label = f"{RARITIES[rarity][1]} {rarity} (exclusive market only)"
             else:
-                share = RARITIES[rarity][0] / total_weight * 100
+
                 label = f"{RARITIES[rarity][1]} {rarity}"
             embed.add_field(name=label,
                             value="\n".join(lines), inline=False)

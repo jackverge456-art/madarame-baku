@@ -3,7 +3,7 @@ x = what you get back per coin bet (your bet included), so 2x doubles it."""
 from collections import Counter
 
 import config
-from config import daily_amount, work_range
+
 from casino_logic import (CRASH_CAP, GUESS_MAX, GUESS_MAX_WIDTH, KENO_DRAWN, KENO_MAX_PICKS, KENO_POOL, KENO_TABLES, PAIR_PLUS_RETURN,
                           PLINKO_ROWS, PLINKO_TABLES, POKER_HANDS, SCRATCH_PRIZES, SICBO_TOTALS, TCP_NAMES, WHEEL,
                           mines_multiplier, poker_dice_multiplier, red_dog_odds)
@@ -50,6 +50,9 @@ def _hours(seconds: int) -> str:
     h = seconds / 3600
     return f"{h:g} hour{'s' if h != 1 else ''}"
 
+
+_PET_PAY_LOW = f"{min(config.PET_PAY_BOOST.values()):.0%}"
+_PET_PAY_HIGH = f"{max(config.PET_PAY_BOOST.values()):.0%}"
 
 def _rarity_total(only=None) -> int:
     return sum(w for r, (w, _) in config.RARITIES.items() if only is None or r in only)
@@ -214,18 +217,20 @@ GAMES = {
     "exploration": dict(
         title="🧭 Exploration", usage="exploration",
         about=f"Explore the area for coins, with the same pay and cooldown as work. Each exploration has a "
-              f"a chance to run into a wild pet. You must fight it and win to catch it: "
+              f"chance to run into a wild pet. You must fight it and win to catch it: "
               f"you fight with your own weapon and armour, and the wild pet is tougher "
               f"than a pet of the same rarity at its max level. If you tame it, it starts at a random "
               f"level from 1 to {config.WILD_PET_MAX_LEVEL}. If you lose or draw, it gets away. You pick a move each round like a "
               f"duel (60s per round, or it gets away). If your pets are full, it wanders off before the fight. "
               f"Rarer pets are less likely to show up. A Mythic Lure makes Epic and Legendary pets more likely, "
               f"and it wears out with each exploration.",
-        payouts=f"Pay: the same as work. Cooldown: {_hours(config.WORK_COOLDOWN)}.\nWild pet odds: rarer pets show up less often."),
+        payouts=f"Pay: the same as work, plus a pet bonus: your best pet adds {_PET_PAY_LOW} to {_PET_PAY_HIGH} to the pay, by its rarity. "
+                f"Cooldown: {_hours(config.WORK_COOLDOWN)}.\nWild pet odds: rarer pets show up less often."),
     "adventure": dict(
         title="🗺️ Adventure", usage="adventure",
         about="Go on an adventure for coins. You don't need a pet. It pays more than work but takes longer.",
-        payouts=f"More than work, with a longer cooldown: {_hours(config.ADVENTURE_COOLDOWN)}."),
+        payouts=f"More than work, with a longer cooldown: {_hours(config.ADVENTURE_COOLDOWN)}. Your best pet adds "
+                f"{_PET_PAY_LOW} to {_PET_PAY_HIGH} to the pay, by its rarity."),
     "slut": dict(
         title="💸 Slut", usage="slut",
         about="A quick hustle. Safer than crime, but it pays less on average.",
@@ -241,21 +246,21 @@ GAMES = {
     "pets": dict(
         title="🐾 Pets", usage="pets [member]",
         about="Shows the pets you own (or someone else's) grouped by rarity, with each pet's level. Each pet you own can "
-              f"pay a cash bonus on work, daily and crime. You can hold {config.PET_LIMIT} pets at once (duplicates count). "
+              f"pay a cash bonus on work, daily, exploration, crime and slut. You can hold {config.PET_LIMIT} pets at once (duplicates count). "
               "A Pet Pouch from the shop adds 2 slots.",
-        payouts="Each pet you own can pay a bonus on work, daily and crime. Rarer pets pay more."),
+        payouts="Each pet you own can pay a bonus on work, daily, exploration, crime and slut. Rarer pets pay more."),
     "petdex": dict(
         title="📖 Petdex", usage="petdex",
         about="Lists every pet that can be found, grouped by rarity, and shows which ones you have. Pets are found "
-              "while exploring."),
+              "while exploring, and wild pets sometimes wander into busy chat."),
     "pet xp": dict(
         title="⭐ Pet levels", usage="pet xp",
-        about=f"Pets level up from 1 to {config.PET_MAX_LEVEL} (Legendary pets to {config.pet_max_level('Legendary')}). "
+        about=f"Pets level up from 1 to {config.PET_MAX_LEVEL} (Legendary pets to {config.pet_max_level('Legendary')}, Exotic to {config.pet_max_level('Exotic')}). "
               f"Each level makes a pet stronger in pet duels and "
               f"races, so a low level pet is much weaker. A pet earns XP when it takes part in a "
               f"pet duel or a race (double for a win), at most once per cooldown. Admins change the XP rates and "
               f"requirements with `pet xpset`.",
-        payouts=f"Each pet earns XP at a set rate. Admins can change it with `pet xpset`. `pet xp` shows this server's values."),
+        payouts="Each pet earns XP at a set rate. Admins can change it with `pet xpset`. `pet xp` shows this server's values."),
     "pet merchant": dict(
         title="🐾 Pet merchant", usage="pet merchant",
         about=f"A traveling merchant offers {config.MERCHANT_OFFERS} random Rare, Epic or Legendary pets. Each pet "
@@ -392,7 +397,7 @@ GAMES.update({
               "and every repair makes the next one more likely to fail."),
     "pet sell": dict(
         title="💸 Sell a pet", usage="pet sell <pet>",
-        about=f"Sell one of your pets to the merchant for part of its price. Favourites and Exotic pets can't be sold."),
+        about="Sell one of your pets to the merchant for part of its price. Favourites and Exotic pets can't be sold."),
     "pet favourite": dict(
         title="⭐ Favourite", usage="pet favourite <pet>",
         about="Favourite a pet you own. It can't be swapped out when you tame a rarer one, and you are pinged when it appears."),

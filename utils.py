@@ -4,12 +4,12 @@ import random
 import re
 import time
 
-import discord
+
 from discord.ext import commands
 
 import config
 from config import RACE_POWER, pet_level_mult, pet_max_level
-from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_BONUS_MAX_COPIES, EXPLORE_PET_CHANCE, PETS,
+from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_BONUS_MAX_COPIES, PET_PAY_BOOST, EXPLORE_PET_CHANCE, PETS,
                     RARITIES, SHOP_ITEMS, pets_for)
 
 Amount = commands.Range[int, 1, 10**12]
@@ -56,6 +56,21 @@ def roll_pet(guild_id: int, lure: bool = False) -> str | None:
     weights = [RARITIES[r][0] * (boost if r in LURE_RARITIES else 1) for r in tiers]
     tier = random.choices(tiers, weights=weights)[0]
     return random.choice([pid for pid, p in pool.items() if p[2] == tier])
+
+
+def pet_pay_boost(owned: dict[str, int]) -> tuple[float, str | None]:
+    """(share added to exploration and adventure pay, rarity of the pet it comes from). Uses your best pet.
+    (0.0, None) if you own no pets."""
+    order = list(RARITIES)
+    best = None
+    for pid, n in owned.items():
+        if n and pid in PETS:
+            r = PETS[pid][2]
+            if best is None or order.index(r) > order.index(best):
+                best = r
+    if best is None:
+        return 0.0, None
+    return PET_PAY_BOOST[best], best
 
 
 def roll_pet_bonuses(owned: dict[str, int], base: int) -> list[tuple[str, int]]:

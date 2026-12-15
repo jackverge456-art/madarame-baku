@@ -101,7 +101,7 @@ class BanMatch(commands.Cog):
         e = discord.Embed(title="⚔️ BAN match", color=discord.Color.orange())
         e.description = (f"Time left: **{left / 3600:.1f}h** • Win item: {SHOP_ITEMS[st['item']][1]} "
                          f"**{SHOP_ITEMS[st['item']][0]}** • Prize: {fmt(st['prize'], g)}")
-        today = BM.today()
+
         for team in (*BM.TEAMS, BM.OUTLAWS):
             ids = [uid for uid, m in members.items() if m["team"] == team]
             leader = next((uid for uid in ids if members[uid]["role"] == "leader"), None)
