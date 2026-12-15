@@ -894,14 +894,14 @@ class Database:
 
     # ----- shop price overrides (set with /shop price) -----
 
-    def item_price_overrides(self, guild_id: int) -> dict[str, int]:
-        return self._item_prices.get(guild_id, {})
-
-    def shop_price(self, guild_id: int, item_id: str) -> int:
+    def item_shop_price(self, guild_id: int, item_id: str) -> int:
         """What a shop item costs on this server: the admin's /shop price if set, else the default from the base rate.
         Everything that charges for or quotes a shop item (shop, market, repairs) goes through here."""
         override = self._item_prices.get(guild_id, {}).get(item_id)
         return override if override else config.item_price(item_id, self.settings(guild_id)["base_rate"])
+
+    def item_price_overrides(self, guild_id: int) -> dict[str, int]:
+        return self._item_prices.get(guild_id, {})
 
     async def item_price_set(self, guild_id: int, item_id: str, price: int):
         async with self.lock:

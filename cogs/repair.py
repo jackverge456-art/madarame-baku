@@ -29,7 +29,7 @@ class Repair(commands.Cog):
         uses = min(await db.item_wear_uses(g, me.id, iid), hi)
         if uses == 0:
             return await ctx.send(f"Your **{SHOP_ITEMS[iid][0]}** is already in perfect condition.", ephemeral=True)
-        full = db.shop_price(g, iid)
+        full = db.item_shop_price(g, iid)
         cost = max(1, round(full * REPAIR_COST_SHARE * uses / hi))
         if not await db.remove(g, me.id, cost):
             return await ctx.send(f"Repairing it costs **{fmt(cost, g)}** and you don't have enough.", ephemeral=True)
