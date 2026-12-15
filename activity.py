@@ -12,6 +12,8 @@ from contextvars import ContextVar
 
 import discord
 
+import ledger
+
 
 KINDS = ("transactions", "staff", "other")
 COLOURS = {"transactions": discord.Color.green(), "staff": discord.Color.orange(), "other": discord.Color.blurple()}
@@ -69,6 +71,7 @@ def _active(guild_id: int) -> _Run | None:
 
 def record(guild_id: int, user_id: int, delta: int, account: str):
     """A balance changed by delta (cash, bank or debt). Called from the database layer."""
+    ledger.note(guild_id, user_id, delta, account)
     if _bot is None or not delta:
         return
     run = _active(guild_id)

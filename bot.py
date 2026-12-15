@@ -27,6 +27,7 @@ _converter.CONVERTER_MAPPING[discord.Member] = MemberOrIdConverter
 from dotenv import load_dotenv
 
 import activity
+import ledger
 import config
 import reminders
 from cogs.eternal import resume_eternal
@@ -41,9 +42,11 @@ load_dotenv()
 SOLO_HINT = re.compile(r"\s*\[solo=False\]")   # the internal solo flag isn't shown in usage text
 logging.basicConfig(level=logging.INFO)
 
+ledger.install()   # tag views with the command that made them, so game payouts are tagged too
+
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart",
 )
 
 
@@ -94,6 +97,7 @@ class CurrencyBot(commands.Bot):
         logging.info("Data folder: %s (database: %s)", data_dir() or "bot folder (not persistent)", db_path)
         self.db = Database(db_path)
         activity.setup(self)
+        ledger.setup(self.db)
         self.cooldowns = Cooldowns(self)
         self.solo_ids: set[int] = set()   # typed messages that asked for a solo game
         self.general_chat_channel_id = 1574906532074881105
@@ -298,6 +302,7 @@ class CurrencyBot(commands.Bot):
             pass
 
     async def _activity_before(self, ctx: commands.Context):
+        ledger.SOURCE.set(ctx.command.qualified_name if ctx.command else "")
         await self.cooldowns.before_invoke(ctx)
         if ctx.guild is None or ctx.command is None:
             return

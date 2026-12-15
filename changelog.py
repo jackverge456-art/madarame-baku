@@ -1,9 +1,12 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 69
+BUILD = 70
 
 CHANGELOG = {
+    70: [
+        "New `chart` command: the last 7 days of money, showing who gained and lost the most, and which commands are the most profitable for the house and for players.",
+    ],
     69: [
         "Animations added to the player-vs-player games: dice duel, card duel, odd or even, closest, nim, rock paper scissors, duels and pet duels. Gauntlet rounds pause to show they're resolving.",
     ],

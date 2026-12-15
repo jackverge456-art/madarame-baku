@@ -285,6 +285,10 @@ GAMES.update({
         about="Challenge a member. Once they accept, you each secretly pick odd or even. Then 2d6 is rolled, and whoever's "
               "pick matches the total wins the pot. If you both pick the same, the bets are returned. After 30s a random pick "
               "is made for whoever is too slow."),
+    "chart": dict(
+        title="📊 Chart", usage="chart [players|commands]",
+        about="The last 7 days of money. Players: who gained and lost the most. Commands: which commands earn the house the "
+              "most, and which pay players the most. Data starts from the latest build and is kept for 30 days."),
     "gauntlet": dict(
         title="👑 PvP gauntlet", usage="gauntlet <bet>",
         about="A group of 3 or more players, one bet each. One random player is the boss. The boss's health, attack and "
@@ -416,7 +420,7 @@ CATEGORIES = {
     "Shop": ["shop", "buy", "item info", "repair"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
-    "Other": ["roll"],
+    "Other": ["roll", "chart"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],

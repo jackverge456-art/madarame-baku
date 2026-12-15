@@ -211,6 +211,20 @@ SCHEMA = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS ledger (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        source   TEXT    NOT NULL,
+        account  TEXT    NOT NULL,
+        delta    INTEGER NOT NULL,
+        ts       REAL    NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ledger_guild_ts ON ledger (guild_id, ts)
+    """,
+    """
     CREATE TABLE IF NOT EXISTS update_state (
         guild_id INTEGER PRIMARY KEY,
         build    INTEGER NOT NULL
@@ -277,6 +291,8 @@ SETTING_KEYS = ("currency", "start_balance", "max_cash", "max_bank", "audit_chan
                 "chat_amount", "chat_cooldown", "rob_immune_role")
 NO_CAP = 2**62
 # Tables holding what admins set up with commands. Saved every hour by the autosave cog.
+LEDGER_DAYS = 30        # how long money changes are kept for the chart command
+
 SNAPSHOT_TABLES = ("guild_settings", "pay_rules", "pay_warnings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
                    "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets",
                    "locked_channels", "blocked_commands")
@@ -648,9 +664,34 @@ class Database:
         """Penalty: cash and bank both go to 0."""
         async with self.lock:
             await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute("SELECT balance, bank FROM users WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            cash, bank = await cur.fetchone()
             await self.conn.execute("UPDATE users SET balance=0, bank=0 WHERE guild_id=? AND user_id=?",
                                     (guild_id, user_id))
+            for account, amount in (("cash", cash), ("bank", bank)):
+                if amount:
+                    await self._ledger_locked(guild_id, user_id, "pay penalty", account, -amount)
             await self.conn.commit()
+
+    async def _ledger_locked(self, guild_id: int, user_id: int, source: str, account: str, delta: int):
+        await self.conn.execute(
+            "INSERT INTO ledger (guild_id, user_id, source, account, delta, ts) VALUES (?, ?, ?, ?, ?, ?)",
+            (guild_id, user_id, source, account, delta, time.time()))
+
+    async def ledger_add(self, guild_id: int, user_id: int, source: str, account: str, delta: int):
+        async with self.lock:
+            await self._ledger_locked(guild_id, user_id, source, account, delta)
+            if random.random() < 0.01:      # now and then, drop entries older than the retention window
+                await self.conn.execute("DELETE FROM ledger WHERE ts < ?", (time.time() - LEDGER_DAYS * 86400,))
+            await self.conn.commit()
+
+    async def ledger_rows(self, guild_id: int, since: float) -> list[tuple[int, str, int]]:
+        """(user id, command, change) for every cash and bank change since the given time."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT user_id, source, delta FROM ledger WHERE guild_id=? AND ts>=?", (guild_id, since))
+            return await cur.fetchall()
 
     # ----- updates channel: the last build each server was told about -----
 
