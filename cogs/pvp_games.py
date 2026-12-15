@@ -502,6 +502,16 @@ class ClosestChallengeView(ChallengeView):
 # ---------------------------------------------------------------- cog
 
 class PvPGames(commands.Cog):
+    @commands.command(name="resend")       # prefix only: Discord caps slash commands at 100, and that cap is full
+    @commands.guild_only()
+    async def resend(self, ctx: commands.Context):
+        from activegames import resend_for
+        count = await resend_for(self.bot, ctx.guild.id, ctx.author.id)
+        if count:
+            await ctx.send(f"Re-posted {count} game message(s).", ephemeral=True)
+        else:
+            await ctx.send("You don't have an unfinished game.", ephemeral=True)
+
     def __init__(self, bot):
         self.bot = bot
 

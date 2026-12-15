@@ -1,9 +1,12 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 77
+BUILD = 78
 
 CHANGELOG = {
+    78: [
+        "New `resend` command (type `,resend`) re-posts your unfinished game messages, including gauntlets, with working buttons.",
+    ],
     77: [
         "New `incomechannel` admin command blocks income commands (work, daily, fish, dig, hunt, crime, slut, adventure, collect, exploration, rob) in a channel. Run it again on the same channel to unblock it.",
         "New `incomemessage` admin command sets the private message a member gets when they use an income command in a blocked channel. Use {command} and {channel} in the text, or `reset` to go back to the default.",

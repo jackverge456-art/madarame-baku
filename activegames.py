@@ -2,6 +2,8 @@
 import contextvars
 import logging
 
+import discord
+
 SOLO_SECONDS = 60    # a solo player has this long to make a move, then the game is aborted and the bet is lost
 MULTI_SECONDS = 30   # in a multiplayer round a random move is played for whoever is too slow
 
@@ -32,6 +34,28 @@ async def quit_member(guild_id: int, user_id: int, reason: str) -> int:
                 count += 1
         except Exception:
             logging.exception("Could not abort %s for %s", view, user_id)
+    return count
+
+
+async def resend_for(bot, guild_id: int, user_id: int) -> int:
+    """Post each unfinished game of this member again, as a new message with the same buttons. The old message is
+    removed. Returns how many were re-posted."""
+    count = 0
+    for view in list(ACTIVE.get((guild_id, user_id), [])):
+        old = getattr(view, "message", None)
+        if old is None or getattr(view, "done", False):
+            continue
+        try:
+            new = await old.channel.send(content=old.content, embeds=old.embeds, view=view)
+            bot.add_view(view, message_id=new.id)       # keep the buttons working on the new message
+            view.message = new
+            count += 1
+            try:
+                await old.delete()
+            except discord.HTTPException:
+                pass
+        except discord.HTTPException:
+            logging.exception("Couldn't resend a game message for %s", user_id)
     return count
 
 

@@ -299,6 +299,9 @@ GAMES.update({
         title="📊 Chart", usage="chart [players|commands]",
         about="A weekly report of the last 7 days of money, showing the top 3 in each category. Players: who gained and lost "
               "the most. Commands: which commands earn the house the most, and which pay players the most. Data starts from the latest build and is kept for 30 days."),
+    "resend": dict(
+        title="🔁 Resend", usage="resend",
+        about="Posts your unfinished game messages again, as new messages with working buttons. Use it if a game's message got lost."),
     "gauntlet": dict(
         title="👑 PvP gauntlet", usage="gauntlet <bet>",
         about="A group of 3 or more players, one bet each. One random player is the boss. The boss's health, attack and "
@@ -435,5 +438,5 @@ CATEGORIES = {
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],
     "Risk": ["russian roulette", "mines", "crash"],
-    "Against others": ["duel", "rock paper scissors", "race", "pet duel", "diceduel", "carduel", "oddeven", "quickdraw", "gauntlet", "nim", "closest", "quit"],
+    "Against others": ["resend", "duel", "rock paper scissors", "race", "pet duel", "diceduel", "carduel", "oddeven", "quickdraw", "gauntlet", "nim", "closest", "quit"],
 }
