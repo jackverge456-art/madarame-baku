@@ -6,6 +6,24 @@ import time
 import discord
 from discord import app_commands
 from discord.ext import commands
+from discord.ext.commands import converter as _converter
+
+
+class MemberOrIdConverter(commands.MemberConverter):
+    """Anywhere a command takes a member, a bare user ID works too: ,rob 149137185856894157.
+    The member is fetched by ID, so they don't need to be in the cache."""
+    async def convert(self, ctx, argument: str):
+        text = argument.strip()
+        if text.isdigit():
+            try:
+                return await ctx.guild.fetch_member(int(text))
+            except discord.NotFound:
+                raise commands.MemberNotFound(argument)
+        return await super().convert(ctx, argument)
+
+
+# Every text command that annotates discord.Member now uses this converter (slash commands use Discord's picker).
+_converter.CONVERTER_MAPPING[discord.Member] = MemberOrIdConverter
 from dotenv import load_dotenv
 
 import activity

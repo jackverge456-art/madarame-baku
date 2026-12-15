@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 import activity
 from cogs.pets import find_pet
+import config
 from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_PET_SHARE, EXCLUSIVE_ROTATION_SECONDS,
                     EXOTIC_ITEMS, PETS, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, RARITIES, SHOP_ITEMS, fmt,
                     is_unsellable_pet, item_price, pets_for)
@@ -60,8 +61,8 @@ class BuySelect(discord.ui.Select):
     def __init__(self, cog, choices):
         self.cog = cog
         super().__init__(placeholder="Choose something to buy",
-                         options=[discord.SelectOption(label=l[:100], value=v, description=d[:100])
-                                  for v, l, d in choices])
+                         options=[discord.SelectOption(label=l[:100], value=v, description=d[:100],
+                                                       emoji=icon) for v, l, d, icon in choices])
 
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
@@ -261,19 +262,25 @@ class ExclusiveMarket(commands.Cog):
                                             f"<@{seller}> for **{fmt(price, g)}**.")
         return f"🏪 You bought {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) for **{fmt(price, g)}**."
 
-    async def buy_choices(self, guild: discord.Guild) -> list[tuple[str, str, str]]:
-        """(value, label, description) for the buy dropdown: the exclusive item first, then player listings."""
+    async def buy_choices(self, guild: discord.Guild) -> list[tuple]:
+        """(value, label, description, icon) for the buy dropdown: the exclusive item first, then player listings.
+        The currency symbol is the option icon, since Discord shows custom emoji as raw text in descriptions."""
         g, db = guild.id, self.bot.db
         st = await db.exclusive_state_get(g) or {}
+        sym = config._symbols.get(g, config.CURRENCY)
+        try:
+            icon = discord.PartialEmoji.from_str(sym)
+        except Exception:
+            icon = None
         out = []
         if st.get("kind") and not st.get("sold_to"):
             kind, iid = st["kind"], st["id"]
             name = PETS[iid][0] if kind == "pet" else SHOP_ITEMS[iid][0]
-            out.append(("exclusive", f"⭐ {name} (exclusive)", f"{fmt(st['price'], g)} • first buyer gets it"))
+            out.append(("exclusive", f"⭐ {name} (exclusive)", f"{st['price']:,} • first buyer gets it", icon))
         for lid, seller, pid, level, price in await db.market_all(g):
             member = guild.get_member(seller)
             who = member.display_name if member else "a player"
-            out.append((f"listing:{lid}", f"{PETS[pid][0]} Lv {level}", f"{fmt(price, g)} • from {who}"))
+            out.append((f"listing:{lid}", f"{PETS[pid][0]} Lv {level}", f"{price:,} • from {who}", icon))
         return out[:25]     # Discord shows at most 25 choices
 
     async def buy_dropdown(self, interaction: discord.Interaction):

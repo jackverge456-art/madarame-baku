@@ -10,8 +10,8 @@ from utils import group_help, parse_amount
 NO_MENTIONS = discord.AllowedMentions.none()
 
 # item kind -> shop page
-SHOP_CATEGORY = {"weapon": "weapons", "armour": "armour", "pet_weapon": "pet", "pet_armour": "pet", "pet_slot": "pet",
-                 "tool": "tools"}
+SHOP_CATEGORY = {"weapon": "weapons", "armour": "armour", "pet_weapon": "pet", "pet_armour": "pet",
+                 "pet_slot": "other", "tool": "other"}   # Anvil and Pet Pouch sit under "Roles & more"
 
 
 def find_role(guild: discord.Guild, items: dict[int, int], text: str) -> discord.Role | None:
