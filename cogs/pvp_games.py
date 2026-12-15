@@ -11,6 +11,7 @@ from activegames import MULTI_SECONDS, track, untrack
 from casino_logic import card_text, dice_text, make_deck
 from config import fmt
 from cogs.pvp import ChallengeView, start_challenge
+from animation import play_result
 from gamefmt import LIVE, LOSS, PUSH, WIN, card
 from gauntlet import run_gauntlet
 from lobby import NO_MENTIONS, GameLobby
@@ -55,7 +56,7 @@ class DiceDuelView(ChallengeView):
             winner = self.challenger if t1 > t2 else self.opponent
             await pay_pot(self.db, g, winner, self.bet)
             e = result_embed("🎲 Dice duel", f"🏆 **{winner.display_name}** wins **{pot}**!", fields, pot, True)
-        await interaction.response.edit_message(content=None, embed=e, view=None)
+        await play_result(interaction, interaction.message, e.title or "Result", e)
 
 
 # ---------------------------------------------------------------- card duel
@@ -74,7 +75,7 @@ class CardDuelView(ChallengeView):
             winner = self.challenger if c1[0] > c2[0] else self.opponent
             await pay_pot(self.db, g, winner, self.bet)
             e = result_embed("🃏 Card duel", f"🏆 **{winner.display_name}** wins **{pot}**!", fields, pot, True)
-        await interaction.response.edit_message(content=None, embed=e, view=None)
+        await play_result(interaction, interaction.message, e.title or "Result", e)
 
 
 # ---------------------------------------------------------------- odd or even
@@ -147,10 +148,7 @@ class OddEvenPlayView(discord.ui.View):
                 await pay_pot(self.db, self.guild_id, winner, self.bet)
 
     async def show(self, interaction, e):
-        if interaction:
-            await interaction.response.edit_message(content=None, embed=e, view=None)
-        elif self.message:
-            await self.message.edit(content=None, embed=e, view=None)
+        await play_result(interaction, self.message, e.title or "Result", e)
 
     async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
         if self.done or quitter not in (self.p1.id, self.p2.id):
@@ -248,10 +246,7 @@ class QuickDrawView(discord.ui.View):
         else:
             await pay_pot(self.db, self.guild_id, winner, self.bet)
             e = result_embed(self.game, line, [], fmt(self.bet * 2, self.guild_id), True)
-        if interaction:
-            await interaction.response.edit_message(embed=e, view=None)
-        elif self.message:
-            await self.message.edit(embed=e, view=None)
+        await play_result(interaction, self.message, e.title or "Result", e)
 
     async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
         if self.done or quitter not in (self.p1.id, self.p2.id):
@@ -356,10 +351,7 @@ class NimView(discord.ui.View):
         e = result_embed(self.game, f"{line}\n🏆 **{winner.display_name}** wins **{pot}**!", [], pot, True)
         try:
             # Show the result first so Discord gets its answer in time; the payout follows
-            if interaction:
-                await interaction.response.edit_message(embed=e, view=None)
-            elif self.message:
-                await self.message.edit(embed=e, view=None)
+            await play_result(interaction, self.message, e.title or "Result", e)
         finally:
             await pay_pot(self.db, self.guild_id, winner, self.bet)
 
@@ -459,10 +451,7 @@ class ClosestPlayView(discord.ui.View):
                 e = result_embed(self.game, f"🏆 **{winner.display_name}** was closest and wins **{pot}**!",
                                  fields, pot, True)
         try:
-            if interaction:
-                await interaction.response.edit_message(content=None, embed=e, view=None)
-            elif self.message:
-                await self.message.edit(content=None, embed=e, view=None)
+            await play_result(interaction, self.message, e.title or "Result", e)
         finally:
             if winner is None:
                 await refund(self.db, self.guild_id, self.p1, self.p2, self.bet)

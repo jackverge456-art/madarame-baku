@@ -1,9 +1,12 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 68
+BUILD = 69
 
 CHANGELOG = {
+    69: [
+        "Animations added to the player-vs-player games: dice duel, card duel, odd or even, closest, nim, rock paper scissors, duels and pet duels. Gauntlet rounds pause to show they're resolving.",
+    ],
     68: [
         "Over-limit payments now give a warning first. Set how many warnings come before the penalty with `payrule warnings <count>` (default 1).",
     ],

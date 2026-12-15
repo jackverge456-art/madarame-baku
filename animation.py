@@ -42,6 +42,26 @@ async def reveal(ctx, game: str, frames: list[str], line: str, net: int, fields=
     return result
 
 
+async def play_result(interaction, message, title: str, final: discord.Embed, frames=None, view=None,
+                      delay: float = DELAY):
+    """For challenge games: spin a few frames on the game message, then show the final result. The first edit answers
+    the button press (if it hasn't been answered yet), the rest edit the message."""
+    if not frames:
+        emoji = (title or "🎲").split(" ", 1)[0]
+        frames = [f"{emoji} Shuffling…", f"{emoji} Almost there…"]
+
+    async def put(embed, v):
+        if interaction is not None and not interaction.response.is_done():
+            await interaction.response.edit_message(content=None, embed=embed, view=v)
+        elif message is not None:
+            await message.edit(content=None, embed=embed, view=v)
+
+    for frame in frames:
+        await put(card(None, title, frame, color=LIVE), None)
+        await asyncio.sleep(delay)
+    await put(final, view)
+
+
 def dice_frames(count: int, label: str = "", rounds: int = 1) -> list[str]:
     """Dice that tumble to random faces before the real roll appears."""
     return [f"🎲 {dice_text([random.randint(1, 6) for _ in range(count)])}" for _ in range(rounds)]

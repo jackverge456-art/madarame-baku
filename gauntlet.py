@@ -186,11 +186,24 @@ class GauntletFight(discord.ui.View):
                 self.picks[f.id] = random.choice([m for m in MOVES if self.legal(f, m)])
         await self.resolve_round()
 
+    async def flash(self):
+        """Briefly show that the round is being resolved, before the result appears."""
+        if self.message is None:
+            return
+        try:
+            e = self.embed()
+            e.description = f"⚔️ Resolving round {self.round}…"
+            await self.message.edit(embed=e, view=None)
+        except discord.HTTPException:
+            return
+        await asyncio.sleep(1.2)
+
     async def resolve_round(self):
         if self.resolving or self.done:
             return
         self.resolving = True
         try:
+            await self.flash()
             live = self.alive()
             dmg = {f.id: 0 for f in live}
             heal = {f.id: 0 for f in live}

@@ -11,6 +11,7 @@ from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_E
                         resolve)
 from config import PETS, RARITIES, SHOP_ITEMS, WILD_PET_MAX_LEVEL, pet_max_level, pet_stats_at, wild_pet_stats
 from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
+from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
 from favourites import SwapView, swap_candidates
 from utils import NO_FUNDS, Bet, award_pet_xp, best_gear_ids, best_pet_level, game_cooldown, group_help
@@ -342,10 +343,7 @@ class DuelFightView(discord.ui.View):
         e = self.embed(discord.Color.gold() if winner else discord.Color.greyple())
         try:
             # Show the result first so Discord gets its answer in time; the payout follows
-            if interaction:
-                await interaction.response.edit_message(embed=e, view=None)
-            elif self.message:
-                await self.message.edit(embed=e, view=None)
+            await play_result(interaction, self.message, e.title or "Result", e)
         finally:
             if winner:
                 await self.db.add(self.g, winner.id, self.bet * 2)
@@ -478,10 +476,7 @@ class WildEncounterView(DuelFightView):
             note = f"💨 The wild {name} got away."
         self.log += f"\n\n{note}"
         e = self.embed(discord.Color.gold() if winner is self.player else discord.Color.greyple())
-        if interaction:
-            await interaction.response.edit_message(embed=e, view=None)
-        elif self.message:
-            await self.message.edit(embed=e, view=None)
+        await play_result(interaction, self.message, e.title or "Result", e)
         if offer is not None and self.message is not None:
             offer.message = await self.message.channel.send(content=self.player.mention, view=offer)
 
@@ -557,10 +552,7 @@ class RPSPlayView(discord.ui.View):
         e = card(None, "✊ Rock paper scissors", line, fields, f"Pot {fmt(self.bet * 2, self.guild_id)}", color)
         try:
             # Show the result first so Discord gets its answer in time; the payout follows
-            if interaction:
-                await interaction.response.edit_message(content=None, embed=e, view=None)
-            elif self.message:
-                await self.message.edit(content=None, embed=e, view=None)
+            await play_result(interaction, self.message, e.title or "Result", e)
         finally:
             if refund_both:
                 await self.db.add(self.guild_id, self.p1.id, self.bet)
