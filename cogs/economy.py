@@ -14,7 +14,7 @@ from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCES
                     ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration
-from utils import pet_pay_boost, roll_pet, roll_pet_bonuses
+from utils import hidden_pet_bonus, pet_pay_boost, roll_pet, roll_pet_bonuses
 from cogs.pvp import start_wild_encounter
 
 
@@ -126,6 +126,7 @@ class Economy(commands.Cog):
         g = ctx.guild.id
         base = self.bot.db.settings(g)["base_rate"]
         amount = daily_amount(base)
+        amount += await hidden_pet_bonus(self.bot.db, g, ctx.author.id, "daily", amount)
         left = await self.bot.db.claim(g, ctx.author.id, "last_daily", self.bot.cooldowns.seconds(g, "daily"), amount)
         if left:
             return await ctx.send(view=remind_card(ctx, f"Come back in **{human_time(left)}** for your next daily.", left), ephemeral=False)
@@ -138,6 +139,7 @@ class Economy(commands.Cog):
         g = ctx.guild.id
         base = self.bot.db.settings(g)["base_rate"]
         pay = random.randint(*work_range(base))
+        pay += await hidden_pet_bonus(self.bot.db, g, ctx.author.id, "work", pay)
         left = await self.bot.db.claim(g, ctx.author.id, "last_work", self.bot.cooldowns.seconds(g, "work"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
@@ -150,6 +152,7 @@ class Economy(commands.Cog):
         g = ctx.guild.id
         base = self.bot.db.settings(g)["base_rate"]
         pay = random.randint(max(1, round(base * mult[0])), max(1, round(base * mult[1])))
+        pay += await hidden_pet_bonus(self.bot.db, g, ctx.author.id, name, pay)
         left = await self.bot.db.claim(g, ctx.author.id, column, self.bot.cooldowns.seconds(g, name), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You can {name} again in **{human_time(left)}**.", left),
@@ -177,13 +180,16 @@ class Economy(commands.Cog):
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         base = db.settings(g)["base_rate"]
         pet_boost, boost_rarity = pet_pay_boost(await db.pet_collection(g, uid))
-        pay = round(random.randint(*work_range(base)) * (1 + pet_boost))
+        base_pay = random.randint(*work_range(base))
+        pay = round(base_pay * (1 + pet_boost))
+        boost_pay = pay
+        pay += await hidden_pet_bonus(db, g, uid, "exploration", pay)
         left = await db.claim(g, uid, "last_exploration", self.bot.cooldowns.seconds(g, "exploration"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
         msg = "🧭 " + random.choice(EXPLORE_LINES).format(f"**{fmt(pay, g)}**") + "."
-        if boost_rarity:
-            msg += f"\n🐾 Your {boost_rarity} pet adds {pet_boost:.0%} to your pay."
+        if boost_rarity and boost_pay > base_pay:
+            msg += f"\n🐾 Your {boost_rarity} pet added **{fmt(boost_pay - base_pay, g)}**."
         msg += await self.pet_bonus_text(g, uid, base)
         owned_items = await db.items_owned(g, uid)
         lure = "mythic_lure" in owned_items
@@ -215,6 +221,7 @@ class Economy(commands.Cog):
         base = db.settings(g)["base_rate"]
         if random.random() < CRIME_SUCCESS_CHANCE:
             reward = max(1, round(base * random.uniform(*CRIME_REWARD_MULT)))
+            reward += await hidden_pet_bonus(db, g, uid, "crime", reward)
             await db.add(g, uid, reward)
             deed = random.choice(["robbed a jewelry store", "hacked a bank", "ran a street race", "pulled off a heist",
                                   "smuggled a crate of contraband", "cracked a safe"])
@@ -238,6 +245,7 @@ class Economy(commands.Cog):
         base = db.settings(g)["base_rate"]
         if random.random() < SLUT_SUCCESS_CHANCE:
             reward = max(1, round(base * random.uniform(*SLUT_REWARD_MULT)))
+            reward += await hidden_pet_bonus(db, g, uid, "slut", reward)
             await db.add(g, uid, reward)
             deed = random.choice(["ran a few errands for a shady client", "hustled tourists on the pier",
                                   "sold trinkets at a night market", "talked your way out of a bar tab",
@@ -335,6 +343,9 @@ class Economy(commands.Cog):
         if not paid:
             soonest = min(waiting, key=lambda w: w[1])
             return await ctx.send(view=remind_card(ctx, f"Your role income isn't ready yet. Next one in **{human_time(soonest[1])}**.", soonest[1], "collect"), ephemeral=False)
+        extra = await hidden_pet_bonus(db, g, me.id, "collect", applied)
+        if extra:
+            await db.add(g, me.id, extra)
         total = sum(a for _, a in paid)
         msg = f"💰 Collected **{fmt(applied, g)}** from your roles:\n" + "\n".join(
             f"<@&{rid}>: **{fmt(amt, g)}**" for rid, amt in paid)

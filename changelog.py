@@ -1,9 +1,23 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 88
+BUILD = 91
 
 CHANGELOG = {
+    91: [
+        "Every pet has a hidden bonus to one income command (unicorns help work, frogs help collect, and the rest are spread across the income commands). Learn the mechanic from the tutorial.",
+        "New `transmute` command: turn a pet into another pet of the same rarity for 10% of its price. Levels don't carry over.",
+        "`petdex` has a rarity dropdown, one page per rarity.",
+    ],
+    90: [
+        "Pet bonuses: each different pet rolls once, and bonuses from different pets all stack. Duplicates don't roll again, and the within-pet stacking from build 89 is removed.",
+    ],
+    89: [
+        "Fixed selling a pet showing \"didn't respond in time\": the sale is acknowledged straight away.",
+        "The sell button shows the currency emoji properly.",
+        "Exploration and adventure show the coins your pet added instead of a percentage.",
+        "Pet bonuses stack: after one pays, that pet's next roll is less likely (halved each time, up to 10 in one command).",
+    ],
     88: [
         "Exploration and adventure pay more if you own a pet: your best pet adds 15% (Common) up to 30% (Legendary and Exotic) to the pay.",
         "Info and tutorial text updated: pet bonus and pet spawn details, pet limit, trade rules, and removed commands that don't exist.",

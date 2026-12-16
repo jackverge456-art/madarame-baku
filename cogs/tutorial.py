@@ -48,7 +48,9 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
 
     pets = (
         "Pets are found while exploring, from wild pets that wander into busy chat, and from the pet merchant.\n"
-        f"• `{p}pets` lists your pets. `{p}petdex` shows every pet, and which ones you have.\n"
+        f"• `{p}pets` lists your pets. `{p}petdex` shows every pet by rarity, and which ones you have.\n"
+        f"• Every pet has a hidden bonus to one income command. While you own it, that command pays a little more. Bonuses from different pets stack, and each pet counts once however many copies you have.\n"
+        f"• `{p}transmute <pet> to <new pet>`: turn a pet into another of the same rarity for 10% of its price. The new pet starts at level 1.\n"
         f"• Exploring can find a wild pet. Beat it in a duel to tame it. Wild pets in chat are fought the same way, and the member whose message brought one in gets the first 10 seconds.\n"
         "• A pet levels up with XP from races, duels and training. Higher levels are stronger.\n"
         "• Rarity matters: Common → Uncommon → Rare → Epic → Legendary → Exotic. Exotic pets can't be found, only bought in the exclusive market.\n"

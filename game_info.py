@@ -246,7 +246,8 @@ GAMES = {
     "pets": dict(
         title="🐾 Pets", usage="pets [member]",
         about="Shows the pets you own (or someone else's) grouped by rarity, with each pet's level. Each pet you own can "
-              f"pay a cash bonus on work, daily, exploration, crime and slut. You can hold {config.PET_LIMIT} pets at once (duplicates count). "
+              f"pay a cash bonus on work, daily, exploration, crime and slut. Each different pet rolls once, and bonuses from "
+              f"different pets all stack. You can hold {config.PET_LIMIT} pets at once (duplicates count). "
               "A Pet Pouch from the shop adds 2 slots.",
         payouts="Each pet you own can pay a bonus on work, daily, exploration, crime and slut. Rarer pets pay more."),
     "petdex": dict(
@@ -261,6 +262,11 @@ GAMES = {
               f"pet duel or a race (double for a win), at most once per cooldown. Admins change the XP rates and "
               f"requirements with `pet xpset`.",
         payouts="Each pet earns XP at a set rate. Admins can change it with `pet xpset`. `pet xp` shows this server's values."),
+    "transmute": dict(
+        title="🔁 Transmute", usage="transmute <your pet> to <new pet>",
+        about="Turn a pet into another pet of the same rarity. It costs 10% of your pet's merchant price, and the new pet "
+              "starts at level 1 (levels don't carry over). Exotic pets can't be transmuted.",
+        payouts="Cost: 10% of the pet's merchant price, taken from your cash."),
     "pet merchant": dict(
         title="🐾 Pet merchant", usage="pet merchant",
         about=f"A traveling merchant offers {config.MERCHANT_OFFERS} random Rare, Epic or Legendary pets. Each pet "
@@ -437,7 +443,7 @@ CATEGORIES = {
     "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train"],
     "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "inventory"],
     "Shop": ["shop", "buy", "item info", "repair"],
-    "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "wish", "unwish", "wishlist"],
+    "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
     "Other": ["roll", "chart"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],

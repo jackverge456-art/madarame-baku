@@ -9,7 +9,7 @@ from discord.ext import commands
 
 import config
 from config import RACE_POWER, pet_level_mult, pet_max_level
-from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_BONUS_MAX_COPIES, PET_PAY_BOOST, EXPLORE_PET_CHANCE, PETS,
+from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_PAY_BOOST, pet_hidden_bonus, EXPLORE_PET_CHANCE, PETS,
                     RARITIES, SHOP_ITEMS, pets_for)
 
 Amount = commands.Range[int, 1, 10**12]
@@ -58,6 +58,20 @@ def roll_pet(guild_id: int, lure: bool = False) -> str | None:
     return random.choice([pid for pid, p in pool.items() if p[2] == tier])
 
 
+async def hidden_pet_bonus(db, guild_id: int, user_id: int, command: str, amount: int) -> int:
+    """Extra cash from the hidden bonuses of the pets you own for this income command. Each different pet counts once."""
+    if amount <= 0:
+        return 0
+    owned = await db.pet_collection(guild_id, user_id)
+    share = 0.0
+    for pid in owned:
+        if pid in PETS:
+            cmd, pct = pet_hidden_bonus(pid)
+            if cmd == command:
+                share += pct
+    return round(amount * share)
+
+
 def pet_pay_boost(owned: dict[str, int]) -> tuple[float, str | None]:
     """(share added to exploration and adventure pay, rarity of the pet it comes from). Uses your best pet.
     (0.0, None) if you own no pets."""
@@ -74,15 +88,15 @@ def pet_pay_boost(owned: dict[str, int]) -> tuple[float, str | None]:
 
 
 def roll_pet_bonuses(owned: dict[str, int], base: int) -> list[tuple[str, int]]:
-    """Every pet copy you own rolls for a cash bonus. Returns (pet_id, amount) for each one that paid out."""
+    """Every different pet you own rolls once for a cash bonus (duplicates don't roll again). Bonuses from
+    different pets all stack. Returns (pet_id, amount) for each one that paid out."""
     wins = []
-    for pet_id, count in owned.items():
+    for pet_id in owned:
         if pet_id not in PETS:
             continue
         chance, multiple = PET_BONUS[PETS[pet_id][2]]
-        for _ in range(min(count, PET_BONUS_MAX_COPIES)):
-            if random.random() < chance:
-                wins.append((pet_id, max(1, round(base * multiple * random.uniform(0.5, 1.0)))))
+        if random.random() < chance:
+            wins.append((pet_id, max(1, round(base * multiple * random.uniform(0.5, 1.0)))))
     return wins
 
 

@@ -18,7 +18,7 @@ from config import (is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_ra
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
 from utils import buy_retry_wait, mark_buy_try
-from utils import Bet, best_pet, game_cooldown, parse_amount, pet_pay_boost
+from utils import Bet, best_pet, game_cooldown, hidden_pet_bonus, parse_amount, pet_pay_boost
 
 CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
 
@@ -144,6 +144,18 @@ class MerchantView(discord.ui.LayoutView):
                 pass
 
 
+CUSTOM_EMOJI_PARTS = re.compile(r"^<(a?):([A-Za-z0-9_]{2,32}):(\d{15,25})>$")
+
+
+def _button_emoji(guild_id: int):
+    """The server's currency as a button emoji. Buttons can't show <:name:id> markup in their label."""
+    sym = config.symbol(guild_id)
+    m = CUSTOM_EMOJI_PARTS.match(sym)
+    if m:
+        return discord.PartialEmoji(name=m.group(2), id=int(m.group(3)), animated=bool(m.group(1)))
+    return None if sym.isascii() else sym
+
+
 class SellView(discord.ui.LayoutView):
     """Asked before selling a pet. Nothing is sold until the Sell button is pressed."""
 
@@ -156,7 +168,7 @@ class SellView(discord.ui.LayoutView):
         name, emoji, rarity = PETS[pet_id]
         text = (f"## Sell a pet?\n{emoji} **{name}** (level {level}, {RARITIES[rarity][1]} {rarity})\n"
                 f"You'll get **{fmt(value, guild_id)}** for one copy. This can't be undone.")
-        sell = discord.ui.Button(label=f"Sell for {fmt(value, guild_id)}", style=discord.ButtonStyle.danger)
+        sell = discord.ui.Button(label=f"Sell for {value:,}", emoji=_button_emoji(guild_id), style=discord.ButtonStyle.danger)
         cancel = discord.ui.Button(label="Keep it", style=discord.ButtonStyle.secondary)
         sell.callback = self._sell
         cancel.callback = self._cancel
@@ -172,12 +184,17 @@ class SellView(discord.ui.LayoutView):
     async def _finish(self, interaction: discord.Interaction, text: str):
         self.done = True
         self.stop()
-        await interaction.response.edit_message(view=None)
+        if interaction.response.is_done():
+            await interaction.edit_original_response(view=None)
+        else:
+            await interaction.response.edit_message(view=None)
         await interaction.followup.send(text, ephemeral=False)
 
     async def _sell(self, interaction: discord.Interaction):
         if self.done:
             return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        # acknowledge straight away: Discord only allows 3 seconds, and the database work below can take longer
+        await interaction.response.defer()
         # check again: the pet may have been favourited or sold since the prompt
         rows = [r for r in await self.db.pet_list(self.g, self.user.id) if r[0] == self.pet_id]
         if not rows or self.pet_id in await self.db.user_favourites(self.g, self.user.id):
@@ -461,14 +478,17 @@ class Pets(commands.Cog):
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         base = db.settings(g)["base_rate"]
         pet_boost, boost_rarity = pet_pay_boost(await db.pet_collection(g, uid))
-        pay = round(random.randint(*work_range(base)) * ADVENTURE_PAY_MULT * (1 + pet_boost))
+        base_pay = round(random.randint(*work_range(base)) * ADVENTURE_PAY_MULT)
+        pay = round(base_pay * (1 + pet_boost))
+        boost_pay = pay
+        pay += await hidden_pet_bonus(db, g, uid, "adventure", pay)
         left = await db.claim(g, uid, "last_adventure", self.bot.cooldowns.seconds(g, "adventure"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're still recovering from your last adventure. Try again in "
                                   f"**{human_time(left)}**.", left), ephemeral=False)
         place = random.choice(["a dark forest", "an abandoned mine", "a sunken ship", "a mountain pass",
                                "a hidden cave", "a ruined castle"])
-        extra = f"\n🐾 Your {boost_rarity} pet adds {pet_boost:.0%} to your pay." if boost_rarity else ""
+        extra = f"\n🐾 Your {boost_rarity} pet added **{fmt(boost_pay - base_pay, g)}**." if boost_rarity and boost_pay > base_pay else ""
         await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!{extra}")
 
     @pet.command(name="add", description="Admin: create a custom pet and place it in a rarity")
@@ -574,7 +594,42 @@ class Pets(commands.Cog):
             return await ctx.send("No pet could spawn. Check that the server has a pet of that rarity.", ephemeral=False)
         await ctx.send("Spawned.", ephemeral=False)
 
-    @commands.hybrid_command(description="List every pet you can find and which ones you have")
+    @commands.hybrid_command(name="transmute", description="Turn a pet into another pet of the same rarity for 10% of its price")
+    @commands.guild_only()
+    @app_commands.describe(text="Your pet, then 'to' and the pet you want, e.g. Frog to Toad")
+    async def transmute(self, ctx: commands.Context, *, text: str):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        src_name, sep, dst_name = text.partition(" to ")
+        if not sep or not src_name.strip() or not dst_name.strip():
+            return await ctx.send(f"Use `{db.prefix(g)}transmute <your pet> to <new pet>`, e.g. `{db.prefix(g)}transmute Frog to Toad`.",
+                                  ephemeral=False)
+        src, dst = find_pet(g, src_name), find_pet(g, dst_name)
+        if src is None:
+            return await ctx.send(f"No pet called **{src_name.strip()}**.", ephemeral=False)
+        if dst is None:
+            return await ctx.send(f"No pet called **{dst_name.strip()}**.", ephemeral=False)
+        if not [r for r in await db.pet_list(g, uid) if r[0] == src]:
+            return await ctx.send(f"You don't own a **{PETS[src][0]}**.", ephemeral=False)
+        if src in await db.user_favourites(g, uid):
+            return await ctx.send(f"**{PETS[src][0]}** is a favourite. Unfavourite it with `{db.prefix(g)}pet favourite {PETS[src][0]}` first.",
+                                  ephemeral=False)
+        if is_unsellable_pet(src) or is_unsellable_pet(dst):
+            return await ctx.send("Exotic pets can't be transmuted.", ephemeral=False)
+        if src == dst:
+            return await ctx.send("That's the same pet.", ephemeral=False)
+        if PETS[src][2] != PETS[dst][2]:
+            return await ctx.send(f"Transmute only turns a pet into one of the same rarity. **{PETS[src][0]}** is "
+                                  f"{PETS[src][2]} and **{PETS[dst][0]}** is {PETS[dst][2]}.", ephemeral=False)
+        cost = max(1, round(db.merchant_price(g, src) * config.TRANSMUTE_COST_SHARE))
+        if not await db.remove(g, uid, cost):
+            return await ctx.send(f"Transmuting costs **{fmt(cost, g)}**, and you don't have that in cash.", ephemeral=False)
+        await db.pet_remove_one(g, uid, src)
+        await db.pet_add(g, uid, dst, level=1)
+        activity.other(g, f"🔁 {ctx.author.mention} transmuted {PETS[src][0]} into {PETS[dst][0]} for {fmt(cost, g)}")
+        await ctx.send(f"🔁 Transmuted {PETS[src][1]} **{PETS[src][0]}** into {PETS[dst][1]} **{PETS[dst][0]}** for "
+                       f"**{fmt(cost, g)}**. It starts at level 1.", ephemeral=False)
+
+    @commands.hybrid_command(description="List every pet you can find and which ones you have, by rarity")
     @commands.guild_only()
     async def petdex(self, ctx: commands.Context):
         g = ctx.guild.id
@@ -583,20 +638,48 @@ class Pets(commands.Cog):
         pool = {p: v for p, v in pets_for(g).items() if v[2] != "Exotic" or p in unlocked}
         owned = await self.bot.db.pet_collection(g, ctx.author.id)
         tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
-        embed = discord.Embed(title="📖 Petdex", color=discord.Color.gold(), description="Pets are found at random when you explore. ✅ = you have it.")
-        for rarity in tiers:
-            lines = [f"{'✅' if pid in owned else '▫️'} {emoji} {name}"
-                     for pid, (name, emoji, r) in pool.items() if r == rarity]
-            if RARITIES[rarity][0] == 0:   # Exotic: only from the exclusive market, never a find
-                label = f"{RARITIES[rarity][1]} {rarity} (exclusive market only)"
-            else:
+        view = PetdexView(ctx.author.id, tiers, pool, owned)
+        await ctx.send(embed=view.embed(), view=view)
 
-                label = f"{RARITIES[rarity][1]} {rarity}"
-            embed.add_field(name=label,
-                            value="\n".join(lines), inline=False)
-        have = sum(1 for pid in owned if pid in pool)
-        embed.set_footer(text=f"You have {have}/{len(pool)}")
-        await ctx.send(embed=embed)
+
+class PetdexView(discord.ui.View):
+    """The petdex with one page per rarity, picked from a dropdown."""
+
+    def __init__(self, author_id: int, tiers: list[str], pool: dict, owned: dict):
+        super().__init__(timeout=120)
+        self.author_id, self.tiers, self.pool, self.owned = author_id, tiers, pool, owned
+        self.rarity = tiers[0]
+        self.select = discord.ui.Select(
+            placeholder="Choose a rarity",
+            options=[discord.SelectOption(label=self._label(r), value=r) for r in tiers][:25])
+        self.select.callback = self._pick
+        self.add_item(self.select)
+
+    @staticmethod
+    def _label(rarity: str) -> str:
+        label = f"{RARITIES[rarity][1]} {rarity}"
+        return label + " (exclusive market)" if RARITIES[rarity][0] == 0 else label
+
+    def embed(self) -> discord.Embed:
+        lines = [f"{'✅' if pid in self.owned else '▫️'} {emoji} {name}"
+                 for pid, (name, emoji, r) in self.pool.items() if r == self.rarity]
+        have = sum(1 for pid, (_, _, r) in self.pool.items() if r == self.rarity and pid in self.owned)
+        e = discord.Embed(title=f"📖 Petdex: {self._label(self.rarity)}", color=discord.Color.gold(),
+                          description="✅ = you have it.")
+        e.add_field(name="Pets", value=("\n".join(lines) or "—")[:1024], inline=False)
+        e.set_footer(text=f"You have {have}/{len(lines)} {self.rarity} pets. Pick another rarity below.")
+        return e
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("This petdex is someone else's. Run `petdex` for your own.", ephemeral=True)
+            return False
+        return True
+
+    async def _pick(self, interaction: discord.Interaction):
+        self.rarity = self.select.values[0]
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
 
 
 async def setup(bot):

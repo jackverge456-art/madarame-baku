@@ -362,6 +362,27 @@ def pet_sell_value(base_rate: int, pet_id: str, level: int, merchant_price: int 
     return max(1, round(merchant_price * PET_SELL_RATE * bonus))
 
 
+# Hidden pet bonuses: each pet quietly adds a share of one income command's pay while you own it. The share depends
+# on rarity. The command is picked by a fixed hash of the pet's id, unless listed in the overrides. Players learn the
+# mechanic from the tutorial, not the exact pairings.
+HIDDEN_PET_BONUS_PCT = {"Common": 0.01, "Uncommon": 0.02, "Rare": 0.03, "Epic": 0.04, "Legendary": 0.05, "Exotic": 0.06}
+HIDDEN_PET_BONUS_COMMANDS = ["work", "daily", "exploration", "adventure", "fish", "dig", "hunt", "crime", "slut", "collect"]
+HIDDEN_PET_BONUS_OVERRIDES = {"unicorn": "work", "frog": "collect"}
+
+
+def pet_hidden_bonus(pet_id: str) -> tuple[str, float]:
+    """(income command, share of its pay) for a pet. Same answer every time."""
+    import zlib
+    rarity = PETS[pet_id][2]
+    command = HIDDEN_PET_BONUS_OVERRIDES.get(pet_id) or HIDDEN_PET_BONUS_COMMANDS[
+        zlib.crc32(pet_id.encode()) % len(HIDDEN_PET_BONUS_COMMANDS)]
+    return command, HIDDEN_PET_BONUS_PCT[rarity]
+
+
+# Transmute: turn a pet into another pet of the same rarity for this share of its price. Levels don't carry over.
+TRANSMUTE_COST_SHARE = 0.10
+
+
 def pets_for(guild_id: int) -> dict:
     """The pets a server can find: the built-in ones plus that server's custom pets."""
     return {p: v for p, v in PETS.items() if custom_guild(p) in (None, guild_id)}
@@ -377,7 +398,6 @@ PET_BONUS = {
     "Legendary": (0.25, 1.50),
     "Exotic":    (0.30, 1.80),   # 20% above Legendary
 }
-PET_BONUS_MAX_COPIES = 5   # duplicates of one pet each roll, up to this many
 # Exploration and adventure pay more if you own a pet: the best pet you own (by rarity) adds this share to the pay.
 PET_PAY_BOOST = {"Common": 0.15, "Uncommon": 0.19, "Rare": 0.22, "Epic": 0.26, "Legendary": 0.30, "Exotic": 0.30}
 
