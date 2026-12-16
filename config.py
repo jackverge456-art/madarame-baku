@@ -132,6 +132,18 @@ COMMAND_GRANTS: dict[tuple[int, str], set[int]] = {}
 GRANTABLE_COMMANDS = ("forcequit",)
 
 
+# Admin commands that are prefix only: no / version. Their permission checks don't change, and they stay on referee help.
+PREFIX_ONLY_ADMIN = {
+    "alias", "banmatch", "clean leaderboard", "cooldown", "cooldowns", "eternalmerchant", "exclusive", "income",
+    "maximum", "money audit", "rate", "pet xpset", "set currency",
+}
+
+
+def slash_allowed(command_name: str) -> bool:
+    """False for commands (or groups) that are prefix only."""
+    return not any(command_name == x or command_name.startswith(x + " ") for x in PREFIX_ONLY_ADMIN)
+
+
 def required_permission(command_name: str) -> str | None:
     best = None
     for key, perm in RESTRICTED_COMMANDS.items():

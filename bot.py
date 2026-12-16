@@ -119,8 +119,26 @@ class CurrencyBot(commands.Bot):
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
         self.after_invoke(self._activity_after)
 
+    def _install_slash_filter(self):
+        """Only commands that need a permission get a / version, and that is decided as each cog loads. Adding every
+        / version first went past Discord's limit of 100 global slash commands, so the bot failed to start. Groups are
+        kept here, and prune_free_slash_commands trims their free children once loading is done."""
+        tree = self.tree
+        original = tree.add_command
+
+        def add_command(command, *args, **kwargs):
+            name = command.qualified_name
+            if not config.slash_allowed(name):
+                return None
+            if isinstance(command, app_commands.Group) or config.required_permission(name) is not None:
+                return original(command, *args, **kwargs)
+            return None
+
+        tree.add_command = add_command
+
     async def setup_hook(self):
         await self.db.connect()
+        self._install_slash_filter()
         for ext in EXTENSIONS:
             await self.load_extension(ext)
 
@@ -141,21 +159,24 @@ class CurrencyBot(commands.Bot):
     def prune_free_slash_commands(self):
         """Remove the / version of every command that needs no permission, so those are text-only (,work).
         Staff commands keep their / versions. Runs before the tree is synced, so Discord drops the removed ones."""
+        def keep(name: str) -> bool:
+            return config.slash_allowed(name) and config.required_permission(name) is not None
+
         def prune(group: app_commands.Group):
             for child in list(group.commands):
                 if isinstance(child, app_commands.Group):
                     prune(child)
-                    if not child.commands and config.required_permission(child.qualified_name) is None:
+                    if not child.commands:
                         group.remove_command(child.name)
-                elif config.required_permission(child.qualified_name) is None:
+                elif not keep(child.qualified_name):
                     group.remove_command(child.name)
 
         for top in list(self.tree.get_commands()):
             if isinstance(top, app_commands.Group):
                 prune(top)
-                if not top.commands and config.required_permission(top.qualified_name) is None:
+                if not top.commands:
                     self.tree.remove_command(top.name)
-            elif config.required_permission(top.qualified_name) is None:
+            elif not keep(top.qualified_name):
                 self.tree.remove_command(top.name)
 
     async def on_ready(self):

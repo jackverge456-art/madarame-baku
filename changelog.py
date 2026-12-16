@@ -1,9 +1,13 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 91
+BUILD = 92
 
 CHANGELOG = {
+    92: [
+        "Fixed the bot failing to start: too many / commands. Free commands no longer register a / version while loading.",
+        "Admin commands are prefix only now (alias, banmatch, clean leaderboard, cooldown, eternal merchant, exclusive, income, maximum, money audit, rate change, pet xpset, set currency). Same permissions, still on referee help.",
+    ],
     91: [
         "Every pet has a hidden bonus to one income command (unicorns help work, frogs help collect, and the rest are spread across the income commands). Learn the mechanic from the tutorial.",
         "New `transmute` command: turn a pet into another pet of the same rarity for 10% of its price. Levels don't carry over.",
