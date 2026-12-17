@@ -72,6 +72,38 @@ async def home(request: web.Request) -> web.Response:
     return _page("Logged in", f"<p>Welcome, {session['name']}. You are an Administrator, so you can use the dashboard.</p>"
                               '<p><a href="/overview">Server overview</a> · <a href="/logout">Log out</a></p>')
 
+SHELL_CSS = """
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#1a1b20;color:#dbdee1;display:flex;min-height:100vh}
+a{color:inherit;text-decoration:none}
+.side{width:230px;background:#15161b;border-right:1px solid #272830;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
+.brand{font-weight:700;font-size:16px;padding:8px 10px 16px;color:#fff}
+.side h4{font-size:11px;letter-spacing:.08em;color:#7d8090;margin:18px 10px 6px}
+.side a{display:block;padding:7px 10px;border-radius:6px;color:#b5b8c4;font-size:14px}
+.side a:hover{background:#23242b;color:#fff}
+.side a.on{background:#2b2d36;color:#fff}
+.main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
+.head{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head h1{margin:0 0 4px;font-size:22px;color:#fff}
+.head p{margin:0;color:#8e92a0;font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+.stat{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:14px 16px}
+.stat small{color:#8e92a0;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.stat div{font-size:20px;font-weight:600;color:#fff;margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
+.card{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:16px 18px}
+.card h3{margin:0 0 4px;font-size:15px;color:#fff}
+.card p{margin:0 0 10px;font-size:13px;color:#8e92a0}
+.tag{display:inline-block;background:#5865f2;color:#fff;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px}
+.tag.dim{background:#2e3038;color:#c9ccd6}
+.panel{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
+.panel h2{margin:0 0 12px;font-size:16px;color:#fff}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:#8e92a0;font-weight:500;padding:8px;border-bottom:1px solid #2e2f38}
+td{padding:8px;border-bottom:1px solid #26272e}
+.empty{color:#7d8090;font-size:14px}
+"""
+
 
 def _table(headers: list[str], rows: list[list[str]]) -> str:
     head = "".join(f"<th align='left'>{h}</th>" for h in headers)
@@ -80,8 +112,26 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
             f"<tr style='border-bottom:1px solid #444'>{head}</tr>{body}</table>")
 
 
+def _shell(title: str, body: str, guild_name: str) -> web.Response:
+    nav = [
+        ("GENERAL", [("Overview", "/overview"), ("Settings", "/overview#settings")]),
+        ("ECONOMY", [("Economy", "/overview#economy"), ("Top members", "/overview#top")]),
+        ("INCOME", [("Role income", "/overview#income"), ("Roles, edges & boosts", "/overview#roles")]),
+        ("COMMANDS", [("Cooldowns", "/overview#cooldowns")]),
+        ("ACCOUNT", [("Log out", "/logout")]),
+    ]
+    links = "".join(
+        f"<h4>{section}</h4>" + "".join(f"<a href='{href}'>{label}</a>" for label, href in items)
+        for section, items in nav)
+    html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
+                f"<aside class='side'><div class='brand'>Currency bot</div>{links}</aside>"
+                f"<main class='main'>{body}</main></body></html>")
+    return web.Response(text=html_doc, content_type="text/html")
+
+
 async def overview(request: web.Request) -> web.Response:
-    """Read-only server overview: economy totals, top members, settings, role income and boosts."""
+    """Read-only server overview, styled like the reference dashboard."""
     session = _admin_session(request)
     if session is None:
         raise web.HTTPFound("/login" if _current_session(request) is None else "/")
@@ -94,44 +144,67 @@ async def overview(request: web.Request) -> web.Response:
         member = guild.get_member(user_id)
         return html.escape(member.display_name if member else f"User {user_id}")
 
+    def role_name(rid: int) -> str:
+        role = guild.get_role(rid)
+        return html.escape(role.name if role else f"Deleted role {rid}")
+
     stats = await db.stats(g)
     cfg = db.settings(g)
     symbol = html.escape(str(cfg.get("currency", "")))
-
     top = await db.top(g, 10)
-    top_rows = [[str(i), name_of(uid), f"{total:,}"] for i, (uid, total) in enumerate(top, 1)]
-
     income = await db.role_income(g)
-    income_rows = [[f"<@&{rid}>".replace("<", "&lt;").replace(">", "&gt;"), f"{amt:,}", f"{cd // 60} min"]
-                   for rid, (amt, cd) in income.items()]
-
     edges = await db.role_house_edges(g)
     boosts = await db.role_pet_boosts(g)
-    role_rows = [[html.escape(str(rid)), f"{pct:g}%", f"+{boosts.get(rid, 0):g}%"] for rid, pct in edges.items()]
-    for rid, pct in boosts.items():
-        if rid not in edges:
-            role_rows.append([html.escape(str(rid)), "server default", f"+{pct:g}%"])
-
     overrides = db.cooldown_overrides(g)
+
+    top_rows = [[str(i), name_of(uid), f"{total:,}"] for i, (uid, total) in enumerate(top, 1)]
+    income_rows = [[role_name(rid), f"{amt:,}", f"{cd // 60} min"] for rid, (amt, cd) in income.items()]
+    role_ids = list(dict.fromkeys(list(edges) + list(boosts)))
+    role_rows = [[role_name(rid), f"{edges[rid]:g}%" if rid in edges else "server default",
+                  f"+{boosts[rid]:g}%" if rid in boosts else "none"] for rid in role_ids]
     cooldown_rows = [[html.escape(cmd), f"{secs} s"] for cmd, secs in sorted(overrides.items())]
 
+    def tags(items: list[tuple[str, str]]) -> str:
+        return "".join(f"<span class='tag{' dim' if dim else ''}'>{label}: {value}</span>"
+                       for label, value, dim in [(a, b, False) for a, b in items])
+
+    richest = name_of(stats["richest_id"]) if stats["richest_id"] else "nobody"
     body = (
-        f"<p>Server: <b>{html.escape(guild.name)}</b></p>"
-        "<h2>Economy</h2>"
-        f"<p>Accounts: <b>{stats['accounts']:,}</b> · Cash: <b>{stats['cash']:,}</b> · Bank: <b>{stats['bank']:,}</b> "
-        f"· Richest: <b>{name_of(stats['richest_id']) if stats['richest_id'] else 'nobody'}</b></p>"
-        "<h2>Settings</h2>"
-        f"<p>Currency: {symbol} · Base rate: {cfg.get('base_rate', '-')} · Prefix: {html.escape(str(cfg.get('prefix', ',')))} "
-        f"· Max bet: {cfg.get('max_bet', 'none')} · Chat income: {cfg.get('chat_amount', 'off')}</p>"
-        "<h2>Top 10 by net worth</h2>" + _table(["#", "Member", "Net worth"], top_rows) +
-        "<h2>Role income</h2>" + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p>None set.</p>") +
-        "<h2>Role house edges and pet boosts</h2>" +
-        (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p>None set.</p>") +
-        "<h2>Command cooldown overrides</h2>" +
-        (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p>None set.</p>") +
-        '<p><a href="/">Back</a></p>'
+        f"<div class='head'><h1>{html.escape(guild.name)}</h1>"
+        "<p>Read-only overview. Changes are made with bot commands for now.</p></div>"
+        "<div class='stats'>"
+        f"<div class='stat'><small>Accounts</small><div>{stats['accounts']:,}</div></div>"
+        f"<div class='stat'><small>Cash in circulation</small><div>{symbol} {stats['cash']:,}</div></div>"
+        f"<div class='stat'><small>Bank total</small><div>{symbol} {stats['bank']:,}</div></div>"
+        f"<div class='stat'><small>Richest member</small><div>{richest}</div></div>"
+        "</div>"
+        "<div class='grid'>"
+        "<div class='card'><h3>Economy &amp; Store</h3><p>Currency and payout settings.</p>"
+        + tags([("Currency", symbol or "none", False), ("Base rate", str(cfg.get("base_rate", "-")), False),
+                ("Prefix", html.escape(str(cfg.get("prefix", ","))), False),
+                ("Max bet", str(cfg.get("max_bet", "none")), False)]) + "</div>"
+        "<div class='card'><h3>Income &amp; Rewards</h3><p>Role income and chat earnings.</p>"
+        + tags([("Roles paying income", str(len(income)), False),
+                ("Chat income", str(cfg.get("chat_amount", "off")), False)]) + "</div>"
+        "<div class='card'><h3>Roles &amp; Boosts</h3><p>House edges and pet boosts by role.</p>"
+        + tags([("House edge set", str(len(edges)), False), ("Pet boosts set", str(len(boosts)), False)]) + "</div>"
+        "<div class='card'><h3>Cooldowns</h3><p>Commands with a custom cooldown.</p>"
+        + tags([("Custom cooldowns", str(len(overrides)), False)]) + "</div>"
+        "</div>"
+        "<section class='panel' id='settings'><h2>Settings</h2>"
+        f"<p>Currency {symbol or 'none'} · Base rate {cfg.get('base_rate', '-')} · Prefix {html.escape(str(cfg.get('prefix', ',')))} "
+        f"· Max bet {cfg.get('max_bet', 'none')} · Chat income {cfg.get('chat_amount', 'off')}</p></section>"
+        "<section class='panel' id='economy'><h2>Economy</h2><p class='empty'>Totals are shown at the top of this page.</p></section>"
+        "<section class='panel' id='top'><h2>Top members by net worth</h2>"
+        + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
+        "<section class='panel' id='income'><h2>Role income</h2>"
+        + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
+        "<section class='panel' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
+        + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
+        "<section class='panel' id='cooldowns'><h2>Cooldown overrides</h2>"
+        + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
     )
-    return _page("Server overview", body)
+    return _shell("Server overview", body, guild.name)
 
 
 async def login(request: web.Request) -> web.Response:
