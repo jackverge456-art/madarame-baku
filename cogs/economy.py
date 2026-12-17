@@ -465,14 +465,19 @@ class Economy(commands.Cog):
         pet_total = sum(r["pets"] for _, r in ran)
         if pet_total:
             fields.append(("🐾 Pets", f"Pets added **{fmt(pet_total, g)}** in total", False))
+        reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
+        if not ran:                              # everything blocked: one message only, no totals
+            if reminded:
+                fields.append(("⏳ Longest cooldown", f"Up in **{human_time(max(reminded))}**", False))
+            embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, LIVE)
+            return await ctx.send(embed=embed)
         command_total = net - pet_total          # pet coins are part of the net, so the commands are what's left
         cmd_s, pet_s, net_s = f"{command_total:,}", f"{pet_total:,}", f"{net:,}"
         w = max(len(cmd_s), len(pet_s) + 1, len(net_s))
         sum_lines = [f"{cmd_s:>{w}}", f"+{pet_s:>{w - 1}}", "-" * w, f"{net_s:>{w}}"]
         fields.append(("Total", "```\n" + "\n".join(sum_lines) + "\n```", False))
-        embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN if ran else LIVE)
+        embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN)
         await ctx.send(embed=embed)
-        reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
         if reminded:
             longest = max(reminded)
             await ctx.send(view=remind_card(ctx, f"⏳ Longest cooldown is up in **{human_time(longest)}**.", longest, "all"))

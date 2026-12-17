@@ -258,11 +258,28 @@ class Admin(commands.Cog):
     async def add_money(self, ctx: commands.Context, user: discord.Member, amount: Amount, account: Account = None):
         await self._change(ctx, user, amount, account, +1)
 
-    @commands.hybrid_group(name="remove", description="Remove money")
+    @commands.hybrid_group(name="remove", fallback="member", invoke_without_command=True,
+                           description="Remove money: cash first, then bank (bank goes negative if short)")
     @commands.guild_only()
     @app_commands.default_permissions(administrator=True)
-    async def remove_group(self, ctx: commands.Context):
-        await group_help(ctx)
+    @app_commands.describe(user="Member to remove money from", amount="Amount to remove")
+    async def remove_group(self, ctx: commands.Context, user: discord.Member, amount: Amount):
+        if not await self.check(ctx):
+            return
+        if user.bot:
+            return await ctx.send("Bots don't have accounts.", ephemeral=False)
+        g = ctx.guild.id
+        from_cash, from_bank = await self.bot.db.debit(g, user.id, amount)
+        cash, bank = await self.bot.db.accounts(g, user.id)
+        parts = []
+        if from_cash:
+            parts.append(f"{fmt(from_cash, g)} from cash")
+        if from_bank:
+            parts.append(f"{fmt(from_bank, g)} from bank")
+        await ctx.send(f"Removed {' and '.join(parts)} from {user.mention}. "
+                       f"Cash: **{fmt(cash, g)}** | Bank: **{fmt(bank, g)}**", allowed_mentions=NO_MENTIONS)
+        await self.bot.audit(g, f"🛠️ {ctx.author.mention} removed {fmt(amount, g)} from {user.mention} "
+                                f"(cash {fmt(from_cash, g)}, bank {fmt(from_bank, g)}). Bank now {fmt(bank, g)}.")
 
     @remove_group.group(name="money", description="Remove money from a member", fallback="member")
     @commands.guild_only()
