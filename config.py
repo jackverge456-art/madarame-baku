@@ -500,3 +500,18 @@ def pet_trade_value(price: int, pet_id: str, level: int) -> int:
     share = PET_TRADE_MIN_SHARE + (1 - PET_TRADE_MIN_SHARE) * (level - 1) / max(1, top - 1)
     return max(1, round(price * share))
 
+
+
+def apply_pet_boost(tiers, probs, pet_boost: float):
+    """Multiply the Epic and Legendary chances by (1 + pet_boost), exactly. A 10% boost turns a 1% Legendary chance into
+    1.1%. The other tiers give up the extra between them, so the chances still add up to 100%."""
+    if not pet_boost:
+        return list(probs)
+    epic_legendary = [t in LURE_RARITIES for t in tiers]
+    el_old = sum(p for p, e in zip(probs, epic_legendary) if e)
+    rest_old = 1 - el_old
+    if el_old <= 0 or rest_old <= 0:
+        return list(probs)
+    el_new = min(el_old * (1 + pet_boost), 1.0)
+    rest_factor = (1 - el_new) / rest_old
+    return [p * (1 + pet_boost) if e else p * rest_factor for p, e in zip(probs, epic_legendary)]

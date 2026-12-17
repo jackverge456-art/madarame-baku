@@ -21,6 +21,7 @@ class RemindCard(discord.ui.LayoutView):
         self.user_id = user_id
         self.command = command
         self.seconds = seconds
+        self.text = text
         self.button = discord.ui.Button(label="Remind me", emoji="⏰", style=discord.ButtonStyle.secondary)
         self.button.callback = self._remind
         card = discord.ui.Container(accent_colour=tone(text))

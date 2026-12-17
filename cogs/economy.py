@@ -1,7 +1,8 @@
 import config
-from reminders import remind_card
+from reminders import RemindCard, remind_card
 from favourites import ping_favourites
 import activity
+import petgain
 import copy
 import logging
 import random
@@ -18,7 +19,7 @@ from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCES
                     ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration
-from gamefmt import LIVE, card
+from gamefmt import LIVE, WIN, card
 from utils import hidden_pet_bonus, pet_pay_boost, roll_pet, roll_pet_bonuses
 from cogs.pvp import start_wild_encounter
 
@@ -135,6 +136,7 @@ class Economy(commands.Cog):
             return ""
         total = sum(amount for _, amount in wins)
         await db.add(g, user_id, total)
+        petgain.add(total)
         per_pet: dict[str, int] = {}
         for pet_id, amount in wins:
             per_pet[pet_id] = per_pet.get(pet_id, 0) + amount
@@ -210,6 +212,7 @@ class Economy(commands.Cog):
             return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
         msg = "🧭 " + random.choice(EXPLORE_LINES).format(f"**{fmt(pay, g)}**") + "."
         if boost_rarity and boost_pay > base_pay:
+            petgain.add(boost_pay - base_pay)
             msg += f"\n🐾 Your {boost_rarity} pet added **{fmt(boost_pay - base_pay, g)}**."
         msg += await self.pet_bonus_text(g, uid, base)
         owned_items = await db.items_owned(g, uid)
@@ -354,9 +357,11 @@ class Economy(commands.Cog):
     # The income commands commands runs, in the order they're shown. Rob needs a target, so it isn't here.
     DOALL_COMMANDS = ("dig", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure", "exploration")
 
-    async def _run_for_doall(self, ctx: commands.Context, cmd: commands.Command) -> tuple[str, int]:
-        """Run one income command as if the member typed it. Returns (what it said, cash it gained or lost)."""
+    async def _run_for_all(self, ctx: commands.Context, cmd: commands.Command) -> dict:
+        """Run one income command as if the member typed it. Returns its status ('ok', 'cooldown' or 'error'), what it
+        said, the cash it gained or lost, how long it's on cooldown for, and the coins its pets added."""
         said: list[str] = []
+        cooling: dict = {}
 
         class _Sent:
             async def edit(self, **kwargs):
@@ -366,7 +371,11 @@ class Economy(commands.Cog):
                 pass
 
         async def capture(content=None, **kwargs):
-            said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
+            view = kwargs.get("view")
+            if isinstance(view, RemindCard):          # a cooldown message: keep the time left, not the text
+                cooling["left"] = view.seconds
+            else:
+                said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
             return _Sent()
 
         fake = copy.copy(ctx)                    # same author, guild and channel; replies are captured instead of sent
@@ -381,15 +390,25 @@ class Economy(commands.Cog):
         fake.args, fake.kwargs = [], {}
         db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
         before = await db.balance(g, uid)
+        holder = petgain.start()
+        status, text = "ok", ""
         try:
             await cmd.invoke(fake)               # runs the command's own checks and cooldown, same as typing it
             text = said[-1] if said else "Done."
+            if "left" in cooling:
+                status = "cooldown"
+        except commands.CommandOnCooldown as e:
+            status, cooling["left"] = "cooldown", e.retry_after
         except commands.CommandError as e:
-            text = f"❌ {e}"
+            status, text = "error", f"❌ {e}"
         except Exception:
             logging.exception("all: %s failed", cmd.name)
-            text = "❌ Something went wrong."
-        return text, await db.balance(g, uid) - before
+            status, text = "error", "❌ Something went wrong."
+        gain = await db.balance(g, uid) - before
+        # pet coins only count when the command actually paid out; pet lines are shown once, as a total, not per command
+        text = "\n".join(line for line in text.split("\n") if "🐾" not in line).strip()
+        return {"status": status, "text": text, "gain": gain, "left": cooling.get("left"),
+                "pets": holder[0] if status == "ok" else 0}
 
     @commands.hybrid_command(name="all", description="Run every income command at once and see each result (roles set by admins)")
     @commands.guild_only()
@@ -401,24 +420,39 @@ class Economy(commands.Cog):
         if not any(r.id in allowed for r in ctx.author.roles):
             return await ctx.send("You need one of the roles admins set for all.", ephemeral=False)
         await ctx.defer()                        # the commands take a moment between them
-        fields, net = [], 0
+        results = []
         for name in self.DOALL_COMMANDS:
             cmd = self.bot.get_command(name)
             if cmd is None:
                 continue
-            text, gain = await self._run_for_doall(ctx, cmd)
-            net += gain
+            results.append((name.title(), await self._run_for_all(ctx, cmd)))
+        ran = [(name, r) for name, r in results if r["status"] == "ok"]
+        cooling = [(name, r["left"]) for name, r in results if r["status"] == "cooldown"]
+        net = sum(r["gain"] for _, r in results)
+
+        fields = []
+        for name, r in ran:
+            gain = r["gain"]
             if gain > 0:
                 line = f"+{fmt(gain, g)}"
             elif gain < 0:
                 line = f"-{fmt(-gain, g)}"
             else:
                 line = "No cash change"
-            fields.append((name.title(), f"{text[:800]}\n**{line}**"[:1024], False))
+            fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
+        pet_total = sum(r["pets"] for _, r in ran)
+        if pet_total:
+            fields.append(("🐾 Pets", f"Pets added **{fmt(pet_total, g)}** in total", False))
+        if cooling:
+            fields.append(("⏳ On cooldown", "\n".join(f"• **{name}**: {human_time(left)}" for name, left in cooling)[:1024],
+                           False))
         sign = "+" if net >= 0 else "-"
-        embed = card(ctx.author, "🧰 Do all", "Every income command, in one go. Rob is left out, since it needs a target.",
-                     fields, f"Net: {sign}{fmt(abs(net), g)}", LIVE)
+        embed = card(ctx.author, "🧰 Do all", "Every income command, in one go.", fields,
+                     f"Net: {sign}{fmt(abs(net), g)}", WIN if ran else LIVE)
         await ctx.send(embed=embed)
+        if cooling:
+            longest = max(left for _, left in cooling)
+            await ctx.send(view=remind_card(ctx, f"⏳ Longest cooldown is up in **{human_time(longest)}**.", longest, "all"))
 
     @commands.hybrid_command(name="allroles", description="Admin: choose which roles can use all")
     @commands.guild_only()

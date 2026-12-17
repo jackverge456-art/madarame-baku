@@ -65,9 +65,10 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
 
     roles = (
         "Some roles come with perks. Admins choose which roles get them.\n"
-        "• **Server boosters** get a better chance of finding Epic and Legendary pets, both while exploring and at the pet merchant.\n"
+        "• **Server boosters** get a better chance of finding Epic and Legendary pets, both while exploring and at the pet merchant. "
+        f"They can also use `{p}all`, which runs your income commands at once.\n"
         "• **Kakerou members** get the same boost to finding Epic and Legendary pets.\n"
-        f"• `{p}collect` pays income from your roles, and `{p}all` runs your income commands at once if an admin lets your role use it.\n")
+        f"• `{p}collect` pays income from your roles.\n")
 
     market = (
         f"• **Pet merchant:** `{p}pet merchant` shows pets for sale. Offers change over time.\n"

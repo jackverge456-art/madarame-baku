@@ -3,6 +3,7 @@ from reminders import remind_card
 import config
 from config import pet_sell_value
 import activity
+import petgain
 import random
 import re
 from typing import Literal, Optional
@@ -14,7 +15,7 @@ from discord.ext import commands
 from cogs.economy import human_time
 from cogs.pvp import PetDuelView, start_challenge
 from cogs.shop import price_button
-from config import (is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
+from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level)
 from utils import buy_retry_wait, mark_buy_try
@@ -48,17 +49,21 @@ def new_pet_id(guild_id: int, name: str) -> str:
     return pid
 
 
-def roll_offers(guild_id: int, count: int = MERCHANT_OFFERS, boost: dict | None = None) -> list[str]:
+def roll_offers(guild_id: int, count: int = MERCHANT_OFFERS, boost: dict | None = None,
+                pet_boost: float = 0.0) -> list[str]:
     """Random Rare or better pets. Tier odds are the same weights as finding a pet while working.
-    boost multiplies the odds of a tier (the roaming merchant uses it to favour higher tiers a little)."""
+    boost multiplies the odds of a tier (the roaming merchant uses it to favour higher tiers a little).
+    pet_boost raises the Epic and Legendary odds exactly, as finding a pet does."""
     tiers = list(MERCHANT_PRICE_MULT)
     weights = [RARITIES[t][0] * (boost or {}).get(t, 1) for t in tiers]
+    total = sum(weights)
+    probs = apply_pet_boost(tiers, [w / total for w in weights], pet_boost)
     known = pets_for(guild_id)
     offers: list[str] = []
     for _ in range(count * 50):                                   # bounded, so an empty tier can't hang the command
         if len(offers) >= count:
             break
-        tier = random.choices(tiers, weights=weights)[0]          # exact tier odds, as when finding a pet
+        tier = random.choices(tiers, weights=probs)[0]           # exact tier odds, as when finding a pet
         pool = [p for p, v in known.items() if v[2] == tier and p not in offers]
         if pool:
             offers.append(random.choice(pool))
@@ -338,8 +343,7 @@ class Pets(commands.Cog):
         if left:
             return await ctx.send(view=remind_card(ctx, f"The merchant has moved on. He'll be back in **{human_time(left)}**.", left), ephemeral=False)
         boost_pct = db.best_pet_boost(g, [r.id for r in ctx.author.roles])
-        boost = {t: 1 + boost_pct for t in ("Epic", "Legendary")} if boost_pct else None
-        view = MerchantView(db, g, ctx.author, roll_offers(g, boost=boost), db.settings(g)["base_rate"])
+        view = MerchantView(db, g, ctx.author, roll_offers(g, pet_boost=boost_pct), db.settings(g)["base_rate"])
         view.message = await ctx.send(view=view)
 
     @pet.command(name="favourite", description="Favourite a pet you own. It can't be swapped out, and you're pinged when it appears")
@@ -490,6 +494,8 @@ class Pets(commands.Cog):
                                   f"**{human_time(left)}**.", left), ephemeral=False)
         place = random.choice(["a dark forest", "an abandoned mine", "a sunken ship", "a mountain pass",
                                "a hidden cave", "a ruined castle"])
+        if boost_rarity and boost_pay > base_pay:
+            petgain.add(boost_pay - base_pay)
         extra = f"\n🐾 Your {boost_rarity} pet added **{fmt(boost_pay - base_pay, g)}**." if boost_rarity and boost_pay > base_pay else ""
         await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!{extra}")
 

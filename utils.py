@@ -8,8 +8,9 @@ import time
 from discord.ext import commands
 
 import config
+import petgain
 from config import RACE_POWER, pet_level_mult, pet_max_level
-from config import (LURE_RARITIES, MAX_BET, PET_BONUS, PET_PAY_BOOST, pet_hidden_bonus, EXPLORE_PET_CHANCE, PETS,
+from config import (apply_pet_boost, LURE_RARITIES, MAX_BET, PET_BONUS, PET_PAY_BOOST, pet_hidden_bonus, EXPLORE_PET_CHANCE, PETS,
                     RARITIES, SHOP_ITEMS, pets_for)
 
 Amount = commands.Range[int, 1, 10**12]
@@ -52,9 +53,11 @@ def roll_pet(guild_id: int, lure: bool = False, pet_boost: float = 0.0) -> str |
     tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
     if not tiers:
         return None
-    boost = (SHOP_ITEMS["mythic_lure"][3] if lure else 1) * (1 + pet_boost)
-    weights = [RARITIES[r][0] * (boost if r in LURE_RARITIES else 1) for r in tiers]
-    tier = random.choices(tiers, weights=weights)[0]
+    lure_mult = SHOP_ITEMS["mythic_lure"][3] if lure else 1
+    weights = [RARITIES[r][0] * (lure_mult if r in LURE_RARITIES else 1) for r in tiers]
+    total = sum(weights)
+    probs = apply_pet_boost(tiers, [w / total for w in weights], pet_boost)
+    tier = random.choices(tiers, weights=probs)[0]
     return random.choice([pid for pid, p in pool.items() if p[2] == tier])
 
 
@@ -69,7 +72,9 @@ async def hidden_pet_bonus(db, guild_id: int, user_id: int, command: str, amount
             cmd, pct = pet_hidden_bonus(pid)
             if cmd == command:
                 share += pct
-    return round(amount * share)
+    bonus = round(amount * share)
+    petgain.add(bonus)
+    return bonus
 
 
 def pet_pay_boost(owned: dict[str, int]) -> tuple[float, str | None]:
