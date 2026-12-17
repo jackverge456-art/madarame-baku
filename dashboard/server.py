@@ -179,6 +179,8 @@ td{padding:8px;border-bottom:1px solid #7a64b6}
 .label{font-size:11px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:14px 0 6px}
 .codebox{display:flex;justify-content:space-between;align-items:center;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:var(--text)}
 .copy{background:#4b2f8f;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
+.sec-tools{display:flex;gap:6px;justify-content:flex-end;margin:0 0 6px}
+.sec-tools .btn{padding:4px 10px;font-size:12px}
 .flash{background:#7a64b6;border:1px solid #b02a3c;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#ffffff;font-size:14px}
 """
 
@@ -308,6 +310,7 @@ function swapMain(html, finalUrl, hash, push) {
   document.title = doc.title;
   if (push) history.pushState({}, '', finalUrl + (hash || ''));
   applyAppearance(savedBackground());
+  applyLayout();
   const target = hash ? document.querySelector(hash) : null;
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
   applyFilter();
@@ -363,6 +366,53 @@ window.addEventListener('popstate', () => {
 
 applyFilter();
 markActive();
+const LAYOUT_KEY = 'dash-layout-overview';
+
+function savedLayout() {
+  try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); } catch (e) { return null; }
+}
+function setOrder(box, keys) {
+  const els = {};
+  [...box.children].forEach(el => { els[el.dataset.sec] = el; });
+  const order = keys.filter(k => els[k]);
+  Object.keys(els).forEach(k => { if (!order.includes(k)) order.push(k); });
+  order.forEach(k => box.appendChild(els[k]));
+}
+function currentOrder(box) {
+  return [...box.children].map(el => el.dataset.sec);
+}
+function applyLayout() {
+  const box = document.getElementById('dash-sections');
+  if (!box) return;
+  const saved = savedLayout();
+  setOrder(box, Array.isArray(saved) ? saved : []);
+  [...box.children].forEach(el => {
+    if (el.querySelector('.sec-tools')) return;
+    const bar = document.createElement('div');
+    bar.className = 'sec-tools';
+    bar.innerHTML = "<button class='btn ghost' type='button' data-move='-1'>Up</button>" +
+                    "<button class='btn ghost' type='button' data-move='1'>Down</button>";
+    el.prepend(bar);
+  });
+}
+document.addEventListener('click', e => {
+  const box = document.getElementById('dash-sections');
+  if (!box) return;
+  const move = e.target.closest('[data-move]');
+  if (move) {
+    const el = move.closest('.dash-sec');
+    const dir = Number(move.dataset.move);
+    if (dir < 0 && el.previousElementSibling) box.insertBefore(el, el.previousElementSibling);
+    if (dir > 0 && el.nextElementSibling) box.insertBefore(el.nextElementSibling, el);
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(currentOrder(box))); } catch (err) { /* storage blocked: keep it for this visit */ }
+    return;
+  }
+  if (e.target.id === 'layout-reset') {
+    try { localStorage.removeItem(LAYOUT_KEY); } catch (err) { /* ignore */ }
+    setOrder(box, box.dataset.default.split(','));
+  }
+});
+applyLayout();
 """
 
 
@@ -424,7 +474,7 @@ async def commands_page(request: web.Request) -> web.Response:
 
 
 async def overview(request: web.Request) -> web.Response:
-    """Read-only server overview, styled like the reference dashboard."""
+    """Read-only server overview. Its sections can be reordered in the browser (see the layout script in APP_JS)."""
     session = _admin_session(request)
     if session is None:
         raise web.HTTPFound("/login" if _current_session(request) is None else "/")
@@ -462,40 +512,63 @@ async def overview(request: web.Request) -> web.Response:
                        for label, value, dim in items)
 
     richest = name_of(stats["richest_id"]) if stats["richest_id"] else "nobody"
+    sections = {
+        "stats": (
+            "<div class='stats'>"
+            f"<div class='stat searchable'><small>Accounts</small><div>{stats['accounts']:,}</div></div>"
+            f"<div class='stat searchable'><small>Cash in circulation</small><div>{symbol} {stats['cash']:,}</div></div>"
+            f"<div class='stat searchable'><small>Bank total</small><div>{symbol} {stats['bank']:,}</div></div>"
+            f"<div class='stat searchable'><small>Richest member</small><div>{richest}</div></div>"
+            "</div>"
+        ),
+        "summary": (
+            "<div class='grid'>"
+            "<div class='card searchable'><h3>Economy &amp; Store</h3><p>Currency and payout settings.</p>"
+            + tags([("Currency", symbol or "none", False), ("Base rate", str(cfg.get("base_rate", "-")), False),
+                    ("Prefix", html.escape(str(cfg.get("prefix", ","))), False),
+                    ("Max bet", str(cfg.get("max_bet", "none")), False)]) + "</div>"
+            "<div class='card searchable'><h3>Income &amp; Rewards</h3><p>Role income and chat earnings.</p>"
+            + tags([("Roles paying income", str(len(income)), False),
+                    ("Chat income", str(cfg.get("chat_amount", "off")), False)]) + "</div>"
+            "<div class='card searchable'><h3>Roles &amp; Boosts</h3><p>House edges and pet boosts by role.</p>"
+            + tags([("House edge set", str(len(edges)), False), ("Pet boosts set", str(len(boosts)), False)]) + "</div>"
+            "<div class='card searchable'><h3>Cooldowns</h3><p>Commands with a custom cooldown.</p>"
+            + tags([("Custom cooldowns", str(len(overrides)), False)]) + "</div>"
+            "</div>"
+        ),
+        "settings": (
+            "<section class='panel searchable' id='settings'><h2>Settings</h2>"
+            f"<p>Currency {symbol or 'none'} · Base rate {cfg.get('base_rate', '-')} · Prefix {html.escape(str(cfg.get('prefix', ',')))} "
+            f"· Max bet {cfg.get('max_bet', 'none')} · Chat income {cfg.get('chat_amount', 'off')}</p></section>"
+        ),
+        "economy": (
+            "<section class='panel searchable' id='economy'><h2>Economy</h2><p class='empty'>Totals are shown at the top of this page.</p></section>"
+        ),
+        "top": (
+            "<section class='panel searchable' id='top'><h2>Top members by net worth</h2>"
+            + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
+        ),
+        "income": (
+            "<section class='panel searchable' id='income'><h2>Role income</h2>"
+            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
+        ),
+        "roles": (
+            "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
+            + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
+        ),
+        "cooldowns": (
+            "<section class='panel searchable' id='cooldowns'><h2>Cooldown overrides</h2>"
+            + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
+        ),
+    }
+    default_order = ",".join(sections)
+    blocks = "".join(f"<div class='dash-sec' data-sec='{key}'>{content}</div>" for key, content in sections.items())
     body = (
         f"<div class='head'><h1>{html.escape(guild.name)}</h1>"
         "<p>Read-only overview. Changes are made with bot commands for now.</p></div>"
-        "<div class='stats'>"
-        f"<div class='stat searchable'><small>Accounts</small><div>{stats['accounts']:,}</div></div>"
-        f"<div class='stat searchable'><small>Cash in circulation</small><div>{symbol} {stats['cash']:,}</div></div>"
-        f"<div class='stat searchable'><small>Bank total</small><div>{symbol} {stats['bank']:,}</div></div>"
-        f"<div class='stat searchable'><small>Richest member</small><div>{richest}</div></div>"
-        "</div>"
-        "<div class='grid'>"
-        "<div class='card searchable'><h3>Economy &amp; Store</h3><p>Currency and payout settings.</p>"
-        + tags([("Currency", symbol or "none", False), ("Base rate", str(cfg.get("base_rate", "-")), False),
-                ("Prefix", html.escape(str(cfg.get("prefix", ","))), False),
-                ("Max bet", str(cfg.get("max_bet", "none")), False)]) + "</div>"
-        "<div class='card searchable'><h3>Income &amp; Rewards</h3><p>Role income and chat earnings.</p>"
-        + tags([("Roles paying income", str(len(income)), False),
-                ("Chat income", str(cfg.get("chat_amount", "off")), False)]) + "</div>"
-        "<div class='card searchable'><h3>Roles &amp; Boosts</h3><p>House edges and pet boosts by role.</p>"
-        + tags([("House edge set", str(len(edges)), False), ("Pet boosts set", str(len(boosts)), False)]) + "</div>"
-        "<div class='card searchable'><h3>Cooldowns</h3><p>Commands with a custom cooldown.</p>"
-        + tags([("Custom cooldowns", str(len(overrides)), False)]) + "</div>"
-        "</div>"
-        "<section class='panel searchable' id='settings'><h2>Settings</h2>"
-        f"<p>Currency {symbol or 'none'} · Base rate {cfg.get('base_rate', '-')} · Prefix {html.escape(str(cfg.get('prefix', ',')))} "
-        f"· Max bet {cfg.get('max_bet', 'none')} · Chat income {cfg.get('chat_amount', 'off')}</p></section>"
-        "<section class='panel searchable' id='economy'><h2>Economy</h2><p class='empty'>Totals are shown at the top of this page.</p></section>"
-        "<section class='panel searchable' id='top'><h2>Top members by net worth</h2>"
-        + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
-        "<section class='panel searchable' id='income'><h2>Role income</h2>"
-        + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
-        "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
-        + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
-        "<section class='panel searchable' id='cooldowns'><h2>Cooldown overrides</h2>"
-        + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
+        "<div class='row'><button class='btn ghost' id='layout-reset' type='button'>Reset layout</button>"
+        "<span class='hint' style='margin:0'>Use Up and Down on a section to move it. Saved in this browser.</span></div>"
+        f"<div id='dash-sections' data-default='{default_order}'>{blocks}</div>"
     )
     return _shell("Server overview", body, bot)
 
