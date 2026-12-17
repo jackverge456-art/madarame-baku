@@ -129,55 +129,55 @@ async def home(request: web.Request) -> web.Response:
 
 SHELL_CSS = """
 *{box-sizing:border-box}
-body{margin:0;font-family:Georgia,'Palatino Linotype','Book Antiqua',Palatino,serif;background:#1b1c24;color:#f1f1f6;display:flex;min-height:100vh}
+body{margin:0;font-family:Georgia,'Palatino Linotype','Book Antiqua',Palatino,serif;background:#9e88d8;color:#ffffff;display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
-.search{width:100%;max-width:420px;background:#252630;border:1px solid #34354a;border-radius:8px;color:#f1f1f6;padding:10px 12px;font-size:14px;margin-bottom:20px}
-.side{width:230px;background:#20212b;border-right:1px solid #34354a;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
-.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #34354a;margin-bottom:6px}
-.side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#f47f9f;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
+.search{width:100%;max-width:420px;background:#8c77c6;border:1px solid #7560b0;border-radius:8px;color:#ffffff;padding:10px 12px;font-size:14px;margin-bottom:20px}
+.side{width:230px;background:#8c77c6;border-right:1px solid #7560b0;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
+.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #7560b0;margin-bottom:6px}
+.side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#b02a3c;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
 .side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
-.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#b4b7c7;font-size:14px}
-.side a:hover{background:#2c2d3a;color:#fff}
-.side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:#f3f3f8;letter-spacing:.02em;padding-left:14px}
-.side a.cmd::before{content:'\\203A';color:#f47f9f;font-weight:700;margin-right:8px}
-.side a.cmd:hover{color:#f47f9f}
-.cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid #f47f9f;padding-left:10px;margin:0 0 6px}
-.cmdname a{color:#f3f3f8}
-.side a.on{background:#2c2d3a;color:#fff;border-left-color:#f47f9f}
+.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#f1ecfb;font-size:14px}
+.side a:hover{background:#7a64b6;color:#fff}
+.side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:#ffffff;letter-spacing:.02em;padding-left:14px}
+.side a.cmd::before{content:'\\203A';color:#b02a3c;font-weight:700;margin-right:8px}
+.side a.cmd:hover{color:#b02a3c}
+.cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid #b02a3c;padding-left:10px;margin:0 0 6px}
+.cmdname a{color:#ffffff}
+.side a.on{background:#7a64b6;color:#fff;border-left-color:#b02a3c}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
-.head{background:#252630;border:1px solid #34354a;border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:20px 24px;margin-bottom:20px}
 .head h1{margin:0 0 4px;font-size:22px;color:#fff}
-.head p{margin:0;color:#8d90a0;font-size:14px}
+.head p{margin:0;color:#efe9fb;font-size:14px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
-.stat{background:#252630;border:1px solid #34354a;border-radius:10px;padding:14px 16px}
-.stat small{color:#8d90a0;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.stat{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:14px 16px}
+.stat small{color:#efe9fb;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 .stat div{font-size:20px;font-weight:600;color:#fff;margin-top:4px}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
-.card{background:#252630;border:1px solid #34354a;border-radius:10px;padding:16px 18px}
+.card{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:16px 18px}
 .card h3{margin:0 0 4px;font-size:15px;color:#fff}
-.card p{margin:0 0 10px;font-size:13px;color:#8d90a0}
-.tag{display:inline-block;background:#f47f9f;color:#1b1c24;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
-.tag.dim{background:#1c1c1c;color:#f1f1f6;font-weight:400}
-.panel{background:#252630;border:1px solid #34354a;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
+.card p{margin:0 0 10px;font-size:13px;color:#efe9fb}
+.tag{display:inline-block;background:#b02a3c;color:#ffffff;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
+.tag.dim{background:#1c1c1c;color:#ffffff;font-weight:400}
+.panel{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:16px;color:#fff}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:#8d90a0;font-weight:500;padding:8px;border-bottom:1px solid #34354a}
-td{padding:8px;border-bottom:1px solid #2c2d3a}
-.empty{color:#80838f;font-size:14px}
+th{text-align:left;color:#efe9fb;font-weight:500;padding:8px;border-bottom:1px solid #7560b0}
+td{padding:8px;border-bottom:1px solid #7a64b6}
+.empty{color:#efe9fb;font-size:14px}
 .field{display:flex;align-items:stretch;margin-right:12px}
-.field input{width:90px;background:#252630;border:1px solid #34354a;border-right:none;border-radius:6px 0 0 6px;color:#f1f1f6;padding:10px 12px;font-size:14px}
-.field span{display:flex;align-items:center;padding:0 12px;background:#2c2d3a;border:1px solid #34354a;border-radius:0 6px 6px 0;color:#80838f;font-size:13px}
+.field input{width:90px;background:#8c77c6;border:1px solid #7560b0;border-right:none;border-radius:6px 0 0 6px;color:#ffffff;padding:10px 12px;font-size:14px}
+.field span{display:flex;align-items:center;padding:0 12px;background:#7a64b6;border:1px solid #7560b0;border-radius:0 6px 6px 0;color:#efe9fb;font-size:13px}
 .row{display:flex;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
-.btn{background:#f47f9f;color:#1b1c24;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
-.btn.ghost{background:transparent;color:#b4b7c7;border:1px solid #34354a}
-.hint{color:#80838f;font-size:13px;margin:0 0 10px}
+.btn{background:#b02a3c;color:#ffffff;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
+.btn.ghost{background:transparent;color:#f1ecfb;border:1px solid #7560b0}
+.hint{color:#efe9fb;font-size:13px;margin:0 0 10px}
 .badge{display:inline-block;font-size:11px;font-weight:600;border-radius:4px;padding:3px 7px;margin-right:6px;vertical-align:middle}
-.badge.slash{background:#2b2e4a;color:#a9b0ff;border:1px solid #44497a}
-.badge.prefix{background:#2c2d3a;color:#b4b7c7;border:1px solid #34354a}
-.label{font-size:11px;letter-spacing:.08em;color:#8d90a0;text-transform:uppercase;margin:14px 0 6px}
-.codebox{display:flex;justify-content:space-between;align-items:center;background:#1b1c24;border:1px solid #34354a;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#f1f1f6}
-.copy{background:#8e95f2;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
-.flash{background:#2c2d3a;border:1px solid #f47f9f;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#f1f1f6;font-size:14px}
+.badge.slash{background:#6a54a8;color:#efe9fb;border:1px solid #5b4596}
+.badge.prefix{background:#7a64b6;color:#f1ecfb;border:1px solid #7560b0}
+.label{font-size:11px;letter-spacing:.08em;color:#efe9fb;text-transform:uppercase;margin:14px 0 6px}
+.codebox{display:flex;justify-content:space-between;align-items:center;background:#8270bc;border:1px solid #7560b0;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#ffffff}
+.copy{background:#4b2f8f;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
+.flash{background:#7a64b6;border:1px solid #b02a3c;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#ffffff;font-size:14px}
 """
 
 
@@ -222,20 +222,104 @@ def admin_sections(bot) -> dict[str, list[tuple[str, object]]]:
     return by_section
 
 
+def section_slug(section: str) -> str:
+    return "sec-" + re.sub(r"[^a-z0-9]+", "-", section.lower()).strip("-")
+
+
+def section_index(sections: list[str]) -> str:
+    """Jump links to each section of a list page."""
+    links = "".join(f"<a class='btn ghost' href='#{section_slug(sec)}' style='text-decoration:none;margin:0 8px 8px 0;display:inline-block'>"
+                    f"{html.escape(sec)}</a>" for sec in sections)
+    return f"<section class='panel'><h2>Sections</h2>{links}</section>"
+
+
 def anchor(name: str) -> str:
     return "cmd-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
 APP_JS = """
+history.scrollRestoration = 'manual';
+const SKIP_PATHS = ['/logout', '/login', '/callback'];
+
+function applyFilter() {
+  const q = document.getElementById('q');
+  if (!q) return;
+  const t = q.value.trim().toLowerCase();
+  document.querySelectorAll('.searchable').forEach(el => {
+    el.style.display = (!t || el.textContent.toLowerCase().includes(t)) ? '' : 'none';
+  });
+  document.querySelectorAll('.side a[data-search]').forEach(a => {
+    a.style.display = (!t || a.textContent.toLowerCase().includes(t)) ? '' : 'none';
+  });
+}
+
+function markActive() {
+  document.querySelectorAll('.side a[href]').forEach(a => {
+    const u = new URL(a.href, location.href);
+    a.classList.toggle('on', u.pathname === location.pathname && (!u.hash || u.hash === location.hash));
+  });
+}
+
+function showMessage(text) {
+  const main = document.querySelector('.main');
+  if (!main) return;
+  const box = document.createElement('div');
+  box.className = 'flash';
+  box.textContent = text;
+  main.prepend(box);
+}
+
+function swapMain(html, finalUrl, hash, push) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const fresh = doc.querySelector('.main');
+  if (!fresh) { location.href = finalUrl; return; }
+  document.querySelector('.main').replaceWith(fresh);
+  document.title = doc.title;
+  if (push) history.pushState({}, '', finalUrl + (hash || ''));
+  const target = hash ? document.querySelector(hash) : null;
+  if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
+  applyFilter();
+  markActive();
+}
+
+async function loadPage(url, method, body, push) {
+  const u = new URL(url, location.href);
+  const res = await fetch(u.pathname + u.search, { method, body, credentials: 'same-origin' });
+  if (!res.ok) { showMessage(await res.text()); return; }
+  const html = await res.text();
+  const finalUrl = new URL(res.url, location.href);
+  swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push);
+}
+
+document.addEventListener('input', e => { if (e.target.id === 'q') applyFilter(); });
+
 document.addEventListener('click', e => {
-  const b = e.target.closest('.copy');
-  if (b && navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy);
+  const copy = e.target.closest('.copy');
+  if (copy && navigator.clipboard) { navigator.clipboard.writeText(copy.dataset.copy); return; }
+  const a = e.target.closest('a[href]');
+  if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const raw = a.getAttribute('href');
+  if (raw.startsWith('#')) return;                       // same-page jumps (section index) stay native
+  const u = new URL(a.href, location.href);
+  if (u.origin !== location.origin || SKIP_PATHS.includes(u.pathname)) return;
+  e.preventDefault();
+  loadPage(u.pathname + u.search + u.hash, 'GET', undefined, true);
 });
-const q=document.getElementById('q');
-if(q){q.addEventListener('input',()=>{const t=q.value.trim().toLowerCase();
- document.querySelectorAll('.searchable').forEach(el=>{el.style.display=(!t||el.textContent.toLowerCase().includes(t))?'':'none';});
- document.querySelectorAll('.side a[data-search]').forEach(a=>{a.style.display=(!t||a.textContent.toLowerCase().includes(t))?'':'none';});
-});}
+
+document.addEventListener('submit', e => {
+  const form = e.target;
+  if (!form.closest('.main')) return;
+  e.preventDefault();
+  const u = new URL(form.action, location.href);
+  loadPage(u.pathname, 'POST', new FormData(form), true);
+});
+
+window.addEventListener('popstate', () => {
+  loadPage(location.pathname + location.search + location.hash, 'GET', undefined, false);
+});
+
+applyFilter();
+markActive();
 """
 
 
@@ -290,8 +374,8 @@ async def commands_page(request: web.Request) -> web.Response:
             items.append(f"<div class='card searchable' id='{anchor(name)}' style='margin-bottom:10px'>"
                          f"<h3 class='cmdname'><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
                          f"<p><code>{html.escape(usage)}</code></p><p>{html.escape(about)}</p></div>")
-        blocks.append(f"<section class='panel searchable'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
-    body = (f"<div class='head'><h1>Commands</h1><p>Every command shown in help. Use the search box to filter.</p></div>"
+        blocks.append(f"<section class='panel searchable' id='{section_slug(section)}'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
+    body = (section_index(order) + f"<div class='head'><h1>Commands</h1><p>Every command shown in help. Use the search box to filter.</p></div>"
             + "".join(blocks))
     return _shell("Commands", body, bot)
 
@@ -388,8 +472,8 @@ async def admin_page(request: web.Request) -> web.Response:
                          f"<h3 class='cmdname'><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
                          f"<p><code>{html.escape(name + ' ' + cmd.signature).strip()}</code></p>"
                          f"<p>{html.escape(text)}</p></div>")
-        blocks.append(f"<section class='panel searchable'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
-    body = ("<div class='head'><h1>Admin commands</h1><p>Every command from referee help. "
+        blocks.append(f"<section class='panel searchable' id='{section_slug(section)}'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
+    body = (section_index(list(admin_sections(bot).keys())) + "<div class='head'><h1>Admin commands</h1><p>Every command from referee help. "
             "Open one to see its details and change its cooldown.</p></div>" + "".join(blocks))
     return _shell("Admin commands", body, bot)
 
@@ -637,7 +721,7 @@ async def store_page(request: web.Request) -> web.Response:
         + ("".join(role_rows) or "<p class='empty'>No roles in the shop.</p>") +
         f"<form method='post' action='/store/role/add' class='row' style='margin-top:12px'>"
         f"<input type='hidden' name='csrf' value='{token}'>"
-        f"<label class='field'><select name='role' style='width:220px;background:#252630;color:#f1f1f6;border:1px solid #34354a;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
+        f"<label class='field'><select name='role' style='width:220px;background:#8c77c6;color:#ffffff;border:1px solid #7560b0;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
         f"{_money_field('price', None, 'price')}<button class='btn' type='submit'>Add role</button></form></section>")
 
     body = (
@@ -741,7 +825,7 @@ async def pets_page(request: web.Request) -> web.Response:
         "<div class='row'>"
         "<label class='field'><input name='name' type='text' maxlength='32' placeholder='name' style='width:200px'><span>name</span></label>"
         "<label class='field'><input name='emoji' type='text' maxlength='40' placeholder='🐉' style='width:90px'><span>emoji</span></label>"
-        f"<label class='field'><select name='rarity' style='background:#252630;color:#f1f1f6;border:1px solid #34354a;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
+        f"<label class='field'><select name='rarity' style='background:#8c77c6;color:#ffffff;border:1px solid #7560b0;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
         "</div><button class='btn' type='submit'>Create pet</button></form></section>")
 
     body = (
