@@ -440,15 +440,18 @@ class Economy(commands.Cog):
             else:
                 line = "No cash change"
             fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
+        if cooling:
+            fields.append(("⏳ On cooldown", "\n".join(f"• **{name}**: {human_time(left)}" for name, left in sorted(cooling, key=lambda c: c[1]))[:1024],
+                           False))
         pet_total = sum(r["pets"] for _, r in ran)
         if pet_total:
             fields.append(("🐾 Pets", f"Pets added **{fmt(pet_total, g)}** in total", False))
-        if cooling:
-            fields.append(("⏳ On cooldown", "\n".join(f"• **{name}**: {human_time(left)}" for name, left in cooling)[:1024],
-                           False))
-        sign = "+" if net >= 0 else "-"
-        embed = card(ctx.author, "🧰 Do all", "Every income command, in one go.", fields,
-                     f"Net: {sign}{fmt(abs(net), g)}", WIN if ran else LIVE)
+        command_total = net - pet_total          # pet coins are part of the net, so the commands are what's left
+        cmd_s, pet_s, net_s = f"{command_total:,}", f"{pet_total:,}", f"{net:,}"
+        w = max(len(cmd_s), len(pet_s) + 1, len(net_s))
+        sum_lines = [f"{cmd_s:>{w}}", f"+{pet_s:>{w - 1}}", "-" * w, f"{net_s:>{w}}"]
+        fields.append(("Total", "```\n" + "\n".join(sum_lines) + "\n```", False))
+        embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN if ran else LIVE)
         await ctx.send(embed=embed)
         reminded = [left for name, left in cooling if name != "Daily"]   # daily's 24h cooldown doesn't set the reminder
         if reminded:
