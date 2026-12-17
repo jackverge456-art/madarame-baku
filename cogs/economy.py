@@ -365,7 +365,7 @@ class Economy(commands.Cog):
         if kind == "ChatRecentlyActive":
             return f"General chat is busy. Try again in {int(e.retry_after + 0.999)}s."
         if kind == "IncomeBlocked":
-            return "Income is blocked in this channel right now."
+            return "Income is blocked in this channel right now because people are talking."
         if kind == "ChannelRestricted":
             return "Commands are locked in this channel." if getattr(e, "locked", False) else \
                 "Can't be used in this channel."
@@ -466,7 +466,11 @@ class Economy(commands.Cog):
         if pet_total:
             fields.append(("🐾 Pets", f"Pets added **{fmt(pet_total, g)}** in total", False))
         reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
-        if not ran:                              # everything blocked: one message only, no totals
+        if not ran and not cooling and all(r["status"] == "blocked" for _, r in results):
+            # the channel is blocked for every command: one plain message, not a row per command
+            reasons = list(dict.fromkeys(r["text"] for _, r in results))
+            return await ctx.send(" ".join(reasons))
+        if not ran:                              # some other failure or cooldown: keep the full card
             if reminded:
                 fields.append(("⏳ Longest cooldown", f"Up in **{human_time(max(reminded))}**", False))
             embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, LIVE)
