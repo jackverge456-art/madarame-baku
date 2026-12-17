@@ -357,6 +357,20 @@ class Economy(commands.Cog):
     # The income commands commands runs, in the order they're shown. Rob needs a target, so it isn't here.
     DOALL_COMMANDS = ("dig", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure", "exploration")
 
+    @staticmethod
+    def _blocked_reason(e: Exception) -> str:
+        """Say why a check stopped an income command inside !all. The check classes live in bot.py, which imports
+        this cog, so they are matched by name here instead of imported."""
+        kind = type(e).__name__
+        if kind == "ChatRecentlyActive":
+            return f"General chat is busy. Try again in {int(e.retry_after + 0.999)}s."
+        if kind == "IncomeBlocked":
+            return "Income is blocked in this channel right now."
+        if kind == "ChannelRestricted":
+            return "Commands are locked in this channel." if getattr(e, "locked", False) else \
+                "Can't be used in this channel."
+        return str(e) or "Blocked by a rule for this channel."
+
     async def _run_for_all(self, ctx: commands.Context, cmd: commands.Command) -> dict:
         """Run one income command as if the member typed it. Returns its status ('ok', 'cooldown' or 'error'), what it
         said, the cash it gained or lost, how long it's on cooldown for, and the coins its pets added."""
@@ -399,6 +413,8 @@ class Economy(commands.Cog):
                 status = "cooldown"
         except commands.CommandOnCooldown as e:
             status, cooling["left"] = "cooldown", e.retry_after
+        except commands.CheckFailure as e:       # channel locks, income-channel blocks, general chat busy
+            status, text = "blocked", self._blocked_reason(e)
         except commands.CommandError as e:
             status, text = "error", f"❌ {e}"
         except Exception:
@@ -418,7 +434,7 @@ class Economy(commands.Cog):
         if not allowed:
             return await ctx.send("Nobody can use all yet. An admin adds roles with `allroles add @role`.", ephemeral=False)
         if not any(r.id in allowed for r in ctx.author.roles):
-            return await ctx.send("You need one of the roles admins set for all.", ephemeral=False)
+            return await ctx.send("You need to be boosting kakerou to use this", ephemeral=False)
         await ctx.defer()                        # the commands take a moment between them
         results = []
         for name in self.DOALL_COMMANDS:
@@ -440,6 +456,9 @@ class Economy(commands.Cog):
             else:
                 line = "No cash change"
             fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
+        skipped = [(name, r["text"]) for name, r in results if r["status"] in ("blocked", "error")]
+        if skipped:                              # never let a failed command vanish from the card
+            fields.append(("⛔ Didn't run", "\n".join(f"• **{name}**: {text}" for name, text in skipped)[:1024], False))
         if cooling:
             fields.append(("⏳ On cooldown", "\n".join(f"• **{name}**: {human_time(left)}" for name, left in sorted(cooling, key=lambda c: c[1]))[:1024],
                            False))
