@@ -453,7 +453,7 @@ class Economy(commands.Cog):
         fields.append(("Total", "```\n" + "\n".join(sum_lines) + "\n```", False))
         embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN if ran else LIVE)
         await ctx.send(embed=embed)
-        reminded = [left for name, left in cooling if name != "Daily"]   # daily's 24h cooldown doesn't set the reminder
+        reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
         if reminded:
             longest = max(reminded)
             await ctx.send(view=remind_card(ctx, f"⏳ Longest cooldown is up in **{human_time(longest)}**.", longest, "all"))
