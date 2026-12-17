@@ -129,6 +129,12 @@ td{padding:8px;border-bottom:1px solid #161616}
 .btn{background:#d9a441;color:#000;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
 .btn.ghost{background:transparent;color:#b5b5b5;border:1px solid #262626}
 .hint{color:#7a7a7a;font-size:13px;margin:0 0 10px}
+.badge{display:inline-block;font-size:11px;font-weight:600;border-radius:4px;padding:3px 7px;margin-right:6px;vertical-align:middle}
+.badge.slash{background:#1d2640;color:#8fa6ff;border:1px solid #2f3f6b}
+.badge.prefix{background:#161616;color:#b5b5b5;border:1px solid #262626}
+.label{font-size:11px;letter-spacing:.08em;color:#8f8f8f;text-transform:uppercase;margin:14px 0 6px}
+.codebox{display:flex;justify-content:space-between;align-items:center;background:#0a0a0a;border:1px solid #262626;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#e6e6e6}
+.copy{background:#5865f2;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
 .flash{background:#161616;border:1px solid #d9a441;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#e6e6e6;font-size:14px}
 """
 
@@ -158,6 +164,22 @@ def help_sections(bot) -> dict[str, list[tuple[str, object]]]:
     return sections
 
 
+def admin_sections(bot) -> dict[str, list[tuple[str, object]]]:
+    """Every command in referee help (staff commands), grouped the same way referee help groups them."""
+    from cogs.help import REFEREE_SECTION
+    from config import required_permission
+    from discord.ext import commands
+    by_section: dict[str, list[tuple[str, object]]] = {}
+    for c in sorted(bot.walk_commands(), key=lambda c: c.qualified_name):
+        if not required_permission(c.qualified_name):
+            continue
+        if isinstance(c, commands.Group) and not getattr(c, "fallback", None):
+            continue
+        section = REFEREE_SECTION.get(c.qualified_name.split()[0], "Other")
+        by_section.setdefault(section, []).append((c.qualified_name, c))
+    return by_section
+
+
 def anchor(name: str) -> str:
     return "cmd-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
@@ -177,6 +199,7 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
         ("ECONOMY", [("Economy", "/overview#economy"), ("Top members", "/overview#top"), ("Settings", "/overview#settings")]),
         ("INCOME", [("Role income", "/overview#income"), ("Roles, edges & boosts", "/overview#roles")]),
         ("COOLDOWNS", [("Cooldowns", "/overview#cooldowns")]),
+        ("STORE", [("Store", "/store"), ("Pets", "/pets")]),
     ]
     parts = []
     for section, items in core:
@@ -186,6 +209,11 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
     for section, cmds in help_sections(bot).items():
         parts.append(f"<h4>{html.escape(section.upper())}</h4>")
         for name, _cmd in sorted(cmds, key=lambda c: c[0]):
+            parts.append(f"<a href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
+    parts.append("<h4>ADMIN</h4><a href='/admin' data-search>All admin commands</a>")
+    for section, cmds in admin_sections(bot).items():
+        parts.append(f"<h4>{html.escape(section.upper())}</h4>")
+        for name, _cmd in cmds:
             parts.append(f"<a href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
     parts.append("<h4>ACCOUNT</h4><a href='/logout' data-search>Log out</a>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -299,6 +327,27 @@ async def overview(request: web.Request) -> web.Response:
     return _shell("Server overview", body, bot)
 
 
+async def admin_page(request: web.Request) -> web.Response:
+    """Every admin command from referee help, with its usage and description. Each links to its own page."""
+    session = _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    blocks = []
+    for section, cmds in admin_sections(bot).items():
+        items = []
+        for name, cmd in cmds:
+            text = (cmd.description or cmd.short_doc or "").strip()
+            items.append(f"<div class='card searchable' id='{anchor(name)}' style='margin-bottom:10px'>"
+                         f"<h3><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
+                         f"<p><code>{html.escape(name + ' ' + cmd.signature).strip()}</code></p>"
+                         f"<p>{html.escape(text)}</p></div>")
+        blocks.append(f"<section class='panel searchable'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
+    body = ("<div class='head'><h1>Admin commands</h1><p>Every command from referee help. "
+            "Open one to see its details and change its cooldown.</p></div>" + "".join(blocks))
+    return _shell("Admin commands", body, bot)
+
+
 def _csrf(session: dict) -> str:
     return session.setdefault("csrf", secrets.token_urlsafe(16))
 
@@ -365,13 +414,57 @@ async def command_page(request: web.Request) -> web.Response:
         f"value='{html.escape(', '.join(aliases))}' style='width:100%;border-radius:6px'></label></section>"
     )
 
+    info = info_section(bot, g, cmd)
     body = (
-        f"<div class='head'><h1>{qname}</h1><p>{html.escape(cmd.description or '')}</p></div>"
+        info
         + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
         + cooldown_section + alias_section + bet_section
         + "<p><a href='/commands'>Back to all commands</a></p>"
     )
     return _shell(cmd.qualified_name, body, bot)
+
+
+def _copy_box(text: str) -> str:
+    return (f"<div class='codebox'><code>{html.escape(text)}</code>"
+            f"<button class='copy' type='button' data-copy=\"{html.escape(text, quote=True)}\" "
+            "onclick=\"navigator.clipboard.writeText(this.dataset.copy)\">Copy</button></div>")
+
+
+def _examples(usage: str) -> list[str]:
+    """Example lines built from the usage text. Only when every placeholder has a known example value."""
+    values = {"<bet>": "100", "<amount>": "500", "<member>": "@member", "<pet>": "mouse", "<number>": "1"}
+    out = usage
+    for key, val in values.items():
+        out = out.replace(key, val)
+    if "<" in out or ">" in out or "|" in out or "[" in out:
+        return []
+    return [out]
+
+
+def info_section(bot, g: int, cmd) -> str:
+    """The info shown at the top of a command page, laid out like the help screen: name, badges, usage, description."""
+    from discord.ext import commands
+    from game_info import GAMES
+    prefix = bot.db.prefix(g)
+    info = GAMES.get(cmd.qualified_name, {})
+    usage = info.get("usage") or f"{cmd.qualified_name} {cmd.signature}".strip()
+    about = info.get("about") or cmd.description or ""
+    slash = isinstance(cmd, commands.HybridCommand) and getattr(cmd, "app_command", None) is not None
+    badges = ("<span class='badge slash'>Slash</span>" if slash else "") + "<span class='badge prefix'>Prefix</span>"
+    prefix_usage = f"{prefix}{usage}"
+    parts = [
+        "<div class='head'><h1>" + html.escape(info.get("title", cmd.qualified_name)) + "</h1>"
+        + f"<p>{badges}{html.escape(about)}</p></div>",
+        "<section class='panel'><div class='label'>Usage</div>" + _copy_box(prefix_usage),
+    ]
+    if info.get("payouts"):
+        parts.append("<div class='label'>Payouts</div><p class='hint' style='margin:0'>"
+                     + html.escape(info["payouts"]) + "</p>")
+    examples = _examples(usage)
+    if examples:
+        parts.append("<div class='label'>Examples</div>" + "".join(_copy_box(f"{prefix}{e}") for e in examples))
+    parts.append("</section>")
+    return "".join(parts)
 
 
 def _checked_session(request: web.Request, form) -> dict | None:
@@ -435,6 +528,253 @@ async def command_bet(request: web.Request) -> web.Response:
     await bot.db.game_bet_set(g, cmd.qualified_name, amount)
     await bot.audit(g, f"Dashboard: {session['name']} changed the {cmd.qualified_name} bet limit")
     raise web.HTTPFound(f"/command/{quote(cmd.qualified_name)}?saved={quote(msg)}")
+
+
+CUSTOM_EMOJI = re.compile(r"<a?:\w+:(\d+)>")
+
+
+def _form_or_403(request, form):
+    session = _checked_session(request, form)
+    if session is None:
+        raise web.HTTPForbidden(text="Your session expired or the form is invalid. Reload the page and try again.")
+    return session
+
+
+def _money_field(name: str, value, placeholder: str = "") -> str:
+    v = "" if value is None else value
+    return (f"<label class='field'><input name='{name}' type='number' min='1' value='{v}' placeholder='{placeholder}'>"
+            "<span>coins</span></label>")
+
+
+async def store_page(request: web.Request) -> web.Response:
+    """Shop tab: gear item prices and the role shop. Creating new general items isn't supported by the bot yet."""
+    session = _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    guild = bot.get_guild(g)
+    token = _csrf(session)
+    from config import SHOP_ITEMS
+    shop_cog = bot.get_cog("Shop")
+    flash = request.query.get("saved")
+    overrides = bot.db.item_price_overrides(g)
+
+    gear_cards = []
+    for item_id, (name, emoji, category, *_rest) in SHOP_ITEMS.items():
+        price = shop_cog.price_of(g, item_id) if shop_cog else "-"
+        custom = " (custom)" if item_id in overrides else ""
+        gear_cards.append(
+            "<div class='card searchable' style='margin-bottom:10px'>"
+            f"<h3>{emoji} {html.escape(name)}</h3><p>{html.escape(category)} · price {price:,}{custom}</p>"
+            f"<p>{html.escape(_rest[-1] if _rest else '')}</p>"
+            f"<form method='post' action='/store/item/{quote(item_id)}/price' class='row'>"
+            f"<input type='hidden' name='csrf' value='{token}'>{_money_field('price', None, str(price))}"
+            "<button class='btn' type='submit'>Save price</button></form>"
+            f"<form method='post' action='/store/item/{quote(item_id)}/price'>"
+            f"<input type='hidden' name='csrf' value='{token}'><input type='hidden' name='reset' value='1'>"
+            "<button class='btn ghost' type='submit'>Reset price</button></form></div>")
+
+    role_rows = []
+    for role_id, price in await bot.db.shop_items(g):
+        role = guild.get_role(role_id) if guild else None
+        role_rows.append(
+            "<div class='card searchable' style='margin-bottom:10px'>"
+            f"<h3>{html.escape(role.name if role else f'Deleted role {role_id}')}</h3><p>price {price:,}</p>"
+            f"<form method='post' action='/store/role/{role_id}/remove'>"
+            f"<input type='hidden' name='csrf' value='{token}'><button class='btn ghost' type='submit'>Remove from shop</button></form></div>")
+    options = "".join(f"<option value='{r.id}'>{html.escape(r.name)}</option>"
+                      for r in (guild.roles if guild else []) if not r.is_default())
+    role_form = (
+        "<section class='panel'><h2>Role shop</h2><p class='hint'>Roles members can buy with coins.</p>"
+        + ("".join(role_rows) or "<p class='empty'>No roles in the shop.</p>") +
+        f"<form method='post' action='/store/role/add' class='row' style='margin-top:12px'>"
+        f"<input type='hidden' name='csrf' value='{token}'>"
+        f"<label class='field'><select name='role' style='width:220px;background:#0c0c0c;color:#e6e6e6;border:1px solid #262626;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
+        f"{_money_field('price', None, 'price')}<button class='btn' type='submit'>Add role</button></form></section>")
+
+    body = (
+        "<div class='head'><h1>Store</h1><p>Prices for the built-in items and the role shop. Items you create yourself need a bot update first.</p></div>"
+        + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
+        + "<section class='panel'><h2>Gear</h2>" + "".join(gear_cards) + "</section>"
+        + role_form
+    )
+    return _shell("Store", body, bot)
+
+
+async def store_item_price(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    from config import SHOP_ITEMS
+    item_id = request.match_info["item_id"]
+    if item_id not in SHOP_ITEMS:
+        raise web.HTTPNotFound()
+    g = int(os.environ["GUILD_ID"])
+    name = SHOP_ITEMS[item_id][0]
+    if form.get("reset"):
+        await bot.db.item_price_reset(g, item_id)
+        msg = f"{name} price reset to default."
+    else:
+        try:
+            price = int(form.get("price") or 0)
+        except ValueError:
+            raise web.HTTPBadRequest(text="Use a whole number for the price.")
+        if price < 1:
+            raise web.HTTPBadRequest(text="Price must be at least 1.")
+        await bot.db.item_price_set(g, item_id, price)
+        msg = f"{name} price saved."
+    await bot.audit(g, f"Dashboard: {session['name']} changed the price of {name}")
+    raise web.HTTPFound(f"/store?saved={quote(msg)}")
+
+
+async def store_role_add(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    try:
+        role_id, price = int(form.get("role") or 0), int(form.get("price") or 0)
+    except ValueError:
+        raise web.HTTPBadRequest(text="Pick a role and use whole numbers for the price.")
+    guild = bot.get_guild(g)
+    role = guild.get_role(role_id) if guild else None
+    if role is None or role.is_default():
+        raise web.HTTPBadRequest(text="Pick a role from this server.")
+    if price < 1:
+        raise web.HTTPBadRequest(text="Price must be at least 1.")
+    await bot.db.shop_set(g, role_id, price)
+    await bot.audit(g, f"Dashboard: {session['name']} added {role.name} to the role shop")
+    raise web.HTTPFound(f"/store?saved={quote(role.name + ' added to the shop.')}")
+
+
+async def store_role_remove(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    role_id = int(request.match_info["role_id"])
+    if not await bot.db.shop_remove(g, role_id):
+        raise web.HTTPNotFound()
+    await bot.audit(g, f"Dashboard: {session['name']} removed a role from the role shop")
+    raise web.HTTPFound(f"/store?saved={quote('Role removed from the shop.')}")
+
+
+async def pets_page(request: web.Request) -> web.Response:
+    """Pets tab: custom server pets, their prices, and a form to create new ones."""
+    session = _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    from cogs.pets import custom_pets_of
+    from config import MAX_CUSTOM_PETS, RARITIES, PETS, merchant_base_price
+    token = _csrf(session)
+    flash = request.query.get("saved")
+    base_rate = bot.db.settings(g)["base_rate"]
+
+    cards = []
+    for pid, (name, emoji, rarity) in custom_pets_of(g).items():
+        price = bot.db.merchant_price(g, pid) if hasattr(bot.db, "merchant_price") else merchant_base_price(base_rate, pid)
+        qpid = quote(pid, safe="")
+        cards.append(
+            "<div class='card searchable' style='margin-bottom:10px'>"
+            f"<h3>{emoji} {html.escape(name)}</h3><p>{html.escape(rarity)} · price {price:,}</p>"
+            f"<form method='post' action='/pets/{qpid}/price' class='row'>"
+            f"<input type='hidden' name='csrf' value='{token}'>{_money_field('price', None, str(price))}"
+            "<button class='btn' type='submit'>Save price</button></form>"
+            f"<form method='post' action='/pets/{qpid}/delete'>"
+            f"<input type='hidden' name='csrf' value='{token}'><button class='btn ghost' type='submit'>Delete pet</button></form></div>")
+
+    rarity_options = "".join(f"<option value='{r}'>{r}</option>" for r in RARITIES if r != "Exotic")
+    create = (
+        "<section class='panel'><h2>Create a pet</h2>"
+        "<p class='hint'>Custom pets can be found while exploring. Emoji must be a normal emoji or one from this server.</p>"
+        f"<form method='post' action='/pets/add'><input type='hidden' name='csrf' value='{token}'>"
+        "<div class='row'>"
+        "<label class='field'><input name='name' type='text' maxlength='32' placeholder='name' style='width:200px'><span>name</span></label>"
+        "<label class='field'><input name='emoji' type='text' maxlength='40' placeholder='🐉' style='width:90px'><span>emoji</span></label>"
+        f"<label class='field'><select name='rarity' style='background:#0c0c0c;color:#e6e6e6;border:1px solid #262626;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
+        "</div><button class='btn' type='submit'>Create pet</button></form></section>")
+
+    body = (
+        f"<div class='head'><h1>Pets</h1><p>{len(custom_pets_of(g))} of {MAX_CUSTOM_PETS} custom pets. Built-in pets can't be edited here yet.</p></div>"
+        + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
+        + "<section class='panel'><h2>Custom pets</h2>" + ("".join(cards) or "<p class='empty'>No custom pets yet.</p>") + "</section>"
+        + create
+    )
+    return _shell("Pets", body, bot)
+
+
+async def pets_add(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    from cogs.pets import custom_pets_of, find_pet, new_pet_id
+    from config import MAX_CUSTOM_PETS, PETS, RARITIES
+    name, emoji, rarity = (form.get("name") or "").strip(), (form.get("emoji") or "").strip(), form.get("rarity")
+    guild = bot.get_guild(g)
+    custom = CUSTOM_EMOJI.match(emoji)
+    if custom:
+        if guild is None or guild.get_emoji(int(custom.group(1))) is None:
+            raise web.HTTPBadRequest(text="That server emoji isn't on this server. Use one from this server or a normal emoji.")
+    elif not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
+        raise web.HTTPBadRequest(text="The emoji must be a normal emoji or a server emoji.")
+    if not 1 <= len(name) <= 32:
+        raise web.HTTPBadRequest(text="The name must be 1-32 characters.")
+    if rarity not in RARITIES or rarity == "Exotic":
+        raise web.HTTPBadRequest(text="Pick a rarity from the list.")
+    if find_pet(g, name) or len(custom_pets_of(g)) >= MAX_CUSTOM_PETS:
+        raise web.HTTPBadRequest(text=f"That name is taken, or the server already has {MAX_CUSTOM_PETS} custom pets.")
+    pid = new_pet_id(g, name)
+    PETS[pid] = (name, emoji, rarity)
+    await bot.db.custom_pet_save(g, pid, name, emoji, rarity)
+    await bot.audit(g, f"Dashboard: {session['name']} created the custom pet {name}")
+    raise web.HTTPFound(f"/pets?saved={quote(name + ' added.')}")
+
+
+async def pets_price(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    from cogs.pets import custom_pets_of
+    pid = request.match_info["pid"]
+    if pid not in custom_pets_of(g):
+        raise web.HTTPNotFound()
+    name = custom_pets_of(g)[pid][0]
+    if form.get("reset"):
+        await bot.db.pet_price_set(g, pid, None)
+        msg = f"{name} price reset to default."
+    else:
+        try:
+            price = int(form.get("price") or 0)
+        except ValueError:
+            raise web.HTTPBadRequest(text="Use a whole number for the price.")
+        if price < 1:
+            raise web.HTTPBadRequest(text="Price must be at least 1.")
+        await bot.db.pet_price_set(g, pid, price)
+        msg = f"{name} price saved."
+    await bot.audit(g, f"Dashboard: {session['name']} changed the price of the pet {name}")
+    raise web.HTTPFound(f"/pets?saved={quote(msg)}")
+
+
+async def pets_delete(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    from cogs.pets import custom_pets_of
+    from config import PETS
+    pid = request.match_info["pid"]
+    if pid not in custom_pets_of(g):
+        raise web.HTTPNotFound()
+    name = custom_pets_of(g)[pid][0]
+    await bot.db.custom_pet_delete(g, pid)
+    PETS.pop(pid, None)
+    await bot.audit(g, f"Dashboard: {session['name']} deleted the custom pet {name}")
+    raise web.HTTPFound(f"/pets?saved={quote(name + ' deleted. Anyone who owned it lost it.')}")
 
 
 async def login(request: web.Request) -> web.Response:
@@ -503,6 +843,15 @@ async def start(bot) -> web.AppRunner:
     app.router.add_get("/logout", logout)
     app.router.add_get("/overview", overview)
     app.router.add_get("/commands", commands_page)
+    app.router.add_get("/admin", admin_page)
+    app.router.add_get("/store", store_page)
+    app.router.add_post("/store/item/{item_id}/price", store_item_price)
+    app.router.add_post("/store/role/add", store_role_add)
+    app.router.add_post("/store/role/{role_id}/remove", store_role_remove)
+    app.router.add_get("/pets", pets_page)
+    app.router.add_post("/pets/add", pets_add)
+    app.router.add_post("/pets/{pid:.+}/price", pets_price)
+    app.router.add_post("/pets/{pid:.+}/delete", pets_delete)
     app.router.add_get("/command/{name:.+}", command_page)
     app.router.add_post("/command/{name:.+}/cooldown", command_cooldown)
     app.router.add_post("/command/{name:.+}/bet", command_bet)
