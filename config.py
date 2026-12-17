@@ -106,6 +106,8 @@ HELP_EXAMPLE = "work"
 # Income commands. In a channel an admin reserves for income (/incomechannel) these only work in the income channel.
 INCOME_COMMANDS = frozenset({"dig", "rob", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure",
                              "exploration"})
+# Income commands that ignore chat activity: they work while people are typing in the channel or general chat.
+TYPING_EXEMPT_COMMANDS = frozenset({"rob"})
 # What a member is told when an income command is blocked in a channel. {command} and {channel} are filled in.
 INCOME_NOTICE_DEFAULT = "💰 `{command}` can't be used in {channel}."
 # A blocked income channel opens for income commands once this many seconds pass with no chat in it. Commands,

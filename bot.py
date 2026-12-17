@@ -309,7 +309,7 @@ class CurrencyBot(commands.Bot):
         if ctx.guild is None or ctx.command is None:
             return True
         root = ctx.command.qualified_name.split()[0].lower()
-        if root not in config.INCOME_COMMANDS:
+        if root not in config.INCOME_COMMANDS or root in config.TYPING_EXEMPT_COMMANDS:
             return True
         if ctx.channel.id in self.db.income_restricted(ctx.guild.id):
             last = self.last_chat_message.get(ctx.channel.id)
@@ -330,7 +330,7 @@ class CurrencyBot(commands.Bot):
         if ctx.channel.id != self.general_chat_channel_id:
             return True   # the chat cooldown only applies in the general chat channel
         root = ctx.command.qualified_name.split()[0].lower()
-        if root not in config.INCOME_COMMANDS:
+        if root not in config.INCOME_COMMANDS or root in config.TYPING_EXEMPT_COMMANDS:
             return True
         last_message = self.last_general_chat_message.get(ctx.guild.id)
         if last_message is None:
