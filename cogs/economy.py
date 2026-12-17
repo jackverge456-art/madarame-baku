@@ -450,8 +450,9 @@ class Economy(commands.Cog):
         embed = card(ctx.author, "🧰 Do all", "Every income command, in one go.", fields,
                      f"Net: {sign}{fmt(abs(net), g)}", WIN if ran else LIVE)
         await ctx.send(embed=embed)
-        if cooling:
-            longest = max(left for _, left in cooling)
+        reminded = [left for name, left in cooling if name != "Daily"]   # daily's 24h cooldown doesn't set the reminder
+        if reminded:
+            longest = max(reminded)
             await ctx.send(view=remind_card(ctx, f"⏳ Longest cooldown is up in **{human_time(longest)}**.", longest, "all"))
 
     @commands.hybrid_command(name="allroles", description="Admin: choose which roles can use all")
