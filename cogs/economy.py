@@ -448,14 +448,7 @@ class Economy(commands.Cog):
 
         fields = []
         for name, r in ran:
-            gain = r["gain"]
-            if gain > 0:
-                line = f"+{fmt(gain, g)}"
-            elif gain < 0:
-                line = f"-{fmt(-gain, g)}"
-            else:
-                line = "No cash change"
-            fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
+            fields.append((name, r["text"][:1024], False))
         skipped = [(name, r["text"]) for name, r in results if r["status"] in ("blocked", "error")]
         if skipped:                              # never let a failed command vanish from the card
             fields.append(("⛔ Didn't run", "\n".join(f"• **{name}**: {text}" for name, text in skipped)[:1024], False))

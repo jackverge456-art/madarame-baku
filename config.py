@@ -230,6 +230,9 @@ SPAWN_GRACE_SECONDS = 10              # the member whose message caused a spawn 
 SPAWN_LIFETIME_SECONDS = 15 * 60      # how long a spawn waits to be fought
 SPAWN_RARE_BOOST = 2
 
+WILD_PET_SPAWN_MIN_LEVEL = 5          # a wild pet you fight starts at a random level from here...
+WILD_PET_SPAWN_MAX_LEVEL = 15         # ...to here
+PET_HELPER_SHARE = 0.5               # a random pet you own adds this share of its attack to your fight
 WILD_PET_MAX_LEVEL = 5                # a wild pet you tame starts at a random level from 1 to this.
                                       # Wild pets themselves fight and race at their max level stats.
 

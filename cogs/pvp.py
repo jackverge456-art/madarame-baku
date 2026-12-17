@@ -9,7 +9,8 @@ from discord.ext import commands
 from config import fmt
 from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_ENERGY, START_HEALS, START_HP,
                         resolve)
-from config import PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, pet_max_level, pet_stats_at, wild_pet_stats
+from config import (PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, WILD_PET_SPAWN_MIN_LEVEL, WILD_PET_SPAWN_MAX_LEVEL,
+                    PET_HELPER_SHARE, pet_max_level, pet_stats_at, wild_pet_stats)
 from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
 from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
@@ -413,18 +414,27 @@ class WildEncounterView(DuelFightView):
     """You fight a wild pet with your own gear. Win and it joins your collection. Lose or draw and it gets away.
     It fights at its max level stats plus 25% (config.wild_pet_stats). A pet you tame starts at a random level from 1 to 5."""
 
-    def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str):
+    def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str,
+                 helper: tuple[str, int] | None = None):
         name, emoji, rarity = PETS[pet_id]
-        level = pet_max_level(rarity)
+        level = random.randint(WILD_PET_SPAWN_MIN_LEVEL, min(WILD_PET_SPAWN_MAX_LEVEL, pet_max_level(rarity)))
         hp, atk = wild_pet_stats(rarity, level)
         foe = WildFoe(f"{emoji} Wild {name} Lv {level}")
+        # A pet you own fights alongside you: it adds part of its attack to yours for this fight
+        helper_line, helper_atk = "", 0
+        if helper is not None:
+            h_pid, h_level = helper
+            h_name, h_emoji, h_rarity = PETS[h_pid]
+            _, h_atk = pet_stats_at(h_rarity, h_level)
+            helper_atk = int(h_atk * PET_HELPER_SHARE + 0.5)
+            helper_line = f"🐾 {h_emoji} {h_name} Lv {h_level} helps | ⚔️ +{helper_atk}\n"
         wild_armour = None
         if random.random() < config.WILD_ARMOUR_CHANCE:
             wild_armour = random.choices(list(config.WILD_ARMOUR_WEIGHTS),
                                          weights=list(config.WILD_ARMOUR_WEIGHTS.values()))[0]
         stats = {
             player.id: {"name": player.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
-                        "gear": best_gear_ids(owned), "base_bonus": 0, "prefix": "", "kit": ""},
+                        "gear": best_gear_ids(owned), "base_bonus": helper_atk, "prefix": helper_line, "kit": ""},
             foe.id: {"name": foe.display_name, "max_hp": hp, "owned": set(), "pet": True, "wild": True,
                      "gear": {"weapon": None, "armour": wild_armour}, "base_bonus": atk,
                      "prefix": f"Wild {rarity} Lv {level} | ⚔️ +{atk}\n", "kit": ""},
@@ -482,8 +492,15 @@ class WildEncounterView(DuelFightView):
 
 
 async def start_wild_encounter(ctx: commands.Context, db, pet_id: str, owned: set[str]):
+    g, uid = ctx.guild.id, ctx.author.id
+    collection = await db.pet_collection(g, uid)
+    helper = None
+    if collection:
+        h_pid = random.choice(list(collection))
+        h_level = (await db.pet_levels(g, uid)).get(h_pid, (1, 0, 0))[0]
+        helper = (h_pid, h_level)
     name, emoji, rarity = PETS[pet_id]
-    view = WildEncounterView(db, ctx.guild.id, ctx.author, owned, pet_id)
+    view = WildEncounterView(db, g, ctx.author, owned, pet_id, helper)
     view.message = await ctx.send(content=ctx.author.mention, embed=view.embed(), view=view)
     view.start_timer()
 
