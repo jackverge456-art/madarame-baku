@@ -15,7 +15,7 @@ SECTION_ORDER = ["Bank", "Income", "Games", "PvP", "Gambling", "Pets", "Trading"
 assert SECTION_ORDER[-1] == "Other"
 INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob", "collect", "dig", "fish", "hunt"}
 # Commands that go in a different section from their cog
-COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other"}
+COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other", "commands": "Income"}
 HIDDEN_FROM_HELP = {"help"}
 COG_SECTION = {
     "Bank": "Bank", "Economy": "Bank",
@@ -87,7 +87,10 @@ class Help(commands.Cog):
                 continue
             # commands inside each section: smallest to biggest
             names = sorted(sections[section], key=lambda n: (len(n), n))
-            embed.add_field(name=section, inline=False, value=" · ".join(f"`{cap(n)}`" for n in names))
+            items = [f"`{cap(n)}`" for n in names if n != "commands"]
+            if "commands" in names:                  # the bulk-income command always sits last, and stands out
+                items.append("⭐ **`Commands`** ⭐")
+            embed.add_field(name=section, inline=False, value=" · ".join(items))
         footer = f"{total} commands"
         if any(has_perm(ctx.author, perm) for perm in STAFF_PERMS):
             footer += f" • Staff commands: {p}referee help"

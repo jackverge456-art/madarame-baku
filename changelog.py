@@ -1,9 +1,20 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 92
+BUILD = 95
 
 CHANGELOG = {
+    95: [
+        "New `doall` command: runs every income command at once (dig, fish, hunt, slut, work, crime, daily, collect, adventure, exploration) and lists each reply and what it gained in one message. Each command's cooldown still applies.",
+        "Admins choose which roles can use doall with `doallroles add @role`, `doallroles remove @role` and `doallroles list`.",
+    ],
+    94: [
+        "No more \"didn't respond in time\" on any game, shop, trade or prompt. Slow clicks are acknowledged while they work, and clicks that end without an answer are answered quietly.",
+    ],
+    93: [
+        "Crash: cash out no longer times out (the click is acknowledged before the payment). A click after the round ended gets a reply instead of an error.",
+        "Crash: the multiplier follows the clock, and screen updates don't pile up, so the game no longer slows down. A failed update doesn't end the round.",
+    ],
     92: [
         "Fixed the bot failing to start: too many / commands. Free commands no longer register a / version while loading.",
         "Admin commands are prefix only now (alias, banmatch, clean leaderboard, cooldown, eternal merchant, exclusive, income, maximum, money audit, rate change, pet xpset, set currency). Same permissions, still on referee help.",

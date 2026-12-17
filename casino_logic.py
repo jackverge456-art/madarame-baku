@@ -8,7 +8,7 @@ import random
 from collections import Counter
 from itertools import product
 
-from config import EXTRA_HOUSE_EDGE, HOUSE_EDGE
+from config import EXTRA_HOUSE_EDGE, house_edge
 
 def payout(bet: int, mult: float) -> int:
     """Whole coins back for a bet at a multiplier, with the extra house edge taken off the winnings.
@@ -65,7 +65,7 @@ def over_under_chance(side: str, target: int) -> float:
 
 def over_under_multiplier(side: str, target: int) -> float:
     p = over_under_chance(side, target)
-    return HOUSE_EDGE / p if p else 0.0
+    return house_edge() / p if p else 0.0
 
 
 # Poker dice: bet on the EXACT hand rolled with five dice
@@ -100,7 +100,7 @@ POKER_DICE_ODDS = _poker_dice_odds()
 
 
 def poker_dice_multiplier(hand: str) -> float:
-    return HOUSE_EDGE / POKER_DICE_ODDS[hand]
+    return house_edge() / POKER_DICE_ODDS[hand]
 
 
 # Sic Bo: three dice. Payouts are "x:1", so the total return is x + 1.
@@ -253,7 +253,7 @@ MINES_TILES = 20
 def mines_multiplier(mines: int, safe: int) -> float:
     if safe == 0:
         return 1.0
-    m = HOUSE_EDGE
+    m = house_edge()
     for i in range(safe):
         m *= (MINES_TILES - i) / (MINES_TILES - mines - i)
     return m
@@ -265,9 +265,9 @@ CRASH_CAP = 100.0
 
 
 def rise_point(cap: float | None = None) -> float:
-    """Random multiplier where P(point >= x) = HOUSE_EDGE / x, so any target has the same house edge."""
+    """Random multiplier where P(point >= x) = house_edge() / x, so any target has the same house edge."""
     u = random.random()
-    point = math.floor(HOUSE_EDGE / (1 - u) * 100) / 100
+    point = math.floor(house_edge() / (1 - u) * 100) / 100
     point = max(point, 1.0)
     return min(point, cap) if cap else point
 
@@ -355,4 +355,4 @@ def parse_guess(text: str) -> tuple[tuple[int, int] | None, str | None]:
 
 
 def guess_multiplier(lo: int, hi: int) -> float:
-    return math.floor(HOUSE_EDGE * GUESS_MAX / (hi - lo + 1) * 100) / 100
+    return math.floor(house_edge() * GUESS_MAX / (hi - lo + 1) * 100) / 100

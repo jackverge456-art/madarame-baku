@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import random
 from typing import Optional
 
@@ -8,7 +9,7 @@ from discord.ext import commands
 from casino_logic import (CRASH_CAP, MINES_TILES, card_text, make_deck, mines_multiplier, payout,
                           red_dog_odds, rise_point, scratch_card, SCRATCH_PRIZES)
 from casino_utils import OwnedView, outcome, pay, take_bet
-from config import HOUSE_EDGE, fmt
+from config import house_edge, fmt
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import dice_frames, intro, swap
 from gamefmt import LIVE, LOSS, WIN, card, shade
@@ -27,8 +28,8 @@ class HighLowDiceView(OwnedView):
         self.db, self.g, self.bet = db, guild_id, bet
         self.first = random.randint(1, 6)
         self.hi_chance, self.lo_chance = (6 - self.first) / 6, (self.first - 1) / 6
-        self.hi_mult = HOUSE_EDGE / self.hi_chance if self.hi_chance else 0
-        self.lo_mult = HOUSE_EDGE / self.lo_chance if self.lo_chance else 0
+        self.hi_mult = house_edge() / self.hi_chance if self.hi_chance else 0
+        self.lo_mult = house_edge() / self.lo_chance if self.lo_chance else 0
         self.higher.disabled, self.lower.disabled = not self.hi_chance, not self.lo_chance
         self.higher.label = "Higher"
         self.lower.label = "Lower"
@@ -146,6 +147,7 @@ class CrashView(OwnedView):
         self.db, self.g, self.bet, self.auto = db, guild_id, bet, auto
         self.mult = 1.0
         self.cashout.disabled = True    # can't cash out at 1.00x
+        self._push_task: asyncio.Task | None = None    # the edit in flight, if any
 
     def embed(self, line: str | None = None, color=None) -> discord.Embed:
         fields = [("Cash out", fmt(payout(self.bet, self.mult), self.g))] + (
@@ -153,13 +155,38 @@ class CrashView(OwnedView):
         return card(self.user, "📈 Crash", line or f"🚀 **{self.mult:.2f}x**", fields, f"Bet {fmt(self.bet, self.g)}",
                     color or LIVE)
 
+    async def _edit(self, **kwargs):
+        """Edit the game message. A failed edit (message deleted, Discord hiccup) must not stop the game."""
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(**kwargs)
+        except discord.HTTPException:
+            logging.warning("Crash: could not update the game message", exc_info=True)
+
+    def _push(self):
+        """Refresh the screen in the background. Only one refresh runs at a time, and a tick skips the refresh if the
+        previous one is still going, so slow edits never hold up the multiplier."""
+        if self._push_task is None or self._push_task.done():
+            self._push_task = asyncio.create_task(self._edit(embed=self.embed(), view=self))
+
+    async def _settle(self):
+        """Wait for a refresh still in flight, so a final message can't be overwritten by a stale one."""
+        if self._push_task is not None and not self._push_task.done():
+            try:
+                await self._push_task
+            except Exception:
+                pass
+
     async def run(self, point: float):
-        tick = 0
+        # The multiplier follows the clock, not the number of edits, so a slow message edit can't stretch the round.
+        loop = asyncio.get_running_loop()
+        start = loop.time()
         while True:
             await asyncio.sleep(TICK_SECONDS)
             if self.done:
                 return
-            tick += 1
+            tick = int((loop.time() - start) / TICK_SECONDS)
             m = round(GROWTH_PER_TICK ** tick, 2)
             if m >= point:
                 self.done = True
@@ -167,26 +194,37 @@ class CrashView(OwnedView):
                 self.mult = point
                 self.cashout.disabled = True
                 e = self.embed(f"❌ 📉 Crashed at **{point:.2f}x**. You lost **{fmt(self.bet, self.g)}**.", LOSS)
-                return await self.message.edit(embed=e, view=None)
+                await self._settle()
+                return await self._edit(embed=e, view=None)
             self.mult = m
             self.cashout.disabled = False
             if self.auto and m >= self.auto:
                 self.mult = self.auto    # still below the crash point, so cash out exactly at the target
                 return await self.cash(None)
-            await self.message.edit(embed=self.embed(), view=self)
+            self._push()
 
     async def cash(self, interaction: discord.Interaction | None):
         if self.done:
+            # the game already ended (e.g. it crashed a moment ago): still answer, so Discord doesn't report a failure
+            if interaction is not None:
+                await interaction.response.send_message("That round is already over.", ephemeral=True)
             return
         self.done = True
         self.stop()
+        if interaction is not None:
+            # acknowledge the click first: Discord allows about 3 seconds, and the payment below can take longer
+            await interaction.response.defer()
         ret = payout(self.bet, self.mult)
         await pay(self.db, self.g, self.user.id, ret)
         e = self.embed(outcome(self.g, self.bet, ret).replace("You won", "Cashed out and won"), WIN)
-        if interaction:
-            await interaction.response.edit_message(embed=e, view=None)
+        await self._settle()
+        if interaction is not None:
+            try:
+                await interaction.edit_original_response(embed=e, view=None)
+            except discord.HTTPException:
+                logging.warning("Crash: could not show the cash out", exc_info=True)
         else:
-            await self.message.edit(embed=e, view=None)
+            await self._edit(embed=e, view=None)
 
     @discord.ui.button(label="Cash out", style=discord.ButtonStyle.success)
     async def cashout(self, interaction: discord.Interaction, button: discord.ui.Button):

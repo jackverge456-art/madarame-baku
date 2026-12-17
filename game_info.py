@@ -262,6 +262,16 @@ GAMES = {
               f"pet duel or a race (double for a win), at most once per cooldown. Admins change the XP rates and "
               f"requirements with `pet xpset`.",
         payouts="Each pet earns XP at a set rate. Admins can change it with `pet xpset`. `pet xp` shows this server's values."),
+    "commands": dict(
+        title="⭐ Commands", usage="commands",
+        about="Runs every income command at once (dig, fish, hunt, slut, work, crime, daily, collect, adventure, exploration) "
+              "and shows each result and what it gained in one message. Each command's own cooldown still applies. "
+              "Only members with a role admins set for commands can use it. Rob is left out, since it needs a target.",
+        payouts="Each command pays what it would on its own."),
+    "commandsroles": dict(
+        title="⭐ Commands roles", usage="commandsroles add|remove @role, or commandsroles list",
+        about="Admin: choose which roles can use commands. Nobody can use commands until a role is added.",
+        payouts="None."),
     "transmute": dict(
         title="🔁 Transmute", usage="transmute <your pet> to <new pet>",
         about="Turn a pet into another pet of the same rarity. It costs 10% of your pet's merchant price, and the new pet "
@@ -440,7 +450,7 @@ GAMES.update({
 
 
 CATEGORIES = {
-    "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train"],
+    "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train", "commands"],
     "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "inventory"],
     "Shop": ["shop", "buy", "item info", "repair"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],

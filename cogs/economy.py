@@ -1,11 +1,15 @@
+import config
 from reminders import remind_card
 from favourites import ping_favourites
 import activity
+import copy
+import logging
 import random
 from typing import Optional
 
 import discord
 from discord.ext import commands
+from discord.ext.commands.view import StringView
 
 from discord import app_commands
 
@@ -14,6 +18,7 @@ from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCES
                     ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
                     daily_amount, fmt, work_range)
 from cooldowns import MAX_COOLDOWN, fmt_duration, parse_duration
+from gamefmt import LIVE, card
 from utils import hidden_pet_bonus, pet_pay_boost, roll_pet, roll_pet_bonuses
 from cogs.pvp import start_wild_encounter
 
@@ -100,6 +105,22 @@ class RankView(discord.ui.View):
     @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
     async def next(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._turn(interaction, 1)
+
+
+def _describe(content, embed=None, embeds=None) -> str:
+    """The words of one captured reply: its text, and an embed's title, description and fields."""
+    parts = []
+    if content:
+        parts.append(str(content))
+    e = embed or (embeds[0] if embeds else None)
+    if e is not None:
+        if e.title:
+            parts.append(e.title)
+        if e.description:
+            parts.append(e.description)
+        for f in e.fields:
+            parts.append(f"{f.name}: {f.value}")
+    return "\n".join(parts) or "Done."
 
 
 class Economy(commands.Cog):
@@ -193,7 +214,7 @@ class Economy(commands.Cog):
         msg += await self.pet_bonus_text(g, uid, base)
         owned_items = await db.items_owned(g, uid)
         lure = "mythic_lure" in owned_items
-        pet_id = roll_pet(g, lure)
+        pet_id = roll_pet(g, lure, db.best_pet_boost(g, [r.id for r in ctx.author.roles]))
         wear = await db.item_use(g, uid, "mythic_lure") if lure else None
         if wear == "broke":
             msg += "\n🎣 Your **Mythic Lure** snapped. You'll need a new one."
@@ -330,6 +351,99 @@ class Economy(commands.Cog):
             return await ctx.send("Rob immunity is off. Anyone can be robbed.", ephemeral=False)
         await ctx.send(f"Members with {role.mention} can't be robbed.", ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
+    # The income commands commands runs, in the order they're shown. Rob needs a target, so it isn't here.
+    DOALL_COMMANDS = ("dig", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure", "exploration")
+
+    async def _run_for_doall(self, ctx: commands.Context, cmd: commands.Command) -> tuple[str, int]:
+        """Run one income command as if the member typed it. Returns (what it said, cash it gained or lost)."""
+        said: list[str] = []
+
+        class _Sent:
+            async def edit(self, **kwargs):
+                pass
+
+            async def delete(self, **kwargs):
+                pass
+
+        async def capture(content=None, **kwargs):
+            said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
+            return _Sent()
+
+        fake = copy.copy(ctx)                    # same author, guild and channel; replies are captured instead of sent
+        fake.send = capture
+        fake.reply = capture
+        fake.interaction = None
+        fake.command = cmd
+        fake.invoked_with = cmd.name
+        fake.invoked_subcommand = None
+        fake.subcommand_passed = None
+        fake.view = StringView("")
+        fake.args, fake.kwargs = [], {}
+        db, g, uid = self.bot.db, ctx.guild.id, ctx.author.id
+        before = await db.balance(g, uid)
+        try:
+            await cmd.invoke(fake)               # runs the command's own checks and cooldown, same as typing it
+            text = said[-1] if said else "Done."
+        except commands.CommandError as e:
+            text = f"❌ {e}"
+        except Exception:
+            logging.exception("commands: %s failed", cmd.name)
+            text = "❌ Something went wrong."
+        return text, await db.balance(g, uid) - before
+
+    @commands.hybrid_command(name="commands", description="Run every income command at once and see each result (roles set by admins)")
+    @commands.guild_only()
+    async def commands_cmd(self, ctx: commands.Context):
+        db, g = self.bot.db, ctx.guild.id
+        allowed = await db.doall_roles(g)
+        if not allowed:
+            return await ctx.send("Nobody can use commands yet. An admin adds roles with `commandsroles add @role`.", ephemeral=False)
+        if not any(r.id in allowed for r in ctx.author.roles):
+            return await ctx.send("You need one of the roles admins set for commands.", ephemeral=False)
+        await ctx.defer()                        # the commands take a moment between them
+        fields, net = [], 0
+        for name in self.DOALL_COMMANDS:
+            cmd = self.bot.get_command(name)
+            if cmd is None:
+                continue
+            text, gain = await self._run_for_doall(ctx, cmd)
+            net += gain
+            if gain > 0:
+                line = f"+{fmt(gain, g)}"
+            elif gain < 0:
+                line = f"-{fmt(-gain, g)}"
+            else:
+                line = "No cash change"
+            fields.append((name.title(), f"{text[:800]}\n**{line}**"[:1024], False))
+        sign = "+" if net >= 0 else "-"
+        embed = card(ctx.author, "🧰 Do all", "Every income command, in one go. Rob is left out, since it needs a target.",
+                     fields, f"Net: {sign}{fmt(abs(net), g)}", LIVE)
+        await ctx.send(embed=embed)
+
+    @commands.hybrid_command(name="commandsroles", description="Admin: choose which roles can use commands")
+    @commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def commands_roles(self, ctx: commands.Context, action: str, role: Optional[discord.Role] = None):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("Only administrators can set who uses commands.", ephemeral=False)
+        db, g = self.bot.db, ctx.guild.id
+        action = action.lower()
+        none = discord.AllowedMentions.none()
+        if action == "list":
+            ids = await db.doall_roles(g)
+            if not ids:
+                return await ctx.send("Nobody can use commands yet.", ephemeral=False)
+            return await ctx.send("Roles that can use commands: " + ", ".join(f"<@&{rid}>" for rid in sorted(ids)),
+                                  ephemeral=False, allowed_mentions=none)
+        if action not in ("add", "remove") or role is None:
+            return await ctx.send("Use `commandsroles add @role`, `commandsroles remove @role` or `commandsroles list`.", ephemeral=False)
+        if action == "add":
+            await db.doall_role_add(g, role.id)
+            return await ctx.send(f"{role.mention} can use commands.", ephemeral=False, allowed_mentions=none)
+        if await db.doall_role_remove(g, role.id):
+            return await ctx.send(f"{role.mention} can no longer use commands.", ephemeral=False, allowed_mentions=none)
+        await ctx.send(f"{role.mention} wasn't set for commands.", ephemeral=False, allowed_mentions=none)
+
     @commands.hybrid_command(description="Collect the income from your roles (each role has its own cooldown)")
     @commands.guild_only()
     async def collect(self, ctx: commands.Context):
@@ -396,6 +510,77 @@ class Economy(commands.Cog):
             await ctx.send(f"{role.mention} no longer earns income.", allowed_mentions=discord.AllowedMentions.none())
         else:
             await ctx.send(f"{role.mention} doesn't earn income.", ephemeral=False,
+                           allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_group(name="houseedge", description="Admin: give roles a better house edge on casino games",
+                           fallback="view")
+    @commands.guild_only()
+    async def houseedge(self, ctx: commands.Context):
+        rows = await self.bot.db.role_house_edges(ctx.guild.id)
+        if not rows:
+            return await ctx.send(f"No role has a custom house edge. The server edge is {round((1 - config.HOUSE_EDGE) * 100, 2)}%. "
+                                  f"Admins can add one with `{self.bot.db.prefix(ctx.guild.id)}houseedge set @role 1`.",
+                                  ephemeral=False)
+        lines = [f"<@&{rid}>: **{pct:g}%**" for rid, pct in sorted(rows.items(), key=lambda kv: kv[1])]
+        await ctx.send(embed=discord.Embed(title="Role house edges",
+                                           description="\n".join(lines) + "\n\nA member gets the lowest edge of their roles. "
+                                           f"Everyone else pays {round((1 - config.HOUSE_EDGE) * 100, 2)}%."),
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @houseedge.command(name="set", description="Admin: set the house edge percent for a role, e.g. 1 for 1%")
+    @commands.guild_only()
+    @app_commands.describe(role="Role that gets this edge", percent="House edge as a percent, from 0 to 99.99")
+    async def houseedge_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0, 99.99]):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
+        await self.bot.db.role_house_edge_set(ctx.guild.id, role.id, percent)
+        await ctx.send(f"{role.mention} now has a **{percent:g}%** house edge on casino games.",
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @houseedge.command(name="remove", description="Admin: remove a role's custom house edge")
+    @commands.guild_only()
+    async def houseedge_remove(self, ctx: commands.Context, role: discord.Role):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
+        if await self.bot.db.role_house_edge_remove(ctx.guild.id, role.id):
+            await ctx.send(f"{role.mention} is back on the server house edge.", allowed_mentions=discord.AllowedMentions.none())
+        else:
+            await ctx.send(f"{role.mention} has no custom house edge.", ephemeral=False,
+                           allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_group(name="petboost", description="Admin: give roles better odds of rare pets",
+                           fallback="view")
+    @commands.guild_only()
+    async def petboost(self, ctx: commands.Context):
+        rows = await self.bot.db.role_pet_boosts(ctx.guild.id)
+        if not rows:
+            return await ctx.send(f"No role has a pet boost. Admins can add one with "
+                                  f"`{self.bot.db.prefix(ctx.guild.id)}petboost set @role 5`.", ephemeral=False)
+        lines = [f"<@&{rid}>: **+{pct:g}%**" for rid, pct in sorted(rows.items(), key=lambda kv: -kv[1])]
+        await ctx.send(embed=discord.Embed(title="Role pet boosts",
+                                           description="\n".join(lines) + "\n\nA member gets the best boost of their roles. "
+                                           "It raises the odds of Epic and Legendary pets when exploring and at the pet merchant."),
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @petboost.command(name="set", description="Admin: set a role's pet boost, up to 10 percent")
+    @commands.guild_only()
+    @app_commands.describe(role="Role that gets the boost", percent="Boost as a percent, from 0 to 10")
+    async def petboost_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0, 10]):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
+        await self.bot.db.role_pet_boost_set(ctx.guild.id, role.id, percent)
+        await ctx.send(f"{role.mention} now gets a **+{percent:g}%** boost to Epic and Legendary pets.",
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @petboost.command(name="remove", description="Admin: remove a role's pet boost")
+    @commands.guild_only()
+    async def petboost_remove(self, ctx: commands.Context, role: discord.Role):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
+        if await self.bot.db.role_pet_boost_remove(ctx.guild.id, role.id):
+            await ctx.send(f"{role.mention} no longer gets a pet boost.", allowed_mentions=discord.AllowedMentions.none())
+        else:
+            await ctx.send(f"{role.mention} has no pet boost.", ephemeral=False,
                            allowed_mentions=discord.AllowedMentions.none())
 
     @commands.Cog.listener()

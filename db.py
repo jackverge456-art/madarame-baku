@@ -147,6 +147,29 @@ SCHEMA = [
         PRIMARY KEY (guild_id, user_id, role_id)
     )
     """,    """
+    CREATE TABLE IF NOT EXISTS role_house_edge (
+        guild_id INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        percent  REAL    NOT NULL CHECK (percent >= 0 AND percent < 100),
+        PRIMARY KEY (guild_id, role_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS role_pet_boost (
+        guild_id INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        percent  REAL    NOT NULL CHECK (percent >= 0 AND percent <= 10),
+        PRIMARY KEY (guild_id, role_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS doall_roles (
+        guild_id INTEGER NOT NULL,
+        role_id  INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, role_id)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS log_channels (
         guild_id   INTEGER NOT NULL,
         kind       TEXT    NOT NULL,
@@ -343,7 +366,7 @@ LEDGER_DAYS = 30        # how long money changes are kept for the chart command
 SNAPSHOT_TABLES = ("guild_settings", "pay_rules", "pay_warnings", "aliases", "command_cooldowns", "shop_prices", "shop", "game_bet_limits",
                    "role_income", "log_channels", "command_grants", "pet_prices", "pet_xp_settings", "custom_pets",
                    "locked_channels", "blocked_commands", "income_restricted",
-                   "income_notice")
+                   "income_notice", "doall_roles", "role_house_edge", "role_pet_boost")
 RESTORE_KEEP_EXTRA = ("custom_pets",)
 # Tables holding what players own and earn: everyone's cash, bank, debt and cooldowns, pets (with levels and xp),
 # items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
@@ -500,6 +523,15 @@ class Database:
         cur = await self.conn.execute("SELECT guild_id, key, value FROM pet_xp_settings")
         for guild_id, key, value in await cur.fetchall():
             self._pet_xp.setdefault(guild_id, {})[key] = value
+
+        self._house_edges = {}
+        self._pet_boosts = {}
+        cur = await self.conn.execute("SELECT guild_id, role_id, percent FROM role_pet_boost")
+        for guild_id, role_id, percent in await cur.fetchall():
+            self._pet_boosts.setdefault(guild_id, {})[role_id] = percent
+        cur = await self.conn.execute("SELECT guild_id, role_id, percent FROM role_house_edge")
+        for guild_id, role_id, percent in await cur.fetchall():
+            self._house_edges.setdefault(guild_id, {})[role_id] = percent
 
         cur = await self.conn.execute("SELECT guild_id, command, seconds FROM command_cooldowns")
         for guild_id, command, seconds in await cur.fetchall():
@@ -1257,6 +1289,72 @@ class Database:
     async def role_income_remove(self, guild_id: int, role_id: int) -> bool:
         async with self.lock:
             cur = await self.conn.execute("DELETE FROM role_income WHERE guild_id=? AND role_id=?", (guild_id, role_id))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    def best_house_edge(self, guild_id: int, role_ids) -> float | None:
+        """Multiplier (like HOUSE_EDGE) from the lowest house edge among these roles, or None if none has one set."""
+        table = getattr(self, "_house_edges", {}).get(guild_id, {})
+        pcts = [table[r] for r in role_ids if r in table]
+        return 1 - min(pcts) / 100 if pcts else None
+
+    async def role_house_edges(self, guild_id: int) -> dict[int, float]:
+        """role id -> house edge in percent."""
+        return dict(getattr(self, "_house_edges", {}).get(guild_id, {}))
+
+    async def role_house_edge_set(self, guild_id: int, role_id: int, percent: float):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO role_house_edge (guild_id, role_id, percent) VALUES (?, ?, ?)",
+                (guild_id, role_id, percent))
+            await self.conn.commit()
+        self._house_edges.setdefault(guild_id, {})[role_id] = percent
+
+    async def role_house_edge_remove(self, guild_id: int, role_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM role_house_edge WHERE guild_id=? AND role_id=?", (guild_id, role_id))
+            await self.conn.commit()
+        removed = self._house_edges.get(guild_id, {}).pop(role_id, None) is not None
+        return removed and cur.rowcount == 1
+
+    def best_pet_boost(self, guild_id: int, role_ids) -> float:
+        """Extra odds for Epic and Legendary pets as a fraction (0.05 = 5%), from the best boosted role."""
+        table = getattr(self, "_pet_boosts", {}).get(guild_id, {})
+        pcts = [table[r] for r in role_ids if r in table]
+        return max(pcts) / 100 if pcts else 0.0
+
+    async def role_pet_boosts(self, guild_id: int) -> dict[int, float]:
+        return dict(getattr(self, "_pet_boosts", {}).get(guild_id, {}))
+
+    async def role_pet_boost_set(self, guild_id: int, role_id: int, percent: float):
+        async with self.lock:
+            await self.conn.execute(
+                "INSERT OR REPLACE INTO role_pet_boost (guild_id, role_id, percent) VALUES (?, ?, ?)",
+                (guild_id, role_id, percent))
+            await self.conn.commit()
+        self._pet_boosts.setdefault(guild_id, {})[role_id] = percent
+
+    async def role_pet_boost_remove(self, guild_id: int, role_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM role_pet_boost WHERE guild_id=? AND role_id=?", (guild_id, role_id))
+            await self.conn.commit()
+        removed = self._pet_boosts.get(guild_id, {}).pop(role_id, None) is not None
+        return removed and cur.rowcount == 1
+
+    async def doall_roles(self, guild_id: int) -> set[int]:
+        """Role ids that may use the doall command."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT role_id FROM doall_roles WHERE guild_id=?", (guild_id,))
+            return {rid for (rid,) in await cur.fetchall()}
+
+    async def doall_role_add(self, guild_id: int, role_id: int):
+        async with self.lock:
+            await self.conn.execute("INSERT OR IGNORE INTO doall_roles (guild_id, role_id) VALUES (?, ?)", (guild_id, role_id))
+            await self.conn.commit()
+
+    async def doall_role_remove(self, guild_id: int, role_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM doall_roles WHERE guild_id=? AND role_id=?", (guild_id, role_id))
             await self.conn.commit()
             return cur.rowcount == 1
 

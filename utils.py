@@ -43,16 +43,16 @@ async def resolve_amount(db, guild_id: int, user_id: int, text: str, source: str
     return parse_amount(text)
 
 
-def roll_pet(guild_id: int, lure: bool = False) -> str | None:
+def roll_pet(guild_id: int, lure: bool = False, pet_boost: float = 0.0) -> str | None:
     """Roll for a pet this server can find. Returns a pet id, or None if nothing was found.
-    A lure makes the Epic and Legendary tiers more likely."""
+    A lure makes the Epic and Legendary tiers more likely, and pet_boost (a fraction) adds to them too."""
     if random.random() >= EXPLORE_PET_CHANCE:
         return None
     pool = pets_for(guild_id)
     tiers = [r for r in RARITIES if any(p[2] == r for p in pool.values())]
     if not tiers:
         return None
-    boost = SHOP_ITEMS["mythic_lure"][3] if lure else 1
+    boost = (SHOP_ITEMS["mythic_lure"][3] if lure else 1) * (1 + pet_boost)
     weights = [RARITIES[r][0] * (boost if r in LURE_RARITIES else 1) for r in tiers]
     tier = random.choices(tiers, weights=weights)[0]
     return random.choice([pid for pid, p in pool.items() if p[2] == tier])

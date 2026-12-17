@@ -41,7 +41,8 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         f"• `{p}exploration` and `{p}adventure`: go out for coins. Your best pet adds to their pay. Exploring can find pets.\n"
         f"• `{p}train <pet>`: train a pet for coins. Rarer pets earn more.\n"
         f"• `{p}rob @member`: take some of someone's cash. Their bank is safe.\n"
-        f"• `{p}chatmoney`: members earn a little for chatting, once per cooldown. Admins set it with `{p}chatmoney set`.\n\n"
+        f"• `{p}chatmoney`: members earn a little for chatting, once per cooldown. Admins set it with `{p}chatmoney set`.\n"
+        f"⭐ `{p}commands`: runs every income command at once and lists each result. Only roles admins choose can use it.\n\n"
         "Income commands in the general chat wait until it has been quiet. In a channel an admin has blocked for income, "
         "they open after 30 seconds with no chat.\n"
         f"`{p}info <command>` shows the cooldown and what each command pays.")
@@ -61,6 +62,12 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         f"• `{p}pet xp` shows how XP works on this server. `{p}pet duel` and `{p}race` put pets to use.\n"
         f"• You can hold {config.PET_LIMIT} pets at once (duplicates count). A Pet Pouch from the shop holds 2 more.\n"
     )
+
+    roles = (
+        "Some roles come with perks. Admins choose which roles get them.\n"
+        "• **Server boosters** get a better chance of finding Epic and Legendary pets, both while exploring and at the pet merchant.\n"
+        "• **Kakerou members** get the same boost to finding Epic and Legendary pets.\n"
+        f"• `{p}collect` pays income from your roles, and `{p}commands` runs your income commands at once if an admin lets your role use it.\n")
 
     market = (
         f"• **Pet merchant:** `{p}pet merchant` shows pets for sale. Offers change over time.\n"
@@ -157,6 +164,7 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
                    lambda: game_embeds(["Against others"], "⚔️ Against others")),
         "examples": ("Examples to try", "Commands you can copy and try", example_embeds),
         "commands": ("Command list", "Every command, grouped", commands_embeds),
+        "roles": ("Roles", "Booster and Kakerou membership perks", static("Roles", roles)),
         "channels": ("Channel rules", "Locks, blocked commands and the chat cooldown", static("Channel rules", channels)),
     }
 

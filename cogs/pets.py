@@ -337,7 +337,9 @@ class Pets(commands.Cog):
         left = await db.claim(g, uid, "last_merchant", self.bot.cooldowns.seconds(g, "pet merchant"))
         if left:
             return await ctx.send(view=remind_card(ctx, f"The merchant has moved on. He'll be back in **{human_time(left)}**.", left), ephemeral=False)
-        view = MerchantView(db, g, ctx.author, roll_offers(g), db.settings(g)["base_rate"])
+        boost_pct = db.best_pet_boost(g, [r.id for r in ctx.author.roles])
+        boost = {t: 1 + boost_pct for t in ("Epic", "Legendary")} if boost_pct else None
+        view = MerchantView(db, g, ctx.author, roll_offers(g, boost=boost), db.settings(g)["base_rate"])
         view.message = await ctx.send(view=view)
 
     @pet.command(name="favourite", description="Favourite a pet you own. It can't be swapped out, and you're pinged when it appears")

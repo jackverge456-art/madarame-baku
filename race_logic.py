@@ -1,7 +1,7 @@
 """Pet race rules. No Discord code in here."""
 import random
 
-from config import HOUSE_EDGE, PETS, RACE_POWER, pet_level_mult, pet_max_level
+from config import house_edge, PETS, RACE_POWER, pet_level_mult, pet_max_level
 
 LANES = 6
 TRACK = 12     # cells from start to the finish line
@@ -34,7 +34,7 @@ def win_chances(lineup) -> list[float]:
 
 def multipliers(lineup) -> list[float]:
     """What a bet on each lane pays (total return per coin): fair odds with the house edge taken off."""
-    return [HOUSE_EDGE / c for c in win_chances(lineup)]
+    return [house_edge() / c for c in win_chances(lineup)]
 
 
 def finishing_order(lineup) -> list[int]:

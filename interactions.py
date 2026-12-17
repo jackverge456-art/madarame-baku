@@ -1,0 +1,93 @@
+"""Stops Discord's "didn't respond in time" error on slow buttons, dropdowns and modals.
+
+Discord expects an answer within 3 seconds of a click, and many games and shops do database work before they answer.
+This module changes how every view and modal runs its callbacks (every game, shop, trade and prompt uses them):
+
+- If a callback is still running after WATCHDOG_SECONDS, the click is acknowledged then, so Discord stops waiting.
+- If a callback finishes without answering (for example it returned early), the click is answered quietly, so Discord
+  doesn't show an error.
+- Once a click is acknowledged, edit_message and send_message are sent through the follow-up path instead of failing,
+  so a callback doesn't need to know whether the click was already acknowledged.
+
+Import this before any view or modal is created. bot.py does that.
+"""
+import asyncio
+
+import discord
+import config
+from discord.interactions import InteractionResponse
+from discord.ui.modal import Modal
+from discord.ui.view import BaseView
+
+WATCHDOG_SECONDS = 1.5
+
+_original_edit_message = InteractionResponse.edit_message
+_original_send_message = InteractionResponse.send_message
+
+
+async def _edit_message(self, **kwargs):
+    if self.is_done():
+        return await self._parent.edit_original_response(**kwargs)
+    return await _original_edit_message(self, **kwargs)
+
+
+async def _send_message(self, *args, **kwargs):
+    if self.is_done():
+        return await self._parent.followup.send(*args, **kwargs)
+    return await _original_send_message(self, *args, **kwargs)
+
+
+async def _acknowledge(interaction: discord.Interaction):
+    if not interaction.response.is_done():
+        try:
+            await interaction.response.defer()
+        except discord.HTTPException:
+            pass    # the click has already expired; nothing more can be done
+
+
+async def _run_callback(callback, interaction: discord.Interaction):
+    task = asyncio.ensure_future(callback(interaction))
+    await asyncio.wait({task}, timeout=WATCHDOG_SECONDS)
+    if not task.done():
+        await _acknowledge(interaction)     # still working: tell Discord now
+    await task                              # re-raises any error, handled by the caller
+    await _acknowledge(interaction)         # finished without an answer: answer quietly
+
+
+def _apply_edge(interaction: discord.Interaction):
+    roles = getattr(interaction.user, "roles", [])
+    config.apply_house_edge(interaction.guild_id, [r.id for r in roles])
+
+
+async def _view_scheduled_task(self, item, interaction: discord.Interaction):
+    try:
+        _apply_edge(interaction)
+        item._refresh_state(interaction, interaction.data)  # type: ignore
+        allow = await item._run_checks(interaction) and await self.interaction_check(interaction)
+        if not allow:
+            return
+        self._refresh_timeout()
+        await _run_callback(item.callback, interaction)
+    except Exception as e:
+        return await self.on_error(interaction, e, item)
+
+
+async def _modal_scheduled_task(self, interaction, components, resolved):
+    try:
+        _apply_edge(interaction)
+        self._refresh_timeout()
+        self._refresh(interaction, components, resolved)
+        allow = await self.interaction_check(interaction)
+        if not allow:
+            return
+        await _run_callback(self.on_submit, interaction)
+    except Exception as e:
+        return await self.on_error(interaction, e)
+    else:
+        self.stop()
+
+
+InteractionResponse.edit_message = _edit_message
+InteractionResponse.send_message = _send_message
+BaseView._scheduled_task = _view_scheduled_task
+Modal._scheduled_task = _modal_scheduled_task

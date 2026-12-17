@@ -120,7 +120,7 @@ RESTRICTED_COMMANDS = {
     "chatmoney": "Administrator", "chatmoney set": "Administrator", "permit": "Administrator", "pet price": "Administrator", "eternalmerchant": "Administrator", "set": "Administrator", "maximum": "Administrator", "add": "Administrator", "remove": "Administrator",
     "economy": "Administrator", "autosave": "Administrator", "clean": "Administrator", "reset": "Administrator",
     "reset economy": "Administrator", "alias": "Administrator", "cooldown": "Administrator", "cooldowns": "Administrator",
-    "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
+    "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "commandsroles": "Administrator", "houseedge": "Administrator", "houseedge set": "Administrator", "houseedge remove": "Administrator", "petboost": "Administrator", "petboost set": "Administrator", "petboost remove": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
     "incomechannel": "Administrator", "incomemessage": "Administrator", "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
 }
@@ -208,6 +208,9 @@ PET_LIMIT = 3
 CHAT_MONEY_AMOUNT = 5
 CHAT_MONEY_COOLDOWN = 60
 EXPLORE_PET_CHANCE = 0.20
+# Role pet boosts (set with `petboost`): a member's best boosted role adds up to this many percent to the odds
+# of Epic and Legendary pets when exploring and at the pet merchant.
+PET_BOOST_MAX_PERCENT = 10
 # Wild pets are this much stronger (health and attack) than the same rarity in a pet duel.
 WILD_PET_BOOST = 1.25
 
@@ -421,8 +424,26 @@ SHORTCUTS = {
     "rd": "red dog", "gn": "guess number",
 }
 
-# Higher-lower and russian roulette pay out at fair odds times this (0.95 = 5% house edge)
-HOUSE_EDGE = 0.95
+# Higher-lower and russian roulette pay out at fair odds times this (0.97 = 3% house edge)
+HOUSE_EDGE = 0.97
+# The house edge for whoever is acting right now (a multiplier like HOUSE_EDGE). Set from their roles
+# before each command and button click; None means the server-wide HOUSE_EDGE. Admins set role edges with `houseedge`.
+from contextvars import ContextVar
+ACTIVE_HOUSE_EDGE: ContextVar = ContextVar("active_house_edge", default=None)
+_edge_lookup = None
+
+
+def set_edge_lookup(fn):
+    global _edge_lookup
+    _edge_lookup = fn
+
+
+def apply_house_edge(guild_id, role_ids):
+    ACTIVE_HOUSE_EDGE.set(_edge_lookup(guild_id, role_ids) if (_edge_lookup and guild_id) else None)
+
+
+def house_edge() -> float:
+    return ACTIVE_HOUSE_EDGE.get() or HOUSE_EDGE
 EXTRA_HOUSE_EDGE = 0.02        # taken off every house-game win on top of HOUSE_EDGE
 
 # /rob

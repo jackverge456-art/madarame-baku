@@ -7,7 +7,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from config import EXTRA_HOUSE_EDGE, HOUSE_EDGE, fmt
+from config import EXTRA_HOUSE_EDGE, house_edge, fmt
 from casino_logic import payout
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import intro, reveal, swap
@@ -233,7 +233,7 @@ class HigherLowerView(OwnedView):
             won, mult = nxt == self.card, SAME_MULTIPLIER
         else:
             wins = (13 - self.card) if higher else (self.card - 1)
-            won, mult = ((nxt > self.card) if higher else (nxt < self.card)), HOUSE_EDGE / (wins / 13)
+            won, mult = ((nxt > self.card) if higher else (nxt < self.card)), house_edge() / (wins / 13)
         guess = "same" if higher is None else "higher" if higher else "lower"
         old = self.card
         if won:
@@ -299,7 +299,7 @@ class RussianRouletteView(OwnedView):
     def pot(self) -> int:
         if not self.pulls:
             return 0
-        return payout(self.bet, HOUSE_EDGE / self.chance_to_survive(self.pulls))
+        return payout(self.bet, house_edge() / self.chance_to_survive(self.pulls))
 
     def embed(self, line: str | None = None, color=None, final: bool = False) -> discord.Embed:
         chambers = "🔫 " + "🟢" * self.pulls + "⚪" * (CHAMBERS - self.pulls)
@@ -409,11 +409,11 @@ class SharedRouletteView(discord.ui.View):
     async def _finish(self, note: str, winners: list[discord.Member]):
         self.done = True
         self.token += 1
-        share, extra = divmod(int(self.pot * HOUSE_EDGE * (1 - EXTRA_HOUSE_EDGE)), len(winners))
+        share, extra = divmod(int(self.pot * house_edge() * (1 - EXTRA_HOUSE_EDGE)), len(winners))
         for i, w in enumerate(winners):
             await self.bot.db.add(self.guild_id, w.id, share + (extra if i == 0 else 0))
         names = ", ".join(w.display_name for w in winners)
-        self.log.append(f"{note} {names} share **{fmt(int(self.pot * HOUSE_EDGE * (1 - EXTRA_HOUSE_EDGE)), self.guild_id)}**.")
+        self.log.append(f"{note} {names} share **{fmt(int(self.pot * house_edge() * (1 - EXTRA_HOUSE_EDGE)), self.guild_id)}**.")
         self.stop()
         await self._show(view=False)
         offer(self.guild_id, self.host.id)

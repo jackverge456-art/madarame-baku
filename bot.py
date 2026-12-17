@@ -80,6 +80,9 @@ class ChatRecentlyActive(commands.CheckFailure):
         super().__init__(retry_after)
 
 
+import interactions  # noqa: F401  (patches discord's click handling; must load before any view is made)
+
+
 class CurrencyBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -103,6 +106,7 @@ class CurrencyBot(commands.Bot):
                             "redeploy. Attach a Volume to this service (mount path /data) and set DATA_DIR=/data.")
         logging.info("Data folder: %s (database: %s)", data_dir() or "bot folder (not persistent)", db_path)
         self.db = Database(db_path)
+        config.set_edge_lookup(self.db.best_house_edge)
         activity.setup(self)
         ledger.setup(self.db)
         self.cooldowns = Cooldowns(self)
@@ -392,6 +396,8 @@ class CurrencyBot(commands.Bot):
 
     async def _activity_before(self, ctx: commands.Context):
         ledger.SOURCE.set(ctx.command.qualified_name if ctx.command else "")
+        if ctx.guild is not None and hasattr(ctx.author, "roles"):
+            config.apply_house_edge(ctx.guild.id, [r.id for r in ctx.author.roles])
         await self.cooldowns.before_invoke(ctx)
         if ctx.guild is None or ctx.command is None:
             return
