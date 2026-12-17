@@ -28,6 +28,7 @@ _converter.CONVERTER_MAPPING[discord.Member] = MemberOrIdConverter
 from dotenv import load_dotenv
 
 import activity
+import dashboard.server
 import banmatch
 import ledger
 from banmatch import BanMatchBlocked
@@ -148,6 +149,7 @@ class CurrencyBot(commands.Bot):
 
         await reminders.resume(self)
         await resume_eternal(self)
+        await dashboard.server.start(self)   # web login for admins; see dashboard/server.py
         self.prune_free_slash_commands()
         guild_id = os.getenv("GUILD_ID")
         if guild_id:
