@@ -387,19 +387,19 @@ class Economy(commands.Cog):
         except commands.CommandError as e:
             text = f"❌ {e}"
         except Exception:
-            logging.exception("commands: %s failed", cmd.name)
+            logging.exception("all: %s failed", cmd.name)
             text = "❌ Something went wrong."
         return text, await db.balance(g, uid) - before
 
-    @commands.hybrid_command(name="commands", description="Run every income command at once and see each result (roles set by admins)")
+    @commands.hybrid_command(name="all", description="Run every income command at once and see each result (roles set by admins)")
     @commands.guild_only()
-    async def commands_cmd(self, ctx: commands.Context):
+    async def all_cmd(self, ctx: commands.Context):
         db, g = self.bot.db, ctx.guild.id
         allowed = await db.doall_roles(g)
         if not allowed:
-            return await ctx.send("Nobody can use commands yet. An admin adds roles with `commandsroles add @role`.", ephemeral=False)
+            return await ctx.send("Nobody can use all yet. An admin adds roles with `allroles add @role`.", ephemeral=False)
         if not any(r.id in allowed for r in ctx.author.roles):
-            return await ctx.send("You need one of the roles admins set for commands.", ephemeral=False)
+            return await ctx.send("You need one of the roles admins set for all.", ephemeral=False)
         await ctx.defer()                        # the commands take a moment between them
         fields, net = [], 0
         for name in self.DOALL_COMMANDS:
@@ -420,10 +420,10 @@ class Economy(commands.Cog):
                      fields, f"Net: {sign}{fmt(abs(net), g)}", LIVE)
         await ctx.send(embed=embed)
 
-    @commands.hybrid_command(name="commandsroles", description="Admin: choose which roles can use commands")
+    @commands.hybrid_command(name="allroles", description="Admin: choose which roles can use all")
     @commands.guild_only()
     @app_commands.default_permissions(administrator=True)
-    async def commands_roles(self, ctx: commands.Context, action: str, role: Optional[discord.Role] = None):
+    async def all_roles(self, ctx: commands.Context, action: str, role: Optional[discord.Role] = None):
         if not ctx.author.guild_permissions.administrator:
             return await ctx.send("Only administrators can set who uses commands.", ephemeral=False)
         db, g = self.bot.db, ctx.guild.id
@@ -432,17 +432,17 @@ class Economy(commands.Cog):
         if action == "list":
             ids = await db.doall_roles(g)
             if not ids:
-                return await ctx.send("Nobody can use commands yet.", ephemeral=False)
-            return await ctx.send("Roles that can use commands: " + ", ".join(f"<@&{rid}>" for rid in sorted(ids)),
+                return await ctx.send("Nobody can use all yet.", ephemeral=False)
+            return await ctx.send("Roles that can use all: " + ", ".join(f"<@&{rid}>" for rid in sorted(ids)),
                                   ephemeral=False, allowed_mentions=none)
         if action not in ("add", "remove") or role is None:
-            return await ctx.send("Use `commandsroles add @role`, `commandsroles remove @role` or `commandsroles list`.", ephemeral=False)
+            return await ctx.send("Use `allroles add @role`, `allroles remove @role` or `allroles list`.", ephemeral=False)
         if action == "add":
             await db.doall_role_add(g, role.id)
-            return await ctx.send(f"{role.mention} can use commands.", ephemeral=False, allowed_mentions=none)
+            return await ctx.send(f"{role.mention} can use all.", ephemeral=False, allowed_mentions=none)
         if await db.doall_role_remove(g, role.id):
-            return await ctx.send(f"{role.mention} can no longer use commands.", ephemeral=False, allowed_mentions=none)
-        await ctx.send(f"{role.mention} wasn't set for commands.", ephemeral=False, allowed_mentions=none)
+            return await ctx.send(f"{role.mention} can no longer use all.", ephemeral=False, allowed_mentions=none)
+        await ctx.send(f"{role.mention} wasn't set for all.", ephemeral=False, allowed_mentions=none)
 
     @commands.hybrid_command(description="Collect the income from your roles (each role has its own cooldown)")
     @commands.guild_only()
@@ -530,7 +530,7 @@ class Economy(commands.Cog):
     @houseedge.command(name="set", description="Admin: set the house edge percent for a role, e.g. 1 for 1%")
     @commands.guild_only()
     @app_commands.describe(role="Role that gets this edge", percent="House edge as a percent, from 0 to 99.99")
-    async def houseedge_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0, 99.99]):
+    async def houseedge_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0.0, 99.99]):
         if not ctx.author.guild_permissions.administrator:
             return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         await self.bot.db.role_house_edge_set(ctx.guild.id, role.id, percent)
@@ -565,7 +565,7 @@ class Economy(commands.Cog):
     @petboost.command(name="set", description="Admin: set a role's pet boost, up to 10 percent")
     @commands.guild_only()
     @app_commands.describe(role="Role that gets the boost", percent="Boost as a percent, from 0 to 10")
-    async def petboost_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0, 10]):
+    async def petboost_set(self, ctx: commands.Context, role: discord.Role, percent: commands.Range[float, 0.0, 10.0]):
         if not ctx.author.guild_permissions.administrator:
             return await ctx.send("You need the Administrator permission to use that.", ephemeral=False)
         await self.bot.db.role_pet_boost_set(ctx.guild.id, role.id, percent)
