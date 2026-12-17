@@ -2,6 +2,7 @@
 
 Sessions are kept in memory, so a redeploy logs everyone out (they just log in again).
 """
+import html
 import logging
 import os
 import secrets
@@ -44,6 +45,14 @@ def _is_admin(bot, user_id: int) -> bool:
     return member is not None and member.guild_permissions.administrator
 
 
+def _admin_session(request: web.Request) -> dict | None:
+    """The session if its user is an Administrator on this server right now, otherwise None."""
+    session = _current_session(request)
+    if session is None or not _is_admin(request.app["bot"], session["user_id"]):
+        return None
+    return session
+
+
 def _page(title: str, body: str) -> web.Response:
     html = (f"<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>"
             "<style>body{font-family:sans-serif;background:#1e1f22;color:#dbdee1;max-width:640px;margin:40px auto;padding:0 16px}"
@@ -61,7 +70,68 @@ async def home(request: web.Request) -> web.Response:
         return _page("Not allowed", f"<p>Logged in as {session['name']}, but you are not an Administrator on this server.</p>"
                                     '<p><a href="/logout">Log out</a></p>')
     return _page("Logged in", f"<p>Welcome, {session['name']}. You are an Administrator, so you can use the dashboard.</p>"
-                              '<p><a href="/logout">Log out</a></p>')
+                              '<p><a href="/overview">Server overview</a> · <a href="/logout">Log out</a></p>')
+
+
+def _table(headers: list[str], rows: list[list[str]]) -> str:
+    head = "".join(f"<th align='left'>{h}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    return (f"<table cellpadding='6' style='border-collapse:collapse;width:100%'>"
+            f"<tr style='border-bottom:1px solid #444'>{head}</tr>{body}</table>")
+
+
+async def overview(request: web.Request) -> web.Response:
+    """Read-only server overview: economy totals, top members, settings, role income and boosts."""
+    session = _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    db = bot.db
+    guild = bot.get_guild(int(os.environ["GUILD_ID"]))
+    g = guild.id
+
+    def name_of(user_id: int) -> str:
+        member = guild.get_member(user_id)
+        return html.escape(member.display_name if member else f"User {user_id}")
+
+    stats = await db.stats(g)
+    cfg = db.settings(g)
+    symbol = html.escape(str(cfg.get("currency", "")))
+
+    top = await db.top(g, 10)
+    top_rows = [[str(i), name_of(uid), f"{total:,}"] for i, (uid, total) in enumerate(top, 1)]
+
+    income = await db.role_income(g)
+    income_rows = [[f"<@&{rid}>".replace("<", "&lt;").replace(">", "&gt;"), f"{amt:,}", f"{cd // 60} min"]
+                   for rid, (amt, cd) in income.items()]
+
+    edges = await db.role_house_edges(g)
+    boosts = await db.role_pet_boosts(g)
+    role_rows = [[html.escape(str(rid)), f"{pct:g}%", f"+{boosts.get(rid, 0):g}%"] for rid, pct in edges.items()]
+    for rid, pct in boosts.items():
+        if rid not in edges:
+            role_rows.append([html.escape(str(rid)), "server default", f"+{pct:g}%"])
+
+    overrides = db.cooldown_overrides(g)
+    cooldown_rows = [[html.escape(cmd), f"{secs} s"] for cmd, secs in sorted(overrides.items())]
+
+    body = (
+        f"<p>Server: <b>{html.escape(guild.name)}</b></p>"
+        "<h2>Economy</h2>"
+        f"<p>Accounts: <b>{stats['accounts']:,}</b> · Cash: <b>{stats['cash']:,}</b> · Bank: <b>{stats['bank']:,}</b> "
+        f"· Richest: <b>{name_of(stats['richest_id']) if stats['richest_id'] else 'nobody'}</b></p>"
+        "<h2>Settings</h2>"
+        f"<p>Currency: {symbol} · Base rate: {cfg.get('base_rate', '-')} · Prefix: {html.escape(str(cfg.get('prefix', ',')))} "
+        f"· Max bet: {cfg.get('max_bet', 'none')} · Chat income: {cfg.get('chat_amount', 'off')}</p>"
+        "<h2>Top 10 by net worth</h2>" + _table(["#", "Member", "Net worth"], top_rows) +
+        "<h2>Role income</h2>" + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p>None set.</p>") +
+        "<h2>Role house edges and pet boosts</h2>" +
+        (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p>None set.</p>") +
+        "<h2>Command cooldown overrides</h2>" +
+        (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p>None set.</p>") +
+        '<p><a href="/">Back</a></p>'
+    )
+    return _page("Server overview", body)
 
 
 async def login(request: web.Request) -> web.Response:
@@ -128,6 +198,7 @@ async def start(bot) -> web.AppRunner:
     app.router.add_get("/login", login)
     app.router.add_get("/callback", callback)
     app.router.add_get("/logout", logout)
+    app.router.add_get("/overview", overview)
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.environ.get("PORT", "8080"))
