@@ -164,9 +164,9 @@ async def overview(request: web.Request) -> web.Response:
                   f"+{boosts[rid]:g}%" if rid in boosts else "none"] for rid in role_ids]
     cooldown_rows = [[html.escape(cmd), f"{secs} s"] for cmd, secs in sorted(overrides.items())]
 
-    def tags(items: list[tuple[str, str]]) -> str:
+    def tags(items: list[tuple[str, str, bool]]) -> str:
         return "".join(f"<span class='tag{' dim' if dim else ''}'>{label}: {value}</span>"
-                       for label, value, dim in [(a, b, False) for a, b in items])
+                       for label, value, dim in items)
 
     richest = name_of(stats["richest_id"]) if stats["richest_id"] else "nobody"
     body = (
