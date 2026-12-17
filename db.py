@@ -20,7 +20,7 @@ SCHEMA = [
         guild_id   INTEGER NOT NULL,
         user_id    INTEGER NOT NULL,
         balance    INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
-        bank       INTEGER NOT NULL DEFAULT 0,          -- may go negative (debt from !remove)
+        bank       INTEGER NOT NULL DEFAULT 0 CHECK (bank >= 0),
         debt       INTEGER NOT NULL DEFAULT 0 CHECK (debt >= 0),
         last_daily REAL    NOT NULL DEFAULT 0,
         last_work  REAL    NOT NULL DEFAULT 0,
@@ -445,9 +445,6 @@ class Database:
             if name not in columns:
                 kind = "INTEGER" if name in ("bank", "debt") else "REAL"
                 await self.conn.execute(f"ALTER TABLE users ADD COLUMN {name} {kind} NOT NULL DEFAULT 0")
-        cur = await self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'")
-        if "CHECK (bank >= 0)" in (await cur.fetchone())[0]:
-            await self._rebuild_users()
         cur = await self.conn.execute("PRAGMA table_info(pay_rules)")
         if "warnings" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE pay_rules ADD COLUMN warnings INTEGER NOT NULL DEFAULT 1")
@@ -474,23 +471,6 @@ class Database:
         await self.conn.commit()
 
         await self._load_caches()
-
-    async def _rebuild_users(self):
-        """Older databases limit bank to 0 or more. Rebuild the table without that limit, keeping every column."""
-        cur = await self.conn.execute("PRAGMA table_info(users)")
-        cols = [row[1] for row in await cur.fetchall()]
-        declared = {"guild_id", "user_id", "balance", "bank", "debt", "last_daily", "last_work", "last_rob"}
-        extra = "".join(f"        {c} REAL NOT NULL DEFAULT 0,\n" for c in cols if c not in declared)
-        ddl = SCHEMA[0].replace("CREATE TABLE IF NOT EXISTS users", "CREATE TABLE users_new")
-        ddl = ddl.replace("        PRIMARY KEY", extra + "        PRIMARY KEY", 1)
-        names = ", ".join(cols)
-        await self.conn.execute("DROP TABLE IF EXISTS users_new")
-        await self.conn.execute(ddl)
-        await self.conn.execute(f"INSERT INTO users_new ({names}) SELECT {names} FROM users")
-        await self.conn.execute("DROP TABLE users")
-        await self.conn.execute("ALTER TABLE users_new RENAME TO users")
-        await self.conn.commit()
-        logging.info("Rebuilt the users table so bank balances can go negative")
 
     async def _load_caches(self):
         """(Re)build the in-memory copies of every per-server setting from the database."""
@@ -1082,7 +1062,7 @@ class Database:
             if cap is not None:
                 new = min(new, max(cap, current))
         else:
-            new = max(new, min(current, 0))   # bank debt is only made by debit()
+            new = max(new, 0)
         await self.conn.execute(f"UPDATE users SET {col}=? WHERE guild_id=? AND user_id=?", (new, guild_id, user_id))
         activity.record(guild_id, user_id, new - current, account)
         return new - current
@@ -1161,7 +1141,7 @@ class Database:
                 avail, held, cap = cash, bank, s["max_bank"]
             else:
                 avail, held, cap = bank, cash, s["max_cash"]
-            room = None if cap is None else max(cap - max(held, 0), 0)
+            room = None if cap is None else max(cap - held, 0)
 
             if avail <= 0:
                 await self.conn.commit()
@@ -1219,7 +1199,6 @@ class Database:
         """The most they can move from bank to cash right now: their bank, limited by the max cash room."""
         cash, bank = await self.accounts(guild_id, user_id)
         cap = self.settings(guild_id)["max_cash"]
-        bank = max(bank, 0)
         return bank if cap is None else min(bank, max(cap - cash, 0))
 
     async def _balances_locked(self, guild_id: int, user_id: int) -> tuple[int, int]:
@@ -1231,29 +1210,12 @@ class Database:
         """Take `amount` from the member's cash first, then their bank. Returns how much was taken."""
         cash, bank = await self._balances_locked(guild_id, user_id)
         from_cash = min(cash, amount)
-        from_bank = min(max(bank, 0), amount - from_cash)
+        from_bank = min(bank, amount - from_cash)
         if from_cash:
             await self._adjust_locked(guild_id, user_id, -from_cash, "cash")
         if from_bank:
             await self._adjust_locked(guild_id, user_id, -from_bank, "bank")
         return from_cash + from_bank
-
-    async def debit(self, guild_id: int, user_id: int, amount: int) -> tuple[int, int]:
-        """Admin removal: take from cash first, then bank. Whatever cash can't cover is taken from the bank even
-        if that takes it below 0 (the negative bank is the member's debt). Returns (from cash, from bank)."""
-        async with self.lock:
-            await self._ensure(guild_id, user_id)
-            cash, _ = await self._balances_locked(guild_id, user_id)
-            from_cash = min(cash, amount)
-            from_bank = amount - from_cash
-            if from_cash:
-                await self._adjust_locked(guild_id, user_id, -from_cash, "cash")
-            if from_bank:
-                await self.conn.execute("UPDATE users SET bank = bank - ? WHERE guild_id=? AND user_id=?",
-                                        (from_bank, guild_id, user_id))
-                activity.record(guild_id, user_id, -from_bank, "bank")
-            await self.conn.commit()
-            return from_cash, from_bank
 
     async def fine(self, guild_id: int, user_id: int, amount: int, debt_mult: float,
                    victim: int | None = None) -> tuple[int, int]:
@@ -1263,7 +1225,7 @@ class Database:
         async with self.lock:
             await self._ensure(guild_id, user_id)
             cash, bank = await self._balances_locked(guild_id, user_id)
-            take = min(amount, cash + max(bank, 0))
+            take = min(amount, cash + bank)
             taken = await self._take_locked(guild_id, user_id, take)
             if victim is not None and taken:
                 await self._adjust_locked(guild_id, victim, taken, "cash")
