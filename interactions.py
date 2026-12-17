@@ -12,6 +12,7 @@ This module changes how every view and modal runs its callbacks (every game, sho
 Import this before any view or modal is created. bot.py does that.
 """
 import asyncio
+import logging
 
 import discord
 import config
@@ -62,6 +63,9 @@ def _apply_edge(interaction: discord.Interaction):
 async def _view_scheduled_task(self, item, interaction: discord.Interaction):
     try:
         _apply_edge(interaction)
+    except Exception:
+        logging.exception("Could not look up the house edge for a button click; using the server edge")
+    try:
         item._refresh_state(interaction, interaction.data)  # type: ignore
         allow = await item._run_checks(interaction) and await self.interaction_check(interaction)
         if not allow:
@@ -69,12 +73,17 @@ async def _view_scheduled_task(self, item, interaction: discord.Interaction):
         self._refresh_timeout()
         await _run_callback(item.callback, interaction)
     except Exception as e:
+        logging.exception("Button %r failed", getattr(item, "label", item))
+        await _acknowledge(interaction)     # an error must not leave the click hanging in Discord
         return await self.on_error(interaction, e, item)
 
 
 async def _modal_scheduled_task(self, interaction, components, resolved):
     try:
         _apply_edge(interaction)
+    except Exception:
+        logging.exception("Could not look up the house edge for a submit; using the server edge")
+    try:
         self._refresh_timeout()
         self._refresh(interaction, components, resolved)
         allow = await self.interaction_check(interaction)
@@ -82,6 +91,8 @@ async def _modal_scheduled_task(self, interaction, components, resolved):
             return
         await _run_callback(self.on_submit, interaction)
     except Exception as e:
+        logging.exception("Modal %r failed", type(self).__name__)
+        await _acknowledge(interaction)
         return await self.on_error(interaction, e)
     else:
         self.stop()

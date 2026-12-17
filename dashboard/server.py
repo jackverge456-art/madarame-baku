@@ -18,6 +18,7 @@ DISCORD_API = "https://discord.com/api"
 SESSION_COOKIE = "__Host-dash_session"
 STATE_COOKIE = "__Host-dash_state"
 SESSION_SECONDS = 12 * 60 * 60
+MAX_COOLDOWN = 30 * 24 * 60 * 60     # 30 days, the most a dashboard cooldown can be
 
 _sessions: dict[str, dict] = {}
 
@@ -128,54 +129,55 @@ async def home(request: web.Request) -> web.Response:
     return _shell("Dashboard", body, bot)
 
 SHELL_CSS = """
+:root{--bg:#9e88d8;--card:#8c77c6;--side:#7e69b8;--code:#8270bc;--line:#7560b0;--text:#ffffff;--muted:#efe9fb}
 *{box-sizing:border-box}
-body{margin:0;font-family:Georgia,'Palatino Linotype','Book Antiqua',Palatino,serif;background:#9e88d8;color:#ffffff;display:flex;min-height:100vh}
+body{margin:0;font-family:Georgia,'Palatino Linotype','Book Antiqua',Palatino,serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
-.search{width:100%;max-width:420px;background:#8c77c6;border:1px solid #7560b0;border-radius:8px;color:#ffffff;padding:10px 12px;font-size:14px;margin-bottom:20px}
-.side{width:230px;background:#8c77c6;border-right:1px solid #7560b0;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
-.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #7560b0;margin-bottom:6px}
+.search{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 12px;font-size:14px;margin-bottom:20px}
+.side{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
+.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:var(--text);border-bottom:1px solid var(--line);margin-bottom:6px}
 .side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#b02a3c;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
 .side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
-.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#f1ecfb;font-size:14px}
-.side a:hover{background:#7a64b6;color:#fff}
-.side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:#ffffff;letter-spacing:.02em;padding-left:14px}
+.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:var(--text);font-size:14px}
+.side a:hover{background:#7a64b6;color:var(--text)}
+.side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:var(--text);letter-spacing:.02em;padding-left:14px}
 .side a.cmd::before{content:'\\203A';color:#b02a3c;font-weight:700;margin-right:8px}
 .side a.cmd:hover{color:#b02a3c}
 .cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid #b02a3c;padding-left:10px;margin:0 0 6px}
-.cmdname a{color:#ffffff}
-.side a.on{background:#7a64b6;color:#fff;border-left-color:#b02a3c}
+.cmdname a{color:var(--text)}
+.side a.on{background:#7a64b6;color:var(--text);border-left-color:#b02a3c}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
-.head{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:20px 24px;margin-bottom:20px}
-.head h1{margin:0 0 4px;font-size:22px;color:#fff}
-.head p{margin:0;color:#efe9fb;font-size:14px}
+.head{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head h1{margin:0 0 4px;font-size:22px;color:var(--text)}
+.head p{margin:0;color:var(--muted);font-size:14px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
-.stat{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:14px 16px}
-.stat small{color:#efe9fb;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-.stat div{font-size:20px;font-weight:600;color:#fff;margin-top:4px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.stat small{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.stat div{font-size:20px;font-weight:600;color:var(--text);margin-top:4px}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
-.card{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:16px 18px}
-.card h3{margin:0 0 4px;font-size:15px;color:#fff}
-.card p{margin:0 0 10px;font-size:13px;color:#efe9fb}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card h3{margin:0 0 4px;font-size:15px;color:var(--text)}
+.card p{margin:0 0 10px;font-size:13px;color:var(--muted)}
 .tag{display:inline-block;background:#b02a3c;color:#ffffff;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
 .tag.dim{background:#1c1c1c;color:#ffffff;font-weight:400}
-.panel{background:#8c77c6;border:1px solid #7560b0;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
-.panel h2{margin:0 0 12px;font-size:16px;color:#fff}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
+.panel h2{margin:0 0 12px;font-size:16px;color:var(--text)}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:#efe9fb;font-weight:500;padding:8px;border-bottom:1px solid #7560b0}
+th{text-align:left;color:var(--muted);font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
 td{padding:8px;border-bottom:1px solid #7a64b6}
-.empty{color:#efe9fb;font-size:14px}
+.empty{color:var(--muted);font-size:14px}
 .field{display:flex;align-items:stretch;margin-right:12px}
-.field input{width:90px;background:#8c77c6;border:1px solid #7560b0;border-right:none;border-radius:6px 0 0 6px;color:#ffffff;padding:10px 12px;font-size:14px}
-.field span{display:flex;align-items:center;padding:0 12px;background:#7a64b6;border:1px solid #7560b0;border-radius:0 6px 6px 0;color:#efe9fb;font-size:13px}
+.field input{width:90px;background:var(--card);border:1px solid var(--line);border-right:none;border-radius:6px 0 0 6px;color:var(--text);padding:10px 12px;font-size:14px}
+.field span{display:flex;align-items:center;padding:0 12px;background:#7a64b6;border:1px solid var(--line);border-radius:0 6px 6px 0;color:var(--muted);font-size:13px}
 .row{display:flex;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
 .btn{background:#b02a3c;color:#ffffff;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
-.btn.ghost{background:transparent;color:#f1ecfb;border:1px solid #7560b0}
-.hint{color:#efe9fb;font-size:13px;margin:0 0 10px}
+.btn.ghost{background:transparent;color:#f1ecfb;border:1px solid var(--line)}
+.hint{color:var(--muted);font-size:13px;margin:0 0 10px}
 .badge{display:inline-block;font-size:11px;font-weight:600;border-radius:4px;padding:3px 7px;margin-right:6px;vertical-align:middle}
-.badge.slash{background:#6a54a8;color:#efe9fb;border:1px solid #5b4596}
-.badge.prefix{background:#7a64b6;color:#f1ecfb;border:1px solid #7560b0}
-.label{font-size:11px;letter-spacing:.08em;color:#efe9fb;text-transform:uppercase;margin:14px 0 6px}
-.codebox{display:flex;justify-content:space-between;align-items:center;background:#8270bc;border:1px solid #7560b0;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#ffffff}
+.badge.slash{background:#6a54a8;color:var(--muted);border:1px solid #5b4596}
+.badge.prefix{background:#7a64b6;color:#f1ecfb;border:1px solid var(--line)}
+.label{font-size:11px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:14px 0 6px}
+.codebox{display:flex;justify-content:space-between;align-items:center;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:var(--text)}
 .copy{background:#4b2f8f;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
 .flash{background:#7a64b6;border:1px solid #b02a3c;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#ffffff;font-size:14px}
 """
@@ -240,6 +242,35 @@ def anchor(name: str) -> str:
 APP_JS = """
 history.scrollRestoration = 'manual';
 const SKIP_PATHS = ['/logout', '/login', '/callback'];
+const APPEARANCE_KEY = 'dash-appearance';
+const DEFAULT_BG = '#9e88d8';
+
+function rgbOf(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function hexOf(rgb) {
+  return '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+}
+function applyAppearance(hex) {
+  const rgb = rgbOf(hex);
+  const style = document.documentElement.style;
+  style.setProperty('--bg', hex);
+  style.setProperty('--card', hexOf(rgb.map(v => v * 0.88)));
+  style.setProperty('--side', hexOf(rgb.map(v => v * 0.8)));
+  style.setProperty('--code', hexOf(rgb.map(v => v * 0.94)));
+  style.setProperty('--line', hexOf(rgb.map(v => v * 0.76)));
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  style.setProperty('--text', lum > 0.6 ? '#1b1c24' : '#ffffff');
+  style.setProperty('--muted', lum > 0.6 ? '#3b2f5a' : '#efe9fb');
+  const pick = document.getElementById('bg-pick');
+  if (pick) pick.value = hex;
+}
+function savedBackground() {
+  try { return localStorage.getItem(APPEARANCE_KEY) || DEFAULT_BG; } catch (e) { return DEFAULT_BG; }
+}
+applyAppearance(savedBackground());
+
 
 function applyFilter() {
   const q = document.getElementById('q');
@@ -276,6 +307,7 @@ function swapMain(html, finalUrl, hash, push) {
   document.querySelector('.main').replaceWith(fresh);
   document.title = doc.title;
   if (push) history.pushState({}, '', finalUrl + (hash || ''));
+  applyAppearance(savedBackground());
   const target = hash ? document.querySelector(hash) : null;
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
   applyFilter();
@@ -291,11 +323,22 @@ async function loadPage(url, method, body, push) {
   swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push);
 }
 
-document.addEventListener('input', e => { if (e.target.id === 'q') applyFilter(); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') applyFilter();
+  if (e.target.id === 'bg-pick') {
+    applyAppearance(e.target.value);
+    try { localStorage.setItem(APPEARANCE_KEY, e.target.value); } catch (err) { /* storage blocked: keep it for this visit */ }
+  }
+});
 
 document.addEventListener('click', e => {
   const copy = e.target.closest('.copy');
   if (copy && navigator.clipboard) { navigator.clipboard.writeText(copy.dataset.copy); return; }
+  if (e.target.id === 'bg-reset') {
+    try { localStorage.removeItem(APPEARANCE_KEY); } catch (err) { /* ignore */ }
+    applyAppearance(DEFAULT_BG);
+    return;
+  }
   const a = e.target.closest('a[href]');
   if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const raw = a.getAttribute('href');
@@ -345,7 +388,7 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
         parts.append(f"<h4>{html.escape(section.upper())}</h4>")
         for name, _cmd in cmds:
             parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
-    parts.append("<h4>ACCOUNT</h4><a href='/logout' data-search>Log out</a>")
+    parts.append("<h4>ACCOUNT</h4><a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
                 f"<aside class='side'><div class='brand'>Currency bot</div>{''.join(parts)}</aside>"
@@ -476,6 +519,23 @@ async def admin_page(request: web.Request) -> web.Response:
     body = (section_index(list(admin_sections(bot).keys())) + "<div class='head'><h1>Admin commands</h1><p>Every command from referee help. "
             "Open one to see its details and change its cooldown.</p></div>" + "".join(blocks))
     return _shell("Admin commands", body, bot)
+
+
+async def appearance_page(request: web.Request) -> web.Response:
+    session = _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    body = (
+        "<div class='head'><h1>Appearance</h1><p>Choose the dashboard background. Your choice is saved in this browser.</p></div>"
+        "<section class='panel'><h2>Background</h2>"
+        "<div class='row'><label class='field'><input id='bg-pick' type='color' value='#9e88d8' "
+        "style='width:72px;height:42px;padding:4px;cursor:pointer'><span>colour</span></label>"
+        "<button class='btn ghost' id='bg-reset' type='button'>Reset to default</button></div>"
+        "<p class='hint'>Boxes and the sidebar are shaded a little darker than the background, and the text colour adjusts to stay readable.</p>"
+        "</section>"
+    )
+    return _shell("Appearance", body, bot)
 
 
 def _csrf(session: dict) -> str:
@@ -976,6 +1036,7 @@ async def start(bot) -> web.AppRunner:
     app.router.add_get("/overview", overview)
     app.router.add_get("/commands", commands_page)
     app.router.add_get("/admin", admin_page)
+    app.router.add_get("/appearance", appearance_page)
     app.router.add_get("/store", store_page)
     app.router.add_post("/store/item/{item_id}/price", store_item_price)
     app.router.add_post("/store/role/add", store_role_add)
