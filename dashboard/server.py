@@ -2,6 +2,7 @@
 
 Sessions are kept in memory, so a redeploy logs everyone out (they just log in again).
 """
+import hmac
 import html
 import logging
 import os
@@ -14,8 +15,8 @@ import aiohttp
 from aiohttp import web
 
 DISCORD_API = "https://discord.com/api"
-SESSION_COOKIE = "dash_session"
-STATE_COOKIE = "dash_state"
+SESSION_COOKIE = "__Host-dash_session"
+STATE_COOKIE = "__Host-dash_state"
 SESSION_SECONDS = 12 * 60 * 60
 
 _sessions: dict[str, dict] = {}
@@ -72,70 +73,111 @@ def _admin_session(request: web.Request) -> dict | None:
 
 
 def _page(title: str, body: str) -> web.Response:
-    html = (f"<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>"
-            "<style>body{font-family:sans-serif;background:#1e1f22;color:#dbdee1;max-width:640px;margin:40px auto;padding:0 16px}"
-            "a{color:#5865f2}</style></head><body>"
-            f"<h1>{title}</h1>{body}</body></html>")
-    return web.Response(text=html, content_type="text/html")
+    """Plain centred page (login and messages), styled like the rest of the dashboard."""
+    html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
+                "<main class='main' style='margin:0 auto;max-width:560px;padding-top:12vh;width:100%'>"
+                f"<div class='head' style='text-align:center'><div class='brand' style='border:none;padding:0;margin-bottom:8px'>Currency bot</div>"
+                f"<h1>{html.escape(title)}</h1>{body}</div></main></body></html>")
+    return web.Response(text=html_doc, content_type="text/html")
+
+
+async def static_js(request: web.Request) -> web.Response:
+    return web.Response(text=APP_JS, content_type="application/javascript")
+
+
+@web.middleware
+async def security_headers(request: web.Request, handler):
+    try:
+        response = await handler(request)
+    except web.HTTPException as exc:          # redirects and errors are responses too; keep their headers
+        response = exc
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("Content-Security-Policy",
+                                "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; "
+                                "style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self'; "
+                                "frame-ancestors 'none'; base-uri 'self'")
+    return response
 
 
 async def home(request: web.Request) -> web.Response:
     session = _current_session(request)
     if session is None:
-        return _page("Currency bot dashboard", '<p><a href="/login">Log in with Discord</a></p>')
+        return _page("Currency bot dashboard",
+                     "<p class='hint'>Log in with the Discord account of a server administrator.</p>"
+                     "<a class='btn' href='/login' style='display:inline-block;text-decoration:none;margin-top:12px'>Log in with Discord</a>")
     bot = request.app["bot"]
+    name = html.escape(session["name"])
     if not _is_admin(bot, session["user_id"]):
-        return _page("Not allowed", f"<p>Logged in as {session['name']}, but you are not an Administrator on this server.</p>"
-                                    '<p><a href="/logout">Log out</a></p>')
-    return _page("Logged in", f"<p>Welcome, {session['name']}. You are an Administrator, so you can use the dashboard.</p>"
-                              '<p><a href="/overview">Server overview</a> · <a href="/logout">Log out</a></p>')
+        return _page("Not allowed",
+                     f"<p class='hint'>Logged in as {name}, but you are not an Administrator on this server.</p>"
+                     "<a class='btn ghost' href='/logout' style='display:inline-block;text-decoration:none;margin-top:12px'>Log out</a>")
+    links = [("Server overview", "/overview"), ("Store", "/store"), ("Pets", "/pets"),
+             ("All commands", "/commands"), ("Admin commands", "/admin")]
+    buttons = "".join(f"<a class='btn ghost' href='{href}' style='text-decoration:none;margin:0 8px 8px 0;display:inline-block'>{label}</a>"
+                      for label, href in links)
+    body = (
+        f"<div class='head'><h1>Welcome, {name}</h1><p>You are an Administrator, so you can manage the bot here.</p></div>"
+        "<section class='panel'><h2>Quick links</h2>" + buttons + "</section>"
+        "<a class='btn ghost' href='/logout' style='display:inline-block;text-decoration:none'>Log out</a>"
+    )
+    return _shell("Dashboard", body, bot)
 
 SHELL_CSS = """
 *{box-sizing:border-box}
-body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#000000;color:#e6e6e6;display:flex;min-height:100vh}
+body{margin:0;font-family:Georgia,'Palatino Linotype','Book Antiqua',Palatino,serif;background:#1b1c24;color:#f1f1f6;display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
-.search{width:100%;max-width:420px;background:#0c0c0c;border:1px solid #262626;border-radius:8px;color:#e6e6e6;padding:10px 12px;font-size:14px;margin-bottom:20px}
-.side{width:230px;background:#070707;border-right:1px solid #262626;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
-.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #262626;margin-bottom:6px}
-.side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#d9a441;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
+.search{width:100%;max-width:420px;background:#252630;border:1px solid #34354a;border-radius:8px;color:#f1f1f6;padding:10px 12px;font-size:14px;margin-bottom:20px}
+.side{width:230px;background:#20212b;border-right:1px solid #34354a;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
+.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #34354a;margin-bottom:6px}
+.side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#f47f9f;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
 .side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
-.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#b5b5b5;font-size:14px}
-.side a:hover{background:#141414;color:#fff}
-.side a.on{background:#161616;color:#fff;border-left-color:#d9a441}
+.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#b4b7c7;font-size:14px}
+.side a:hover{background:#2c2d3a;color:#fff}
+.side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:#f3f3f8;letter-spacing:.02em;padding-left:14px}
+.side a.cmd::before{content:'\\203A';color:#f47f9f;font-weight:700;margin-right:8px}
+.side a.cmd:hover{color:#f47f9f}
+.cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid #f47f9f;padding-left:10px;margin:0 0 6px}
+.cmdname a{color:#f3f3f8}
+.side a.on{background:#2c2d3a;color:#fff;border-left-color:#f47f9f}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
-.head{background:#0c0c0c;border:1px solid #262626;border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head{background:#252630;border:1px solid #34354a;border-radius:10px;padding:20px 24px;margin-bottom:20px}
 .head h1{margin:0 0 4px;font-size:22px;color:#fff}
-.head p{margin:0;color:#8f8f8f;font-size:14px}
+.head p{margin:0;color:#8d90a0;font-size:14px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
-.stat{background:#0c0c0c;border:1px solid #262626;border-radius:10px;padding:14px 16px}
-.stat small{color:#8f8f8f;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.stat{background:#252630;border:1px solid #34354a;border-radius:10px;padding:14px 16px}
+.stat small{color:#8d90a0;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 .stat div{font-size:20px;font-weight:600;color:#fff;margin-top:4px}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
-.card{background:#0c0c0c;border:1px solid #262626;border-radius:10px;padding:16px 18px}
+.card{background:#252630;border:1px solid #34354a;border-radius:10px;padding:16px 18px}
 .card h3{margin:0 0 4px;font-size:15px;color:#fff}
-.card p{margin:0 0 10px;font-size:13px;color:#8f8f8f}
-.tag{display:inline-block;background:#d9a441;color:#000000;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
-.tag.dim{background:#1c1c1c;color:#e6e6e6;font-weight:400}
-.panel{background:#0c0c0c;border:1px solid #262626;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
+.card p{margin:0 0 10px;font-size:13px;color:#8d90a0}
+.tag{display:inline-block;background:#f47f9f;color:#1b1c24;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
+.tag.dim{background:#1c1c1c;color:#f1f1f6;font-weight:400}
+.panel{background:#252630;border:1px solid #34354a;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:16px;color:#fff}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:#8f8f8f;font-weight:500;padding:8px;border-bottom:1px solid #262626}
-td{padding:8px;border-bottom:1px solid #161616}
-.empty{color:#7a7a7a;font-size:14px}
+th{text-align:left;color:#8d90a0;font-weight:500;padding:8px;border-bottom:1px solid #34354a}
+td{padding:8px;border-bottom:1px solid #2c2d3a}
+.empty{color:#80838f;font-size:14px}
 .field{display:flex;align-items:stretch;margin-right:12px}
-.field input{width:90px;background:#0c0c0c;border:1px solid #262626;border-right:none;border-radius:6px 0 0 6px;color:#e6e6e6;padding:10px 12px;font-size:14px}
-.field span{display:flex;align-items:center;padding:0 12px;background:#161616;border:1px solid #262626;border-radius:0 6px 6px 0;color:#7a7a7a;font-size:13px}
+.field input{width:90px;background:#252630;border:1px solid #34354a;border-right:none;border-radius:6px 0 0 6px;color:#f1f1f6;padding:10px 12px;font-size:14px}
+.field span{display:flex;align-items:center;padding:0 12px;background:#2c2d3a;border:1px solid #34354a;border-radius:0 6px 6px 0;color:#80838f;font-size:13px}
 .row{display:flex;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
-.btn{background:#d9a441;color:#000;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
-.btn.ghost{background:transparent;color:#b5b5b5;border:1px solid #262626}
-.hint{color:#7a7a7a;font-size:13px;margin:0 0 10px}
+.btn{background:#f47f9f;color:#1b1c24;border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
+.btn.ghost{background:transparent;color:#b4b7c7;border:1px solid #34354a}
+.hint{color:#80838f;font-size:13px;margin:0 0 10px}
 .badge{display:inline-block;font-size:11px;font-weight:600;border-radius:4px;padding:3px 7px;margin-right:6px;vertical-align:middle}
-.badge.slash{background:#1d2640;color:#8fa6ff;border:1px solid #2f3f6b}
-.badge.prefix{background:#161616;color:#b5b5b5;border:1px solid #262626}
-.label{font-size:11px;letter-spacing:.08em;color:#8f8f8f;text-transform:uppercase;margin:14px 0 6px}
-.codebox{display:flex;justify-content:space-between;align-items:center;background:#0a0a0a;border:1px solid #262626;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#e6e6e6}
-.copy{background:#5865f2;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
-.flash{background:#161616;border:1px solid #d9a441;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#e6e6e6;font-size:14px}
+.badge.slash{background:#2b2e4a;color:#a9b0ff;border:1px solid #44497a}
+.badge.prefix{background:#2c2d3a;color:#b4b7c7;border:1px solid #34354a}
+.label{font-size:11px;letter-spacing:.08em;color:#8d90a0;text-transform:uppercase;margin:14px 0 6px}
+.codebox{display:flex;justify-content:space-between;align-items:center;background:#1b1c24;border:1px solid #34354a;border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:#f1f1f6}
+.copy{background:#8e95f2;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
+.flash{background:#2c2d3a;border:1px solid #f47f9f;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#f1f1f6;font-size:14px}
 """
 
 
@@ -184,7 +226,11 @@ def anchor(name: str) -> str:
     return "cmd-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-SEARCH_JS = """
+APP_JS = """
+document.addEventListener('click', e => {
+  const b = e.target.closest('.copy');
+  if (b && navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy);
+});
 const q=document.getElementById('q');
 if(q){q.addEventListener('input',()=>{const t=q.value.trim().toLowerCase();
  document.querySelectorAll('.searchable').forEach(el=>{el.style.display=(!t||el.textContent.toLowerCase().includes(t))?'':'none';});
@@ -209,18 +255,18 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
     for section, cmds in help_sections(bot).items():
         parts.append(f"<h4>{html.escape(section.upper())}</h4>")
         for name, _cmd in sorted(cmds, key=lambda c: c[0]):
-            parts.append(f"<a href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
+            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
     parts.append("<h4>ADMIN</h4><a href='/admin' data-search>All admin commands</a>")
     for section, cmds in admin_sections(bot).items():
         parts.append(f"<h4>{html.escape(section.upper())}</h4>")
         for name, _cmd in cmds:
-            parts.append(f"<a href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
+            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
     parts.append("<h4>ACCOUNT</h4><a href='/logout' data-search>Log out</a>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
                 f"<aside class='side'><div class='brand'>Currency bot</div>{''.join(parts)}</aside>"
                 f"<main class='main'><input id='q' class='search' type='search' placeholder='Search commands, settings, members...'>"
-                f"{body}</main><script>{SEARCH_JS}</script></body></html>")
+                f"{body}</main><script src='/static/app.js'></script></body></html>")
     return web.Response(text=html_doc, content_type="text/html")
 
 
@@ -242,7 +288,7 @@ async def commands_page(request: web.Request) -> web.Response:
             usage = info.get("usage") or f"{name} {cmd.signature}".strip()
             about = info.get("about") or (cmd.description or "")
             items.append(f"<div class='card searchable' id='{anchor(name)}' style='margin-bottom:10px'>"
-                         f"<h3><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
+                         f"<h3 class='cmdname'><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
                          f"<p><code>{html.escape(usage)}</code></p><p>{html.escape(about)}</p></div>")
         blocks.append(f"<section class='panel searchable'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
     body = (f"<div class='head'><h1>Commands</h1><p>Every command shown in help. Use the search box to filter.</p></div>"
@@ -339,7 +385,7 @@ async def admin_page(request: web.Request) -> web.Response:
         for name, cmd in cmds:
             text = (cmd.description or cmd.short_doc or "").strip()
             items.append(f"<div class='card searchable' id='{anchor(name)}' style='margin-bottom:10px'>"
-                         f"<h3><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
+                         f"<h3 class='cmdname'><a href='/command/{quote(name)}'>{html.escape(name)}</a></h3>"
                          f"<p><code>{html.escape(name + ' ' + cmd.signature).strip()}</code></p>"
                          f"<p>{html.escape(text)}</p></div>")
         blocks.append(f"<section class='panel searchable'><h2>{html.escape(section)}</h2>{''.join(items)}</section>")
@@ -426,8 +472,7 @@ async def command_page(request: web.Request) -> web.Response:
 
 def _copy_box(text: str) -> str:
     return (f"<div class='codebox'><code>{html.escape(text)}</code>"
-            f"<button class='copy' type='button' data-copy=\"{html.escape(text, quote=True)}\" "
-            "onclick=\"navigator.clipboard.writeText(this.dataset.copy)\">Copy</button></div>")
+            f"<button class='copy' type='button' data-copy=\"{html.escape(text, quote=True)}\">Copy</button></div>")
 
 
 def _examples(usage: str) -> list[str]:
@@ -469,7 +514,9 @@ def info_section(bot, g: int, cmd) -> str:
 
 def _checked_session(request: web.Request, form) -> dict | None:
     session = _admin_session(request)
-    if session is None or form.get("csrf") != session.get("csrf"):
+    expected = session.get("csrf") if session else None
+    sent = form.get("csrf")
+    if not expected or not isinstance(sent, str) or not hmac.compare_digest(expected, sent):
         return None
     return session
 
@@ -499,7 +546,7 @@ async def command_cooldown(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Cooldown can be at most 30 days.")
         await bot.db.cooldown_set(g, cmd.qualified_name, seconds)
         msg = f"{cmd.qualified_name} cooldown saved."
-    await bot.audit(g, f"Dashboard: {session['name']} changed the {cmd.qualified_name} cooldown")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the {cmd.qualified_name} cooldown")
     raise web.HTTPFound(f"/command/{quote(cmd.qualified_name)}?saved={quote(msg)}")
 
 
@@ -526,7 +573,7 @@ async def command_bet(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="The bet limit must be more than 0.")
         msg = f"{cmd.qualified_name} bet limit saved."
     await bot.db.game_bet_set(g, cmd.qualified_name, amount)
-    await bot.audit(g, f"Dashboard: {session['name']} changed the {cmd.qualified_name} bet limit")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the {cmd.qualified_name} bet limit")
     raise web.HTTPFound(f"/command/{quote(cmd.qualified_name)}?saved={quote(msg)}")
 
 
@@ -590,7 +637,7 @@ async def store_page(request: web.Request) -> web.Response:
         + ("".join(role_rows) or "<p class='empty'>No roles in the shop.</p>") +
         f"<form method='post' action='/store/role/add' class='row' style='margin-top:12px'>"
         f"<input type='hidden' name='csrf' value='{token}'>"
-        f"<label class='field'><select name='role' style='width:220px;background:#0c0c0c;color:#e6e6e6;border:1px solid #262626;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
+        f"<label class='field'><select name='role' style='width:220px;background:#252630;color:#f1f1f6;border:1px solid #34354a;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
         f"{_money_field('price', None, 'price')}<button class='btn' type='submit'>Add role</button></form></section>")
 
     body = (
@@ -624,7 +671,7 @@ async def store_item_price(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Price must be at least 1.")
         await bot.db.item_price_set(g, item_id, price)
         msg = f"{name} price saved."
-    await bot.audit(g, f"Dashboard: {session['name']} changed the price of {name}")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the price of {name}")
     raise web.HTTPFound(f"/store?saved={quote(msg)}")
 
 
@@ -644,7 +691,7 @@ async def store_role_add(request: web.Request) -> web.Response:
     if price < 1:
         raise web.HTTPBadRequest(text="Price must be at least 1.")
     await bot.db.shop_set(g, role_id, price)
-    await bot.audit(g, f"Dashboard: {session['name']} added {role.name} to the role shop")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} added {role.name} to the role shop")
     raise web.HTTPFound(f"/store?saved={quote(role.name + ' added to the shop.')}")
 
 
@@ -656,7 +703,7 @@ async def store_role_remove(request: web.Request) -> web.Response:
     role_id = int(request.match_info["role_id"])
     if not await bot.db.shop_remove(g, role_id):
         raise web.HTTPNotFound()
-    await bot.audit(g, f"Dashboard: {session['name']} removed a role from the role shop")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} removed a role from the role shop")
     raise web.HTTPFound(f"/store?saved={quote('Role removed from the shop.')}")
 
 
@@ -694,7 +741,7 @@ async def pets_page(request: web.Request) -> web.Response:
         "<div class='row'>"
         "<label class='field'><input name='name' type='text' maxlength='32' placeholder='name' style='width:200px'><span>name</span></label>"
         "<label class='field'><input name='emoji' type='text' maxlength='40' placeholder='🐉' style='width:90px'><span>emoji</span></label>"
-        f"<label class='field'><select name='rarity' style='background:#0c0c0c;color:#e6e6e6;border:1px solid #262626;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
+        f"<label class='field'><select name='rarity' style='background:#252630;color:#f1f1f6;border:1px solid #34354a;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
         "</div><button class='btn' type='submit'>Create pet</button></form></section>")
 
     body = (
@@ -730,7 +777,7 @@ async def pets_add(request: web.Request) -> web.Response:
     pid = new_pet_id(g, name)
     PETS[pid] = (name, emoji, rarity)
     await bot.db.custom_pet_save(g, pid, name, emoji, rarity)
-    await bot.audit(g, f"Dashboard: {session['name']} created the custom pet {name}")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} created the custom pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(name + ' added.')}")
 
 
@@ -756,7 +803,7 @@ async def pets_price(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Price must be at least 1.")
         await bot.db.pet_price_set(g, pid, price)
         msg = f"{name} price saved."
-    await bot.audit(g, f"Dashboard: {session['name']} changed the price of the pet {name}")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the price of the pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(msg)}")
 
 
@@ -773,7 +820,7 @@ async def pets_delete(request: web.Request) -> web.Response:
     name = custom_pets_of(g)[pid][0]
     await bot.db.custom_pet_delete(g, pid)
     PETS.pop(pid, None)
-    await bot.audit(g, f"Dashboard: {session['name']} deleted the custom pet {name}")
+    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} deleted the custom pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(name + ' deleted. Anyone who owned it lost it.')}")
 
 
@@ -835,9 +882,10 @@ async def logout(request: web.Request) -> web.Response:
 
 async def start(bot) -> web.AppRunner:
     """Start the dashboard web server on the bot's event loop. Called from bot.setup_hook."""
-    app = web.Application()
+    app = web.Application(middlewares=[security_headers], client_max_size=64 * 1024)
     app["bot"] = bot
     app.router.add_get("/", home)
+    app.router.add_get("/static/app.js", static_js)
     app.router.add_get("/login", login)
     app.router.add_get("/callback", callback)
     app.router.add_get("/logout", logout)

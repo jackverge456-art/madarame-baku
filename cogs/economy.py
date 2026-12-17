@@ -444,23 +444,38 @@ class Economy(commands.Cog):
             results.append((name.title(), await self._run_for_all(ctx, cmd)))
         ran = [(name, r) for name, r in results if r["status"] == "ok"]
         cooling = [(name, r["left"]) for name, r in results if r["status"] == "cooldown"]
-        pet_total = sum(r["pets"] for _, r in ran)
-        lines = [f"**{name}**\n{r['text'][:800]}" for name, r in ran]
+        net = sum(r["gain"] for _, r in results)
+
+        fields = []
+        for name, r in ran:
+            gain = r["gain"]
+            if gain > 0:
+                line = f"+{fmt(gain, g)}"
+            elif gain < 0:
+                line = f"-{fmt(-gain, g)}"
+            else:
+                line = "No cash change"
+            fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
         skipped = [(name, r["text"]) for name, r in results if r["status"] in ("blocked", "error")]
         if skipped:                              # never let a failed command vanish from the message
-            lines.append("⛔ **Didn't run**\n" + "\n".join(f"• **{name}**: {text}" for name, text in skipped))
+            fields.append(("⛔ Didn't run", "\n".join(f"• **{name}**: {text}" for name, text in skipped)[:1024], False))
         if cooling:
-            lines.append("⏳ **On cooldown**\n" + "\n".join(
-                f"• **{name}**: {human_time(left)}" for name, left in sorted(cooling, key=lambda c: c[1])))
+            fields.append(("⏳ On cooldown", "\n".join(f"• **{name}**: {human_time(left)}" for name, left in sorted(cooling, key=lambda c: c[1]))[:1024],
+                           False))
+        pet_total = sum(r["pets"] for _, r in ran)
         if pet_total:
-            lines.append(f"🐾 Pets added **{fmt(pet_total, g)}** in total")
+            fields.append(("🐾 Pets", f"Pets added **{fmt(pet_total, g)}** in total", False))
+        command_total = net - pet_total          # pet coins are part of the net, so the commands are what's left
+        cmd_s, pet_s, net_s = f"{command_total:,}", f"{pet_total:,}", f"{net:,}"
+        w = max(len(cmd_s), len(pet_s) + 1, len(net_s))
+        sum_lines = [f"{cmd_s:>{w}}", f"+{pet_s:>{w - 1}}", "-" * w, f"{net_s:>{w}}"]
+        fields.append(("Total", "```\n" + "\n".join(sum_lines) + "\n```", False))
+        embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN if ran else LIVE)
+        await ctx.send(embed=embed)
         reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
         if reminded:
-            lines.append(f"⏳ Longest cooldown is up in **{human_time(max(reminded))}**.")
-        content = "🧰 **All**: every income command, in one go.\n\n" + "\n\n".join(lines)
-        if len(content) > 2000:                  # Discord's message limit
-            content = content[:1990] + "…"
-        await ctx.send(content)
+            longest = max(reminded)
+            await ctx.send(view=remind_card(ctx, f"⏳ Longest cooldown is up in **{human_time(longest)}**.", longest, "all"))
 
     @commands.hybrid_command(name="allroles", description="Admin: choose which roles can use all")
     @commands.guild_only()
