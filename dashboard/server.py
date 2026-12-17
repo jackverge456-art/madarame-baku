@@ -5,6 +5,7 @@ Sessions are kept in memory, so a redeploy logs everyone out (they just log in a
 import html
 import logging
 import os
+import re
 import secrets
 import time
 from urllib.parse import urlencode
@@ -26,6 +27,23 @@ def _base_url() -> str:
 
 def _cookie_kwargs(max_age: int) -> dict:
     return dict(max_age=max_age, httponly=True, secure=True, samesite="Lax", path="/")
+
+
+_EMOJI_RE = re.compile(r"<(a?):(\w+):(\d+)>")
+
+
+def currency_html(raw: str) -> str:
+    """Show the server's currency symbol. Custom Discord emoji (<:name:id>) become the emoji image; other text is escaped."""
+    out, pos = [], 0
+    for m in _EMOJI_RE.finditer(raw):
+        out.append(html.escape(raw[pos:m.start()]))
+        animated, name, emoji_id = m.groups()
+        ext = "gif" if animated else "png"
+        out.append(f"<img src='https://cdn.discordapp.com/emojis/{emoji_id}.{ext}?size=32' alt='{html.escape(name)}' "
+                   "style='height:1.1em;vertical-align:middle'>")
+        pos = m.end()
+    out.append(html.escape(raw[pos:]))
+    return "".join(out)
 
 
 def _current_session(request: web.Request) -> dict | None:
@@ -74,34 +92,35 @@ async def home(request: web.Request) -> web.Response:
 
 SHELL_CSS = """
 *{box-sizing:border-box}
-body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#1a1b20;color:#dbdee1;display:flex;min-height:100vh}
+body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#130E07;color:#e8dccb;display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
-.side{width:230px;background:#15161b;border-right:1px solid #272830;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
-.brand{font-weight:700;font-size:16px;padding:8px 10px 16px;color:#fff}
-.side h4{font-size:11px;letter-spacing:.08em;color:#7d8090;margin:18px 10px 6px}
-.side a{display:block;padding:7px 10px;border-radius:6px;color:#b5b8c4;font-size:14px}
-.side a:hover{background:#23242b;color:#fff}
-.side a.on{background:#2b2d36;color:#fff}
+.side{width:230px;background:#1b130b;border-right:1px solid #3a2a18;padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
+.brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:#fff;border-bottom:1px solid #3a2a18;margin-bottom:6px}
+.side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#d9a441;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #2e2013}
+.side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
+.side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#b9a88f;font-size:14px}
+.side a:hover{background:#241a0f;color:#fff}
+.side a.on{background:#2a1f12;color:#fff;border-left-color:#d9a441}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
-.head{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head{background:#1e1509;border:1px solid #3a2a18;border-radius:10px;padding:20px 24px;margin-bottom:20px}
 .head h1{margin:0 0 4px;font-size:22px;color:#fff}
-.head p{margin:0;color:#8e92a0;font-size:14px}
+.head p{margin:0;color:#a8977c;font-size:14px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
-.stat{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:14px 16px}
-.stat small{color:#8e92a0;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.stat{background:#1e1509;border:1px solid #3a2a18;border-radius:10px;padding:14px 16px}
+.stat small{color:#a8977c;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
 .stat div{font-size:20px;font-weight:600;color:#fff;margin-top:4px}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
-.card{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:16px 18px}
+.card{background:#1e1509;border:1px solid #3a2a18;border-radius:10px;padding:16px 18px}
 .card h3{margin:0 0 4px;font-size:15px;color:#fff}
-.card p{margin:0 0 10px;font-size:13px;color:#8e92a0}
-.tag{display:inline-block;background:#5865f2;color:#fff;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px}
-.tag.dim{background:#2e3038;color:#c9ccd6}
-.panel{background:#222329;border:1px solid #2e2f38;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
+.card p{margin:0 0 10px;font-size:13px;color:#a8977c}
+.tag{display:inline-block;background:#d9a441;color:#130E07;border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
+.tag.dim{background:#2e2013;color:#e8dccb;font-weight:400}
+.panel{background:#1e1509;border:1px solid #3a2a18;border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:16px;color:#fff}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:#8e92a0;font-weight:500;padding:8px;border-bottom:1px solid #2e2f38}
-td{padding:8px;border-bottom:1px solid #26272e}
-.empty{color:#7d8090;font-size:14px}
+th{text-align:left;color:#a8977c;font-weight:500;padding:8px;border-bottom:1px solid #3a2a18}
+td{padding:8px;border-bottom:1px solid #2a1f12}
+.empty{color:#8a7b64;font-size:14px}
 """
 
 
@@ -150,7 +169,7 @@ async def overview(request: web.Request) -> web.Response:
 
     stats = await db.stats(g)
     cfg = db.settings(g)
-    symbol = html.escape(str(cfg.get("currency", "")))
+    symbol = currency_html(str(cfg.get("currency", "")))
     top = await db.top(g, 10)
     income = await db.role_income(g)
     edges = await db.role_house_edges(g)
