@@ -3,6 +3,7 @@
 Sessions are kept in memory, so a redeploy logs everyone out (they just log in again).
 """
 import hmac
+import json
 import html
 import logging
 import os
@@ -137,7 +138,12 @@ a{color:inherit;text-decoration:none}
 .side{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
 .brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:var(--text);border-bottom:1px solid var(--line);margin-bottom:6px}
 .side h4{font-size:11px;font-weight:700;letter-spacing:.12em;color:#b02a3c;margin:20px 10px 8px;padding-top:12px;border-top:1px solid #1c1c1c}
-.side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
+.nav-list > .nav-sec:first-child h4{border-top:none;padding-top:0;margin-top:8px}
+.side .nav-bar{padding:0 10px 12px;display:flex;gap:6px;flex-wrap:wrap}
+.side .nav-bar .btn{padding:4px 10px;font-size:12px}
+.nav-tools{display:none;gap:6px;padding:0 10px 8px}
+.nav-edit .nav-tools{display:flex}
+.nav-tools .btn{padding:2px 8px;font-size:11px}
 .side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:var(--text);font-size:14px}
 .side a:hover{background:#7a64b6;color:var(--text)}
 .side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:var(--text);letter-spacing:.02em;padding-left:14px}
@@ -413,7 +419,53 @@ document.addEventListener('click', e => {
   }
 });
 applyLayout();
+
+const NAV_KEY = 'dash-nav-order';
+function orderGroups(list, keys) {
+  const els = {};
+  [...list.children].forEach(el => { els[el.dataset.nav] = el; });
+  const order = keys.filter(k => els[k]);
+  Object.keys(els).forEach(k => { if (!order.includes(k)) order.push(k); });
+  order.forEach(k => list.appendChild(els[k]));
+}
+function applyNavOrder() {
+  const list = document.querySelector('.nav-list');
+  if (!list) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(NAV_KEY) || 'null'); } catch (e) { saved = null; }
+  orderGroups(list, Array.isArray(saved) ? saved : []);
+}
+function saveNavOrder(list) {
+  try { localStorage.setItem(NAV_KEY, JSON.stringify([...list.children].map(el => el.dataset.nav))); } catch (e) { /* storage blocked: keep it for this visit */ }
+}
+document.addEventListener('click', e => {
+  const list = document.querySelector('.nav-list');
+  if (!list) return;
+  const move = e.target.closest('[data-nav-move]');
+  if (move) {
+    const el = move.closest('.nav-sec');
+    const dir = Number(move.dataset.navMove);
+    if (dir < 0 && el.previousElementSibling) list.insertBefore(el, el.previousElementSibling);
+    if (dir > 0 && el.nextElementSibling) list.insertBefore(el.nextElementSibling, el);
+    saveNavOrder(list);
+    return;
+  }
+  if (e.target.closest('#nav-edit')) { document.body.classList.toggle('nav-edit'); return; }
+  if (e.target.closest('#nav-reset')) {
+    try { localStorage.removeItem(NAV_KEY); } catch (err) { /* ignore */ }
+    orderGroups(list, JSON.parse(list.dataset.default));
+  }
+});
+applyNavOrder();
 """
+
+
+def _nav_group(key: str, label: str, links: str) -> str:
+    """One sidebar group: its heading, Up/Down buttons (shown in reorder mode), then its links."""
+    return (f"<div class='nav-sec' data-nav='{html.escape(key, quote=True)}'><h4>{label}</h4>"
+            "<div class='nav-tools'><button class='btn ghost' type='button' data-nav-move='-1'>Up</button>"
+            "<button class='btn ghost' type='button' data-nav-move='1'>Down</button></div>"
+            f"{links}</div>")
 
 
 def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
@@ -424,24 +476,32 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
         ("COOLDOWNS", [("Cooldowns", "/overview#cooldowns")]),
         ("STORE", [("Store", "/store"), ("Pets", "/pets")]),
     ]
-    parts = []
+    # (key, heading, links). Keys are stable names so a saved sidebar order still matches after a redeploy.
+    groups: list[tuple[str, str, str]] = []
     for section, items in core:
-        parts.append(f"<h4>{section}</h4>")
-        parts += [f"<a href='{href}' data-search>{label}</a>" for label, href in items]
-    parts.append("<h4>COMMANDS</h4><a href='/commands' data-search>All commands</a>")
+        links = "".join(f"<a href='{href}' data-search>{label}</a>" for label, href in items)
+        groups.append((f"core:{section}", section, links))
+    groups.append(("core:COMMANDS", "COMMANDS", "<a href='/commands' data-search>All commands</a>"))
     for section, cmds in help_sections(bot).items():
-        parts.append(f"<h4>{html.escape(section.upper())}</h4>")
-        for name, _cmd in sorted(cmds, key=lambda c: c[0]):
-            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
-    parts.append("<h4>ADMIN</h4><a href='/admin' data-search>All admin commands</a>")
+        links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
+                        for name, _cmd in sorted(cmds, key=lambda c: c[0]))
+        groups.append((f"help:{section}", html.escape(section.upper()), links))
+    groups.append(("core:ADMIN", "ADMIN", "<a href='/admin' data-search>All admin commands</a>"))
     for section, cmds in admin_sections(bot).items():
-        parts.append(f"<h4>{html.escape(section.upper())}</h4>")
-        for name, _cmd in cmds:
-            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
-    parts.append("<h4>ACCOUNT</h4><a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>")
+        links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
+                        for name, _cmd in cmds)
+        groups.append((f"admin:{section}", html.escape(section.upper()), links))
+    groups.append(("core:ACCOUNT", "ACCOUNT",
+                   "<a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>"))
+
+    nav = "".join(_nav_group(key, label, links) for key, label, links in groups)
+    default_order = html.escape(json.dumps([key for key, _label, _links in groups]), quote=True)
+    bar = ("<div class='nav-bar'><button class='btn ghost' id='nav-edit' type='button'>Reorder sidebar</button>"
+           "<button class='btn ghost nav-tools' id='nav-reset' type='button'>Reset order</button></div>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
-                f"<aside class='side'><div class='brand'>Currency bot</div>{''.join(parts)}</aside>"
+                f"<aside class='side'><div class='brand'>Currency bot</div>{bar}"
+                f"<div class='nav-list' data-default='{default_order}'>{nav}</div></aside>"
                 f"<main class='main'><input id='q' class='search' type='search' placeholder='Search commands, settings, members...'>"
                 f"{body}</main><script src='/static/app.js'></script></body></html>")
     return web.Response(text=html_doc, content_type="text/html")
