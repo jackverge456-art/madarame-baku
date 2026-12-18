@@ -100,6 +100,24 @@ class Invites(commands.Cog):
                         f"{'person' if count == 1 else 'people'}.\n"
                         f"**Earned from invites:** {fmt(earned, guild.id)} in total, {earned_line}.")
 
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        """Someone who leaves takes their reward back from the inviter. A rejoin never pays again."""
+        if member.bot:
+            return
+        guild = member.guild
+        taken = await self.bot.db.invite_leave(guild.id, member.id)
+        if taken is None:
+            return
+        inviter, reward = taken
+        if reward <= 0:
+            return
+        removed = -await self.bot.db.add(guild.id, inviter, -reward)   # can't take more cash than they have
+        await self.bot.audit(guild.id, f"↩️ {member.mention} left the server. <@{inviter}> lost "
+                                       f"{fmt(removed, guild.id)} of their invite reward.")
+        activity.invite(guild.id, f"{member.mention} left. <@{inviter}> lost **{fmt(removed, guild.id)}** "
+                                  f"from their invite reward.")
+
     @commands.hybrid_command(name="invitereward",
                              description="Admin: set how many coins a member gets for each person who joins with their invite")
     @commands.guild_only()

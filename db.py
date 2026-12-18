@@ -665,6 +665,10 @@ class Database:
         cur = await self.conn.execute("PRAGMA table_info(invite_joins)")
         if "reward" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE invite_joins ADD COLUMN reward INTEGER NOT NULL DEFAULT 0")
+        cur = await self.conn.execute("PRAGMA table_info(invite_joins)")
+        if "left_at" not in {row[1] for row in await cur.fetchall()}:
+            # 0 = still in the server. A row is never deleted, so a rejoin can't pay the same member again.
+            await self.conn.execute("ALTER TABLE invite_joins ADD COLUMN left_at REAL NOT NULL DEFAULT 0")
         cur = await self.conn.execute("PRAGMA table_info(pay_rules)")
         if "warnings" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE pay_rules ADD COLUMN warnings INTEGER NOT NULL DEFAULT 1")
@@ -1304,10 +1308,25 @@ class Database:
             await self.conn.commit()
             return cur.rowcount == 1
 
-    async def invite_leaderboard(self, guild_id: int, limit: int) -> list[tuple[int, int]]:
-        """(inviter id, people they brought in), most first."""
+    async def invite_leave(self, guild_id: int, member_id: int) -> tuple[int, int] | None:
+        """A counted member left the server. Marks them gone and returns (inviter id, reward paid), or None if
+        they weren't counted. The row stays, so if they rejoin through someone else nobody is paid again."""
         async with self.lock:
-            cur = await self.conn.execute("SELECT inviter_id, COUNT(*) AS n FROM invite_joins WHERE guild_id=? "
+            cur = await self.conn.execute("SELECT inviter_id, reward FROM invite_joins "
+                                          "WHERE guild_id=? AND member_id=? AND left_at=0", (guild_id, member_id))
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await self.conn.execute("UPDATE invite_joins SET left_at=? WHERE guild_id=? AND member_id=?",
+                                    (time.time(), guild_id, member_id))
+            await self.conn.commit()
+            return int(row[0]), int(row[1])
+
+    async def invite_leaderboard(self, guild_id: int, limit: int) -> list[tuple[int, int]]:
+        """(inviter id, people they brought in and who are still here), most first."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT inviter_id, COUNT(*) AS n FROM invite_joins "
+                                          "WHERE guild_id=? AND left_at=0 "
                                           "GROUP BY inviter_id ORDER BY n DESC, inviter_id LIMIT ?", (guild_id, limit))
             return [(row[0], row[1]) for row in await cur.fetchall()]
 
@@ -1359,10 +1378,10 @@ class Database:
             return [(r[0], r[1], r[2]) for r in rows]
 
     async def invite_stats(self, guild_id: int, inviter_id: int) -> tuple[int, int]:
-        """(people this member has brought in, coins they've earned from invites)."""
+        """(people this member has brought in and who are still here, coins they've kept from invites)."""
         async with self.lock:
             cur = await self.conn.execute("SELECT COUNT(*), COALESCE(SUM(reward), 0) FROM invite_joins "
-                                          "WHERE guild_id=? AND inviter_id=?", (guild_id, inviter_id))
+                                          "WHERE guild_id=? AND inviter_id=? AND left_at=0", (guild_id, inviter_id))
             row = await cur.fetchone()
         return int(row[0]), int(row[1])
 

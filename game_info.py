@@ -301,7 +301,7 @@ GAMES.update({
     "invitereward": dict(
         title="🎁 Invite reward", usage="invitereward [amount]",
         about="Admins only. Sets how many coins the inviter gets for each new member. With no amount, shows the current reward. 0 turns it off.",
-        payouts="Paid to the inviter when the member joins."),
+        payouts="Paid to the inviter when the member joins. Taken back if they leave. A member only ever counts once, so a rejoin through someone else pays nobody."),
     "invitelog": dict(
         title="📜 Invite log", usage="invitelog [count]",
         about="Admins only. The latest members who joined through an invite, and who invited them. Up to 25 entries."),

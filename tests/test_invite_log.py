@@ -51,6 +51,23 @@ class InviteLogTests(unittest.TestCase):
             await database.conn.close()
         self.run_async(scenario())
 
+    def test_leaving_takes_the_reward_back_and_a_rejoin_pays_nobody(self):
+        async def scenario():
+            database = D.Database(self.path)
+            await database.connect()
+            g = 1
+            # X invites 201 and is paid 500
+            self.assertTrue(await database.invite_join_new(g, 201, 100, 500))
+            # 201 leaves: the reward is taken back from X, and X no longer counts them
+            self.assertEqual(await database.invite_leave(g, 201), (100, 500))
+            self.assertEqual(await database.invite_stats(g, 100), (0, 0))
+            # 201 rejoins through Y: nobody is paid, and X can't claim it again by leaving twice
+            self.assertFalse(await database.invite_join_new(g, 201, 200, 500))
+            self.assertIsNone(await database.invite_leave(g, 201))
+            self.assertEqual(await database.invite_stats(g, 200), (0, 0))
+            await database.conn.close()
+        self.run_async(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()
