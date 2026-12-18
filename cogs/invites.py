@@ -87,12 +87,14 @@ class Invites(commands.Cog):
         is_new = await self.bot.db.invite_join_new(guild.id, member.id, inviter, amount)
         if not is_new:
             return
+        paid = 0
         if amount > 0:
-            await self.bot.db.add(guild.id, inviter, amount)
+            paid = await self.bot.db.adjust(guild.id, inviter, amount, "bank")   # straight into their bank
+            await self.bot.db.invite_set_paid(guild.id, member.id, paid)         # what actually landed (a bank cap can cut it)
             await self.bot.audit(guild.id, f"🎉 {member.mention} joined through <@{inviter}>'s invite. "
-                                           f"<@{inviter}> got {fmt(amount, guild.id)}.")
+                                           f"<@{inviter}> got {fmt(paid, guild.id)} in their bank.")
         count, earned = await self.bot.db.invite_stats(guild.id, inviter)
-        earned_line = (f"**{fmt(amount, guild.id)}** paid for this join" if amount > 0
+        earned_line = (f"**{fmt(paid, guild.id)}** paid to their bank for this join" if amount > 0
                        else "no reward for this join (invite rewards are off)")
         activity.invite(guild.id,
                         f"{member.mention} joined through <@{inviter}>'s invite.\n"
@@ -112,7 +114,7 @@ class Invites(commands.Cog):
         inviter, reward = taken
         if reward <= 0:
             return
-        removed = -await self.bot.db.add(guild.id, inviter, -reward)   # can't take more cash than they have
+        removed = -await self.bot.db.adjust(guild.id, inviter, -reward, "bank")   # never takes more than they have in the bank
         await self.bot.audit(guild.id, f"↩️ {member.mention} left the server. <@{inviter}> lost "
                                        f"{fmt(removed, guild.id)} of their invite reward.")
         activity.invite(guild.id, f"{member.mention} left. <@{inviter}> lost **{fmt(removed, guild.id)}** "

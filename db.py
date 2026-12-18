@@ -1308,6 +1308,13 @@ class Database:
             await self.conn.commit()
             return cur.rowcount == 1
 
+    async def invite_set_paid(self, guild_id: int, member_id: int, paid: int):
+        """Record what a join actually paid into the inviter's bank (the bank cap can make it less than the reward)."""
+        async with self.lock:
+            await self.conn.execute("UPDATE invite_joins SET reward=? WHERE guild_id=? AND member_id=?",
+                                    (paid, guild_id, member_id))
+            await self.conn.commit()
+
     async def invite_leave(self, guild_id: int, member_id: int) -> tuple[int, int] | None:
         """A counted member left the server. Marks them gone and returns (inviter id, reward paid), or None if
         they weren't counted. The row stays, so if they rejoin through someone else nobody is paid again."""
