@@ -41,7 +41,7 @@ class HistoryView(discord.ui.View):
             colour = discord.Colour.green() if net > 0 else discord.Colour.red() if net < 0 else discord.Colour.greyple()
             sign = "+" if net > 0 else ""
             embeds.append(discord.Embed(description=f"**{title}**\nBet {fmt(bet, self.guild.id)} · "
-                                                    f"{sign}{fmt(net, self.guild.id)} · <t:{int(at)}:R>",
+                                                    f"{sign}{fmt(net, self.guild.id)}",
                                         colour=colour))
         if not embeds:
             embeds.append(discord.Embed(description="No games yet.", colour=discord.Colour.blurple()))
