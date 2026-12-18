@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    146: [
+        "Every 24 hours a random bounty (200k to 600k) goes on a random member for a random game. It's posted on the bounty board channel once one is set.",
+    ],
     143: [
         "`history` is coloured: green for a win, red for a loss or a quit. It only records games, gambles and PvP matches now.",
         "Market channel: a reset or economy wipe deletes every message in it. The bounty board is cleared the same way.",

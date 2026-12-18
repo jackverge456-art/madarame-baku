@@ -283,6 +283,12 @@ SCHEMA = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS random_bounty_state (
+        guild_id INTEGER PRIMARY KEY,
+        last_at  REAL NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS update_state (
         guild_id INTEGER PRIMARY KEY,
         build    INTEGER NOT NULL
@@ -1615,6 +1621,19 @@ class Database:
         cur = await self.conn.execute("SELECT build FROM update_state WHERE guild_id=?", (guild_id,))
         row = await cur.fetchone()
         return row[0] if row else None
+
+    async def random_bounty_last(self, guild_id: int) -> float:
+        """When the daily random bounty last went up in this server (0 = never)."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT last_at FROM random_bounty_state WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+            return float(row[0]) if row else 0.0
+
+    async def random_bounty_set(self, guild_id: int, when: float):
+        async with self.lock:
+            await self.conn.execute("INSERT OR REPLACE INTO random_bounty_state (guild_id, last_at) VALUES (?, ?)",
+                                    (guild_id, when))
+            await self.conn.commit()
 
     async def set_build_seen(self, guild_id: int, build: int):
         async with self.lock:

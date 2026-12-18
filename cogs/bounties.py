@@ -4,6 +4,7 @@ finish all three for a bonus. The board is posted in the channel an admin picks,
 import datetime
 import logging
 import random
+import time
 
 import discord
 from discord import app_commands
@@ -25,6 +26,9 @@ POOL = [
     ("crime", "Use crime twice", 2, {"crime"}),
     ("daily", "Claim your daily", 1, {"daily"}),
 ]
+RANDOM_BOUNTY_SECONDS = 24 * 60 * 60     # a random bounty on a random member goes up this often
+RANDOM_BOUNTY_MIN = 200_000
+RANDOM_BOUNTY_MAX = 600_000
 REWARD_MULTIPLE = 2     # each bounty pays base rate x this
 BONUS_MULTIPLE = 5      # finishing all three pays base rate x this, once a day
 
@@ -43,9 +47,51 @@ class Bounties(commands.Cog):
         self.bot = bot
         bounty_market.bind(bot, self.refresh_board)
         self.post_boards.start()
+        self.random_bounties.start()
 
     def cog_unload(self):
         self.post_boards.cancel()
+        self.random_bounties.cancel()
+
+    @tasks.loop(minutes=10)
+    async def random_bounties(self):
+        now = time.time()
+        for guild in self.bot.guilds:
+            try:
+                await self._maybe_random_bounty(guild, now)
+            except Exception:
+                logging.exception("Random bounty failed in guild %s", guild.id)
+
+    @random_bounties.before_loop
+    async def _wait_ready_random(self):
+        await self.bot.wait_until_ready()
+
+    async def _maybe_random_bounty(self, guild: discord.Guild, now: float):
+        """Once a day, put a bounty on a random member for a random game, and post it on the board."""
+        db, g = self.bot.db, guild.id
+        if not db.log_channel(g, "bounties") or self.bot.user is None:
+            return
+        last = await db.random_bounty_last(g)
+        if last == 0:
+            await db.random_bounty_set(g, now)     # first time: start the 24 hours now, nothing posted yet
+            return
+        if now - last < RANDOM_BOUNTY_SECONDS:
+            return
+        members = []
+        for uid in await db.all_user_ids(g):
+            member = guild.get_member(uid)
+            if member is not None and not member.bot:
+                members.append(member)
+        if not members:
+            return
+        target = random.choice(members)
+        game = random.choice(bounty_market.GAMES)
+        amount = random.randint(RANDOM_BOUNTY_MIN, RANDOM_BOUNTY_MAX)
+        bounty_id = await db.bounty_place(g, self.bot.user.id, target.id, amount, game)
+        await db.random_bounty_set(g, now)
+        await self.refresh_board(g)
+        await self._announce(g, f"🎲 A random bounty is up: **#{bounty_id}** · **{fmt(amount, g)}** on {target.mention} "
+                                f"for **{game}**. Beat them to claim it.")
 
     def _base(self, guild_id: int) -> int:
         return self.bot.db.settings(guild_id)["base_rate"]
