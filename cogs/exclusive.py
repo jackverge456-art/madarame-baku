@@ -12,8 +12,7 @@ from discord.ext import commands, tasks
 import activity
 from cogs.pets import find_pet
 import config
-from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_FLIP_COST, EXCLUSIVE_PET_SHARE,
-                    EXCLUSIVE_ROTATION_SECONDS,
+from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_PET_SHARE, EXCLUSIVE_ROTATION_SECONDS,
                     EXOTIC_ITEMS, PETS, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, RARITIES, SHOP_ITEMS, fmt,
                     is_unsellable_pet, pets_for)
 
@@ -102,10 +101,6 @@ class ExclusiveView(discord.ui.View):
                        custom_id="exclusive:sell")
     async def sell(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ListingModal(self.cog))
-
-    @discord.ui.button(label="Flip", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id="exclusive:flip")
-    async def flip(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog.flip_button(interaction)
 
 
 class ExclusiveMarket(commands.Cog):
@@ -243,30 +238,6 @@ class ExclusiveMarket(commands.Cog):
             if kind == "pet" and PETS[iid][2] == "Exotic":
                 await self.announce(g, channel, f"🔓 **{PETS[iid][0]}** is now unlocked in petdex for everyone on this server.")
         return f"You bought {label(kind, iid)} for **{fmt(price, g)}**."
-
-    async def flip(self, guild: discord.Guild, user: discord.Member) -> str:
-        """Re-roll the exclusive item now for EXCLUSIVE_FLIP_COST. The 4 hour timer starts again from this flip."""
-        g, db = guild.id, self.bot.db
-        cost = fmt(EXCLUSIVE_FLIP_COST, g)
-        async with self.lock:
-            st = await db.exclusive_state_get(g) or {}
-            channel = guild.get_channel(st["channel_id"]) if st.get("channel_id") else None
-            if channel is None:
-                return "The market isn't set up in a channel right now."
-            if not await db.remove(g, user.id, EXCLUSIVE_FLIP_COST):
-                return f"Flipping the market costs **{cost}** and you don't have enough."
-        try:
-            await self.rotate(g)                 # takes the lock itself, so it runs outside the block above
-        except Exception:
-            await db.add(g, user.id, EXCLUSIVE_FLIP_COST)   # the flip failed, so give the money back
-            raise
-        await self.announce(g, channel, f"🔄 {user.mention} flipped the market for **{cost}**. A new item is up.")
-        return f"You flipped the market for **{cost}**."
-
-    async def flip_button(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)     # the re-roll can take longer than Discord's 3 second limit
-        msg = await self.flip(interaction.guild, interaction.user)
-        await interaction.followup.send(msg, ephemeral=True)
 
     async def announce(self, g: int, channel: discord.TextChannel, text: str):
         """Post a line in the market channel and remember it, so the next reset deletes it."""

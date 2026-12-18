@@ -66,7 +66,7 @@ class ChallengeView(discord.ui.View):
 
 def hp_bar(hp: int, max_hp: int = START_HP) -> str:
     filled = max(0, round(hp / max_hp * 10))
-    return "🟩" * filled + "🟥" * (10 - filled)
+    return "█" * filled + "░" * (10 - filled)
 
 
 class DuelFightView(discord.ui.View):
@@ -155,7 +155,7 @@ class DuelFightView(discord.ui.View):
             for frame in frames:
                 e = self.embed(discord.Color.red())
                 e.add_field(name="💥 Gear", value=frame, inline=False)
-                await self.message.edit(embeds=[e, *self.extra_embeds(discord.Color.red())])
+                await self.message.edit(embed=e)
                 await asyncio.sleep(0.9)
 
     # ----- display -----
@@ -163,31 +163,19 @@ class DuelFightView(discord.ui.View):
     def other(self, uid: int) -> discord.Member:
         return self.players[1] if self.players[0].id == uid else self.players[0]
 
-    def panel(self, p) -> tuple[str, str]:
-        """One fighter's field: name, health bar, energy, heals, gear and status."""
-        hp = self.hp[p.id]
-        status = "✅ locked in" if p.id in self.choices and not self.done else ""
-        st = self.stats[p.id]
-        return (st["name"], f"❤️ {max(hp, 0)}/{st['max_hp']} {hp_bar(hp, st['max_hp'])}\n"
-                            f"⚡ {self.energy[p.id]}/{MAX_ENERGY}  💚 {self.heals[p.id]}\n{st['kit']}\n{status}")
-
-    def visible_players(self) -> tuple:
-        """The fighters shown in the main embed. Extra embeds (see extra_embeds) show the rest."""
-        return self.players
-
-    def extra_embeds(self, color=None) -> list[discord.Embed]:
-        return []
-
     def embed(self, color=None) -> discord.Embed:
-        fields = [self.panel(p) for p in self.visible_players()]
+        fields = []
+        for p in self.players:
+            hp = self.hp[p.id]
+            status = "✅ locked in" if p.id in self.choices and not self.done else ""
+            st = self.stats[p.id]
+            fields.append((st["name"], f"❤️ {max(hp, 0)}/{st['max_hp']} {hp_bar(hp, st['max_hp'])}\n"
+                                       f"⚡ {self.energy[p.id]}/{MAX_ENERGY}  💚 {self.heals[p.id]}\n{st['kit']}\n{status}"))
         footer = " • ".join(x for x in (f"Pot {fmt(self.bet * 2, self.g)}" if self.bet else "",
                                         "" if self.done else f"{self.round_seconds}s per round") if x)
         return card(None, f"{self.title} • round {self.round}/{MAX_ROUNDS}", self.log, fields, footer or None,
                     color or discord.Color.orange())
 
-    def all_embeds(self, color=None) -> list[discord.Embed]:
-        """Everything the fight message shows: the main embed, then any extra embeds."""
-        return [self.embed(color), *self.extra_embeds(color)]
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in self.hp:
             await interaction.response.send_message("You're not in this duel.", ephemeral=True)
@@ -260,7 +248,7 @@ class DuelFightView(discord.ui.View):
             self.afk[uid] = 0
             if len(self.choices) < 2:
                 await interaction.response.send_message("✅", ephemeral=True)
-                return await self.message.edit(embeds=self.all_embeds())
+                return await self.message.edit(embed=self.embed())
             await self.resolve_round(interaction)
         return callback
 
@@ -325,7 +313,7 @@ class DuelFightView(discord.ui.View):
             await interaction.response.defer()
         old = self.message
         channel = old.channel if old is not None else interaction.channel
-        self.message = await channel.send(embeds=self.all_embeds(), view=self)
+        self.message = await channel.send(embed=self.embed(), view=self)
         if old is not None:
             try:
                 await old.delete()
@@ -380,7 +368,7 @@ class DuelView(ChallengeView):
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats)
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
-            embeds=fight.all_embeds(), view=fight,
+            embed=fight.embed(), view=fight,
         )
         fight.message = interaction.message
         fight.start_timer()
@@ -404,7 +392,7 @@ class PetDuelView(ChallengeView):
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats, "🐾 Pet Duel")
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
-            embeds=fight.all_embeds(), view=fight,
+            embed=fight.embed(), view=fight,
         )
         fight.message = interaction.message
         fight.start_timer()
@@ -455,14 +443,6 @@ class WildEncounterView(DuelFightView):
         self.player, self.foe, self.pet_id, self.level = player, foe, pet_id, level
         self.round_seconds = WILD_ROUND_SECONDS
 
-    def visible_players(self) -> tuple:
-        return (self.player,)
-
-    def extra_embeds(self, color=None) -> list[discord.Embed]:
-        """The wild pet's own embed: its health, energy and gear, separate from yours."""
-        name, value = self.panel(self.foe)
-        return [card(None, "🐾 Wild pet", None, [(name, value)], None, color or discord.Color.orange())]
-
     async def on_idle(self):
         """You didn't move in time: the wild pet gets away."""
         await self.finish(None, self.foe, "")
@@ -505,9 +485,8 @@ class WildEncounterView(DuelFightView):
         else:
             note = f"💨 The wild {name} got away."
         self.log += f"\n\n{note}"
-        color = discord.Color.gold() if winner is self.player else discord.Color.greyple()
-        e = self.embed(color)
-        await play_result(interaction, self.message, e.title or "Result", e, extra=self.extra_embeds(color))
+        e = self.embed(discord.Color.gold() if winner is self.player else discord.Color.greyple())
+        await play_result(interaction, self.message, e.title or "Result", e)
         if offer is not None and self.message is not None:
             offer.message = await self.message.channel.send(content=self.player.mention, view=offer)
 
@@ -522,7 +501,7 @@ async def start_wild_encounter(ctx: commands.Context, db, pet_id: str, owned: se
         helper = (h_pid, h_level)
     name, emoji, rarity = PETS[pet_id]
     view = WildEncounterView(db, g, ctx.author, owned, pet_id, helper)
-    view.message = await ctx.send(content=ctx.author.mention, embeds=view.all_embeds(), view=view)
+    view.message = await ctx.send(content=ctx.author.mention, embed=view.embed(), view=view)
     view.start_timer()
 
 

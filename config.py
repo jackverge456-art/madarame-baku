@@ -494,7 +494,6 @@ WISHLIST_MAX = 20              # pets a member can wishlist
 EXCLUSIVE_ROTATION_SECONDS = 4 * 60 * 60
 EXCLUSIVE_DISCOUNT = 0.20
 EXCLUSIVE_EXOTIC_CHANCE = 0.01
-EXCLUSIVE_FLIP_COST = 1_000_000   # the Flip button: re-rolls the item now and restarts the 4 hour timer
 EXCLUSIVE_PET_SHARE = 0.5      # the rest is a shop item, half the time a pet
 
 

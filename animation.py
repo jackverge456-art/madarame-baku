@@ -43,20 +43,18 @@ async def reveal(ctx, game: str, frames: list[str], line: str, net: int, fields=
 
 
 async def play_result(interaction, message, title: str, final: discord.Embed, frames=None, view=None,
-                      delay: float = DELAY, extra=()):
+                      delay: float = DELAY):
     """For challenge games: spin a few frames on the game message, then show the final result. The first edit answers
-    the button press (if it hasn't been answered yet), the rest edit the message. Extra embeds (a wild pet's
-    own panel) are shown under the main one on every frame."""
+    the button press (if it hasn't been answered yet), the rest edit the message."""
     if not frames:
         emoji = (title or "🎲").split(" ", 1)[0]
         frames = [f"{emoji} Shuffling…", f"{emoji} Almost there…"]
 
     async def put(embed, v):
-        embeds = [embed, *extra]
         if interaction is not None and not interaction.response.is_done():
-            await interaction.response.edit_message(content=None, embeds=embeds, view=v)
+            await interaction.response.edit_message(content=None, embed=embed, view=v)
         elif message is not None:
-            await message.edit(content=None, embeds=embeds, view=v)
+            await message.edit(content=None, embed=embed, view=v)
 
     for frame in frames:
         await put(card(None, title, frame, color=LIVE), None)

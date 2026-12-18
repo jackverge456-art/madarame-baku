@@ -144,7 +144,7 @@ class SpawnView(discord.ui.View):
         owned = await self.cog.bot.db.items_owned(self.g, interaction.user.id)
         duel = WildEncounterView(self.cog.bot.db, self.g, interaction.user, owned, self.pet_id)
         await interaction.response.edit_message(
-            content=interaction.user.mention, embeds=duel.all_embeds(), view=duel,
+            content=interaction.user.mention, embed=duel.embed(), view=duel,
         )
         duel.message = interaction.message
         duel.start_timer()
