@@ -507,11 +507,11 @@ GAMES.update({
 
 CATEGORIES = {
     "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train", "all"],
-    "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "inventory"],
+    "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "leaderboard invites", "inventory"],
     "Shop": ["shop", "buy", "item info", "repair"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
-    "Other": ["roll", "chart", "inviteboard", "bounties", "gift", "gifts", "opengift", "halloffame", "servergoals", "history"],
+    "Other": ["roll", "chart", "bounties", "history"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],

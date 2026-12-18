@@ -211,29 +211,35 @@ class CurrencyBot(commands.Bot):
         """Post every build newer than the one each server last saw into its updates channel."""
         from changelog import BUILD, CHANGELOG
         for guild in self.guilds:
-            cid = self.db.log_channel(guild.id, "updates")
-            channel = guild.get_channel(cid) if cid else None
-            if channel is None:
-                continue
-            seen = await self.db.last_build_seen(guild.id)
-            if seen is None:                  # never set up before: start from now, don't post the history
-                await self.db.set_build_seen(guild.id, BUILD)
-                continue
-            if seen >= BUILD:
-                continue
-            lines = []
-            for build in range(seen + 1, BUILD + 1):
-                for item in CHANGELOG.get(build, []):
-                    lines.append(f"• {item}")
-            if lines:
-                try:
-                    await channel.send(embed=discord.Embed(
-                        title=f"🆕 What's new (build {BUILD})", description="\n".join(lines)[:4000],
-                        color=discord.Color.green()))
-                except discord.HTTPException as e:
-                    logging.warning("Could not post updates in %s: %s", guild.id, e)
-                    continue
-            await self.db.set_build_seen(guild.id, BUILD)
+            try:                                  # one server failing must not stop the others
+                await self._post_updates_for(guild, BUILD, CHANGELOG)
+            except Exception:
+                logging.exception("Posting updates failed in guild %s", guild.id)
+
+    async def _post_updates_for(self, guild, BUILD: int, CHANGELOG: dict):
+        cid = self.db.log_channel(guild.id, "updates")
+        channel = guild.get_channel(cid) if cid else None
+        if channel is None:
+            return
+        seen = await self.db.last_build_seen(guild.id)
+        if seen is None:
+            # a server that has never been told a build: send the current build's changes, then count it as seen
+            seen = BUILD - 1
+        if seen >= BUILD:
+            return
+        lines = []
+        for build in range(seen + 1, BUILD + 1):
+            for item in CHANGELOG.get(build, []):
+                lines.append(f"• {item}")
+        if lines:
+            try:
+                await channel.send(embed=discord.Embed(
+                    title=f"🆕 What's new (build {BUILD})", description="\n".join(lines)[:4000],
+                    color=discord.Color.green()))
+            except discord.HTTPException as e:
+                logging.warning("Could not post updates in %s: %s", guild.id, e)
+                return                            # keep the old build number, so it's retried next time
+        await self.db.set_build_seen(guild.id, BUILD)
 
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:

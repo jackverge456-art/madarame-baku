@@ -1,6 +1,7 @@
 """Bet history: the last 25 game rounds for a member, five per page. The round data is recorded by the ledger
 (see ledger.py): one round is one game command with its buttons, so a bet and its payouts are counted together.
 """
+import datetime
 import math
 
 import discord
@@ -33,15 +34,17 @@ class HistoryView(discord.ui.View):
 
     async def build(self) -> discord.Embed:
         rows = await self.bot.db.game_history_page(self.guild.id, self.member.id, self.page, PER_PAGE)
+        # a diff block colours each line: "+" lines are green (a win), "-" lines are red (a loss or a quit)
         lines = []
         for game, bet, net, at in rows:
             title = GAMES.get(game, {}).get("title", game)
-            mark = "🟢" if net > 0 else "🔴" if net < 0 else "⚪"
-            sign = "+" if net > 0 else ""
-            lines.append(f"{mark} **{title}** · bet {fmt(bet, self.guild.id)} · {sign}{fmt(net, self.guild.id)} · "
-                         f"<t:{int(at)}:R>")
+            mark = "+" if net > 0 else "-" if net < 0 else " "
+            when = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
+            lines.append(f"{mark} {title} · bet {fmt(bet, self.guild.id)} · "
+                         f"{'+' if net > 0 else ''}{fmt(net, self.guild.id)} · {when}")
+        body = "\n".join(lines) or "No games yet."
         return discord.Embed(title=f"🎲 Game history · {self.member.display_name}",
-                             description="\n".join(lines) or "No games yet.",
+                             description=f"```diff\n{body}\n```",
                              colour=discord.Color.blurple()).set_footer(text=f"Page {self.page} of {self.pages}")
 
     @discord.ui.button(label="◀ Newer", style=discord.ButtonStyle.secondary)

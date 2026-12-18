@@ -12,6 +12,7 @@ from discord.ext import commands, tasks
 import activity
 from cogs.pets import find_pet
 import config
+from utils import clear_channel
 from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_FLIP_COST, EXCLUSIVE_PET_SHARE,
                     EXCLUSIVE_ROTATION_SECONDS,
                     EXOTIC_ITEMS, PETS, PET_MARKET_MAX_PRICE, PET_MARKET_PAGE, RARITIES, SHOP_ITEMS, fmt,
@@ -143,6 +144,13 @@ class ExclusiveMarket(commands.Cog):
         except discord.HTTPException:
             pass
 
+    async def clear_market(self, g: int):
+        """Wipe every message in this server's market channel (used by the economy wipe)."""
+        st = await self.bot.db.exclusive_state_get(g) or {}
+        guild = self.bot.get_guild(g)
+        channel = guild.get_channel(st["channel_id"]) if guild and st.get("channel_id") else None
+        await clear_channel(channel)
+
     async def rotate(self, g: int):
         async with self.lock:
             db = self.bot.db
@@ -151,10 +159,7 @@ class ExclusiveMarket(commands.Cog):
             channel = guild.get_channel(st["channel_id"]) if guild and st.get("channel_id") else None
             if channel is None:
                 return
-            await self._delete(channel, st.get("message_id"))
-            await self._delete(channel, st.get("tag_message_id"))
-            for mid in st.get("purchase_ids", []):     # "bought" lines from the last item are cleared at the reset
-                await self._delete(channel, mid)
+            await clear_channel(channel)               # the reset wipes every message in the market channel
             kind, iid = roll_exclusive(g)
             st.update(kind=kind, id=iid)
             full, price = live_prices(db, g, st)

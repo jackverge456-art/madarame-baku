@@ -15,9 +15,13 @@ GAMES = ["duel", "pet duel", "rock paper scissors", "diceduel", "carduel", "odde
 _bot = None
 
 
-def bind(bot):
-    global _bot
+_refresh = None   # set by the bounties cog: re-posts the board so it shows the open bounties
+
+
+def bind(bot, refresh=None):
+    global _bot, _refresh
     _bot = bot
+    _refresh = refresh
 
 
 async def _say(guild_id: int, text: str):
@@ -45,9 +49,8 @@ async def on_result(db, guild_id: int, winner_id: int | None, loser_id: int | No
         total = sum(amount for _id, amount, _placer in claims)
         if total:
             await db.add(guild_id, winner_id, total)
-        for bounty_id, amount, _placer in claims:
-            await _say(guild_id, f"🎯 <@{winner_id}> beat <@{loser_id}> at **{game}** and claimed bounty "
-                                 f"#{bounty_id} for **{fmt(amount, guild_id)}**.")
+        if claims and _refresh is not None:
+            await _refresh(guild_id)     # no channel message for a claim; the board just drops the bounty
         return total
     except Exception:
         logging.exception("Member bounties: claim failed for %s beating %s", winner_id, loser_id)

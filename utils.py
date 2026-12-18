@@ -5,10 +5,23 @@ import re
 import time
 
 
+import discord
 from discord.ext import commands
 
 import config
 import petgain
+
+
+async def clear_channel(channel) -> None:
+    """Delete every message in a channel (used for the market and bounty board on a reset or wipe).
+    Needs Manage Messages. A failure is logged and never stops the reset."""
+    if channel is None:
+        return
+    try:
+        await channel.purge(limit=None)
+    except (discord.HTTPException, AttributeError):
+        import logging
+        logging.warning("Couldn't clear messages in %s", getattr(channel, "id", channel))
 from config import RACE_POWER, pet_level_mult, pet_max_level
 from config import (apply_pet_boost, LURE_RARITIES, MAX_BET, PET_BONUS, PET_PAY_BOOST, pet_hidden_bonus, EXPLORE_PET_CHANCE, PETS,
                     RARITIES, SHOP_ITEMS, pets_for)

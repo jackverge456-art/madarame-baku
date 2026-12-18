@@ -88,8 +88,8 @@ class LogChannels(commands.Cog):
                                   ephemeral=False)
         await db.log_channel_set(g, kind, channel.id)
         if kind == "updates":
-            # Start from the current build: a new channel gets what's new from now on, not the whole history
-            await db.set_build_seen(g, BUILD)
+            # The channel gets the current build's changes at the next check (about two minutes), and nothing older
+            await db.set_build_seen(g, BUILD - 1)
             return await ctx.send(f"Updates will be posted in {channel.mention} from now on.")
         await ctx.send(f"{kind.title()} activity will be logged in {channel.mention}.")
 

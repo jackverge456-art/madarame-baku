@@ -157,17 +157,6 @@ class Invites(commands.Cog):
             await ctx.send(f"✅ Each invite now pays {fmt(amount, g)}.")
         await self.bot.audit(g, f"{ctx.author.mention} set the invite reward to {fmt(amount, g)}.")
 
-    @commands.hybrid_command(name="inviteboard", description="Top members by how many people they've invited")
-    @commands.guild_only()
-    async def inviteboard(self, ctx: commands.Context):
-        rows = await self.bot.db.invite_leaderboard(ctx.guild.id, 10)
-        if not rows:
-            return await ctx.send("Nobody has invited anyone yet.")
-        lines = [f"**{i}.** <@{inviter}> · {n:,} invite{'s' if n != 1 else ''}"
-                 for i, (inviter, n) in enumerate(rows, 1)]
-        embed = discord.Embed(title="📨 Invite leaderboard", description="\n".join(lines),
-                              color=discord.Color.light_grey())
-        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.hybrid_command(name="invitelog", description="Admin: latest members who joined through an invite")
     @commands.guild_only()

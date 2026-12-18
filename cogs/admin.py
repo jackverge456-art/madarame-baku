@@ -433,6 +433,13 @@ class Admin(commands.Cog):
         if not confirmed:
             return
         count = await self.bot.db.reset_all(g)
+        # the wipe clears the market and bounty board channels too
+        market = self.bot.get_cog("ExclusiveMarket")
+        if market is not None:
+            await market.clear_market(g)
+        bounties = self.bot.get_cog("Bounties")
+        if bounties is not None:
+            await bounties.refresh_board(g)
         await msg.edit(content=f"Economy reset. {count} account(s) cleared.", view=None)
         await self.bot.audit(g, f"💥 {ctx.author.mention} reset the whole economy ({count} accounts).")
 

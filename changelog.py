@@ -1,9 +1,15 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 136
-
 CHANGELOG = {
+    143: [
+        "`history` is coloured: green for a win, red for a loss or a quit. It only records games, gambles and PvP matches now.",
+        "Market channel: a reset or economy wipe deletes every message in it. The bounty board is cleared the same way.",
+        "The bounty board shows the open bounties on members in a second embed under the server's three. Finishing a bounty no longer posts a message or lists its prize.",
+        "Removed: gifts (`gift`, `gifts`, `opengift`), `halloffame` and its seasons, and `servergoal` / `servergoals`.",
+        "`inviteboard` is now `leaderboard invites` (also `lb invites`).",
+        "Updates post automatically once a build is live, and every server gets the newest build's changes once it sets an updates channel.",
+    ],
     136: [
         "Updates are checked every two minutes while the bot runs, so a new build posts into the updates channel as soon as it's live, without a restart.",
         "`all` posts a wild pet it runs into (while exploring) as its own message, so you can fight it straight away.",
@@ -207,3 +213,6 @@ CHANGELOG = {
         "Fixed the pet race error for Exotic pets.",
     ],
 }
+
+# The current build is always the newest entry above, so adding a changelog entry is the only step a new zip needs.
+BUILD = max(CHANGELOG)

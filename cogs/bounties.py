@@ -13,6 +13,7 @@ import bounty_market
 from cogs.help import INCOME_COMMANDS
 from config import fmt
 from game_info import CATEGORIES
+from utils import clear_channel
 
 GAME_COMMANDS = {name for section in ("Casino", "Cards", "Dice", "Risk", "Against others") for name in CATEGORIES[section]}
 
@@ -40,7 +41,7 @@ def todays_quests(guild_id: int, day: int) -> list[tuple[str, str, int, set]]:
 class Bounties(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        bounty_market.bind(bot)
+        bounty_market.bind(bot, self.refresh_board)
         self.post_boards.start()
 
     def cog_unload(self):
@@ -56,18 +57,38 @@ class Bounties(commands.Cog):
                                       "Use `bounties` to see your progress. The board resets at midnight UTC.",
                           colour=discord.Color.dark_gold())
         for i, (_qid, label, _target, _cmds) in enumerate(todays_quests(guild_id, day), 1):
-            e.add_field(name=f"{i}. {label}", value=f"Reward {fmt(base * REWARD_MULTIPLE, guild_id)}", inline=False)
-        e.add_field(name="All three", value=f"Bonus {fmt(base * BONUS_MULTIPLE, guild_id)}", inline=False)
+            e.add_field(name=f"{i}. {label}", value="Finish it to claim", inline=False)
+        e.add_field(name="All three", value="Finish all three for a bonus", inline=False)
         return e
 
+    async def _members_embed(self, guild_id: int) -> discord.Embed:
+        """The open bounties players have put on each other, shown under the server board."""
+        rows = await self.bot.db.bounty_open_list(guild_id, 20)
+        if rows:
+            lines = [f"**#{bid}** · {fmt(amount, guild_id)} on <@{target}> for {game or 'any game'} · by <@{placer}>"
+                     for bid, placer, target, amount, game in rows]
+        else:
+            lines = ["No open bounties on members. Put one up with `placebounty`."]
+        return discord.Embed(title="🎯 Bounties on members", description="\n".join(lines)[:4000],
+                             colour=discord.Color.dark_gold())
+
     async def post_board(self, guild_id: int, channel_id: int, day: int):
+        """Wipe the board channel and post the board: the server's three bounties, then the members' bounties."""
         channel = self.bot.get_channel(channel_id)
         if channel is None:
             return
         try:
-            await channel.send(embed=self._board_embed(guild_id, day), allowed_mentions=discord.AllowedMentions.none())
+            await clear_channel(channel)
+            await channel.send(embeds=[self._board_embed(guild_id, day), await self._members_embed(guild_id)],
+                               allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             logging.warning("Bounty board: couldn't post in %s", channel_id)
+
+    async def refresh_board(self, guild_id: int):
+        """Re-post the board so the member bounties on it are current (also used by the economy wipe)."""
+        channel_id = self.bot.db.log_channel(guild_id, "bounties")
+        if channel_id:
+            await self.post_board(guild_id, channel_id, today())
 
     @tasks.loop(minutes=5)
     async def post_boards(self):
@@ -98,13 +119,10 @@ class Bounties(commands.Cog):
             if name not in commands_for and name.split()[0] not in commands_for:
                 continue
             if await db.quest_bump(g, u, day, qid, target):
-                await db.add(g, u, base * REWARD_MULTIPLE)
-                await self._announce(g, f"🎯 <@{u}> finished **{label}** and earned {fmt(base * REWARD_MULTIPLE, g)}.")
+                await db.add(g, u, base * REWARD_MULTIPLE)     # paid quietly: no channel message, no amounts
                 progress = await db.quest_progress_for(g, u, day)
                 if all(progress.get(q[0], (0, False))[1] for q in quests) and await db.bounty_bonus_claim(g, u, day):
                     await db.add(g, u, base * BONUS_MULTIPLE)
-                    await self._announce(g, f"🏆 <@{u}> finished all three bounties and earned a bonus of "
-                                            f"{fmt(base * BONUS_MULTIPLE, g)}!")
 
     async def _announce(self, guild_id: int, text: str):
         channel_id = self.bot.db.log_channel(guild_id, "bounties")
@@ -184,6 +202,7 @@ class Bounties(commands.Cog):
                        f"Beat them to claim it.", allowed_mentions=discord.AllowedMentions.none())
         await self._announce(g, f"🎯 {ctx.author.mention} put a bounty of **{fmt(amount, g)}** on {member.mention} "
                                 f"for {where} (#{bounty_id}).")
+        await self.refresh_board(g)
 
     @commands.hybrid_command(name="bountylist", description="Open bounties on members")
     @commands.guild_only()
@@ -208,6 +227,7 @@ class Bounties(commands.Cog):
             return await ctx.send(f"You don't have an open bounty #{bounty_id}.")
         await db.add(g, ctx.author.id, refund)
         await ctx.send(f"Bounty #{bounty_id} cancelled. {fmt(refund, g)} returned to you.")
+        await self.refresh_board(g)
 
 
 async def setup(bot):

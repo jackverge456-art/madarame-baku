@@ -70,9 +70,9 @@ PAGE_SIZE = 10
 class RankView(discord.ui.View):
     """A leaderboard, 10 players to a page. Only the person who asked can turn the pages."""
 
-    def __init__(self, author_id: int, guild_id: int, rows: list[tuple[int, int]], title: str):
+    def __init__(self, author_id: int, guild_id: int, rows: list[tuple[int, int]], title: str, money: bool = True):
         super().__init__(timeout=300)
-        self.author_id, self.g, self.rows, self.title = author_id, guild_id, rows, title
+        self.author_id, self.g, self.rows, self.title, self.money = author_id, guild_id, rows, title, money
         self.page = 0
         self.pages = max(1, -(-len(rows) // PAGE_SIZE))
         self._sync()
@@ -80,7 +80,8 @@ class RankView(discord.ui.View):
     def embed(self) -> discord.Embed:
         start = self.page * PAGE_SIZE
         chunk = self.rows[start:start + PAGE_SIZE]
-        lines = [f"**{start + i}.** <@{uid}>: {fmt(value, self.g)}" for i, (uid, value) in enumerate(chunk, 1)]
+        shown = (lambda v: fmt(v, self.g)) if self.money else (lambda v: f"{v:,}")   # invites are counts, not coins
+        lines = [f"**{start + i}.** <@{uid}>: {shown(value)}" for i, (uid, value) in enumerate(chunk, 1)]
         return discord.Embed(title=f"{self.title} • page {self.page + 1}/{self.pages}",
                              description="\n".join(lines) or "Nobody yet!")
 
@@ -696,6 +697,13 @@ class Economy(commands.Cog):
     async def leaderboard_cash(self, ctx: commands.Context):
         rows = await self.bot.db.ranked(ctx.guild.id, "cash")
         view = RankView(ctx.author.id, ctx.guild.id, rows, "Leaderboard (cash)")
+        await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    @leaderboard.command(name="invites", description="Members who have brought in the most people who are still here")
+    @commands.guild_only()
+    async def leaderboard_invites(self, ctx: commands.Context):
+        rows = await self.bot.db.invite_leaderboard(ctx.guild.id, 100)
+        view = RankView(ctx.author.id, ctx.guild.id, rows, "Leaderboard (invites)", money=False)
         await ctx.send(embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
 
 

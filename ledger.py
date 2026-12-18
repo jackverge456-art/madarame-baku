@@ -16,6 +16,7 @@ _db = None
 _rounds: dict[str, dict] = {}
 _game_names: set[str] | None = None
 MAX_OPEN_ROUNDS = 5000
+GAME_SECTIONS = ("Casino", "Cards", "Dice", "Risk", "Against others")
 
 
 def setup(db):
@@ -27,7 +28,8 @@ def _games() -> set[str]:
     global _game_names
     if _game_names is None:
         from game_info import CATEGORIES
-        _game_names = {name for section, names in CATEGORIES.items() if section != "Other" for name in names}
+        # only games, gambles and pvp matches go in the history; income, shop, bank and pets don't
+        _game_names = {name for section in GAME_SECTIONS for name in CATEGORIES[section]}
     return _game_names
 
 

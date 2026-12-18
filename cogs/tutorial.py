@@ -98,7 +98,7 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         "Bring friends in and get paid for it.\n"
         f"• Share your invite link. When someone joins through it, you get the reward admins set for each join.\n"
         f"• A member who leaves and rejoins never pays out again.\n"
-        f"• `{p}inviteboard` shows who has brought in the most people.\n"
+        f"• `{p}leaderboard invites` shows who has brought in the most people.\n"
         "• The bot needs to read invites for this to work, so tell an admin if rewards aren't paying out.")
 
     def games_for(categories):
