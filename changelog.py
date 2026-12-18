@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    147: [
+        "Bank tax: every 24 hours, a bank balance pays 2% for every 10 million it holds, up to 10%. Balances under 10 million aren't taxed.",
+    ],
     146: [
         "Every 24 hours a random bounty (200k to 600k) goes on a random member for a random game. It's posted on the bounty board channel once one is set.",
     ],

@@ -195,6 +195,22 @@ class CurrencyBot(commands.Bot):
         if not getattr(self, "_ban_watch", False):
             self._ban_watch = True
             asyncio.create_task(banmatch.watch(self))
+        if not getattr(self, "_tax_watch", False):
+            self._tax_watch = True
+            asyncio.create_task(self._tax_loop())
+
+    async def _tax_loop(self):
+        """Once every 24 hours, tax large bank balances in each server (see Database.bank_tax_run)."""
+        await self.wait_until_ready()
+        while not self.is_closed():
+            for guild in self.guilds:
+                try:
+                    taken = await self.db.bank_tax_run(guild.id, time.time())
+                    if taken:
+                        logging.info("Bank tax took %s in guild %s", taken, guild.id)
+                except Exception:
+                    logging.exception("Bank tax failed in guild %s", guild.id)
+            await asyncio.sleep(600)
 
     async def _update_watch(self):
         """Post new builds as soon as the bot is running them, then keep checking, so a finished build goes out

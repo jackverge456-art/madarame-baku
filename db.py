@@ -289,6 +289,12 @@ SCHEMA = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS bank_tax_state (
+        guild_id INTEGER PRIMARY KEY,
+        last_at  REAL NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS update_state (
         guild_id INTEGER PRIMARY KEY,
         build    INTEGER NOT NULL
@@ -1634,6 +1640,33 @@ class Database:
             await self.conn.execute("INSERT OR REPLACE INTO random_bounty_state (guild_id, last_at) VALUES (?, ?)",
                                     (guild_id, when))
             await self.conn.commit()
+
+    async def bank_tax_run(self, guild_id: int, now: float, period: float = 24 * 60 * 60) -> int:
+        """Tax bank balances once per period. Every 10,000,000 in the bank adds 2% to the rate, capped at 10%
+        (so 10M-19.99M pays 2%, 20M pays 4%, ... 50M and up pays 10%). Returns the total taken, or 0 when the
+        period hasn't passed yet. The first run only starts the clock, so nobody is taxed the moment this ships."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT last_at FROM bank_tax_state WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await self.conn.execute("INSERT INTO bank_tax_state (guild_id, last_at) VALUES (?, ?)", (guild_id, now))
+                await self.conn.commit()
+                return 0
+            if now - float(row[0]) < period:
+                return 0
+            cur = await self.conn.execute(
+                "SELECT user_id, bank FROM users WHERE guild_id=? AND bank >= 10000000", (guild_id,))
+            total = 0
+            for uid, bank in await cur.fetchall():
+                rate = min(10, 2 * (bank // 10_000_000))          # percent
+                tax = bank * rate // 100
+                if tax > 0:
+                    await self.conn.execute("UPDATE users SET bank = bank - ? WHERE guild_id=? AND user_id=?",
+                                            (tax, guild_id, uid))
+                    total += tax
+            await self.conn.execute("UPDATE bank_tax_state SET last_at=? WHERE guild_id=?", (now, guild_id))
+            await self.conn.commit()
+            return total
 
     async def set_build_seen(self, guild_id: int, build: int):
         async with self.lock:
