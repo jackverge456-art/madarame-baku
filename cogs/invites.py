@@ -82,10 +82,13 @@ class Invites(commands.Cog):
             self.cache[guild.id] = now
 
         if inviter is None or inviter == member.id:
+            await self._give_back(member)
             return
         amount = await self.bot.db.invite_reward(guild.id)
         is_new = await self.bot.db.invite_join_new(guild.id, member.id, inviter, amount)
         if not is_new:
+            # a rejoin: whatever was taken back when they left goes to the inviter who was first paid for them
+            await self._give_back(member)
             return
         paid = 0
         if amount > 0:
@@ -101,6 +104,21 @@ class Invites(commands.Cog):
                         f"**Invites:** <@{inviter}> has brought in **{count:,}** "
                         f"{'person' if count == 1 else 'people'}.\n"
                         f"**Earned from invites:** {fmt(earned, guild.id)} in total, {earned_line}.")
+
+    async def _give_back(self, member: discord.Member):
+        """A member came back after leaving: their reward goes back to the first inviter, so each member is only ever
+        worth one reward in total. Nobody else (a new inviter) gets paid."""
+        guild = member.guild
+        restored = await self.bot.db.invite_rejoin(guild.id, member.id)
+        if restored is None:
+            return
+        inviter, reward = restored
+        if reward <= 0:
+            return
+        paid = await self.bot.db.adjust(guild.id, inviter, reward, "bank")
+        await self.bot.db.invite_set_paid(guild.id, member.id, paid)
+        await self.bot.audit(guild.id, f"↩️ {member.mention} rejoined. <@{inviter}> got {fmt(paid, guild.id)} back in their bank.")
+        activity.invite(guild.id, f"{member.mention} rejoined. <@{inviter}> got **{fmt(paid, guild.id)}** back.")
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):

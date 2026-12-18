@@ -1308,6 +1308,20 @@ class Database:
             await self.conn.commit()
             return cur.rowcount == 1
 
+    async def invite_rejoin(self, guild_id: int, member_id: int) -> tuple[int, int] | None:
+        """A member who left (and had their reward taken back) is back. Marks them counted again and returns
+        (the inviter who was first paid for them, the reward), or None if nothing was taken."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT inviter_id, reward FROM invite_joins "
+                                          "WHERE guild_id=? AND member_id=? AND left_at>0", (guild_id, member_id))
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await self.conn.execute("UPDATE invite_joins SET left_at=0 WHERE guild_id=? AND member_id=?",
+                                    (guild_id, member_id))
+            await self.conn.commit()
+            return int(row[0]), int(row[1])
+
     async def invite_set_paid(self, guild_id: int, member_id: int, paid: int):
         """Record what a join actually paid into the inviter's bank (the bank cap can make it less than the reward)."""
         async with self.lock:
