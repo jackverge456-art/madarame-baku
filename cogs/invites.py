@@ -83,16 +83,22 @@ class Invites(commands.Cog):
 
         if inviter is None or inviter == member.id:
             return
-        is_new = await self.bot.db.invite_join_new(guild.id, member.id, inviter)
+        amount = await self.bot.db.invite_reward(guild.id)
+        is_new = await self.bot.db.invite_join_new(guild.id, member.id, inviter, amount)
         if not is_new:
             return
-        amount = await self.bot.db.invite_reward(guild.id)
-        paid = ""
         if amount > 0:
             await self.bot.db.add(guild.id, inviter, amount)
-            paid = f" <@{inviter}> got {fmt(amount, guild.id)}."
-            await self.bot.audit(guild.id, f"🎉 {member.mention} joined through <@{inviter}>'s invite.{paid}")
-        activity.invite(guild.id, f"{member.mention} joined through <@{inviter}>'s invite.{paid}")
+            await self.bot.audit(guild.id, f"🎉 {member.mention} joined through <@{inviter}>'s invite. "
+                                           f"<@{inviter}> got {fmt(amount, guild.id)}.")
+        count, earned = await self.bot.db.invite_stats(guild.id, inviter)
+        earned_line = (f"**{fmt(amount, guild.id)}** paid for this join" if amount > 0
+                       else "no reward for this join (invite rewards are off)")
+        activity.invite(guild.id,
+                        f"{member.mention} joined through <@{inviter}>'s invite.\n"
+                        f"**Invites:** <@{inviter}> has brought in **{count:,}** "
+                        f"{'person' if count == 1 else 'people'}.\n"
+                        f"**Earned from invites:** {fmt(earned, guild.id)} in total, {earned_line}.")
 
     @commands.hybrid_command(name="invitereward",
                              description="Admin: set how many coins a member gets for each person who joins with their invite")

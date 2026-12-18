@@ -1,4 +1,5 @@
 import activity
+import bounty_market
 import config
 import asyncio
 import random
@@ -360,6 +361,9 @@ class DuelFightView(discord.ui.View):
         finally:
             if winner:
                 await self.db.add(self.g, winner.id, self.bet * 2)
+                loser = self.players[1] if winner.id == self.players[0].id else self.players[0]
+                await bounty_market.on_result(self.db, self.g, winner.id, loser.id,
+                                              "pet duel" if self.title == "🐾 Pet Duel" else "duel")
             else:
                 for p in self.players:
                     await self.db.add(self.g, p.id, self.bet)
@@ -597,6 +601,8 @@ class RPSPlayView(discord.ui.View):
                 await self.db.add(self.guild_id, self.p2.id, self.bet)
             else:
                 await self.db.add(self.guild_id, winner.id, self.bet * 2)
+                loser = self.p2 if winner is self.p1 else self.p1
+                await bounty_market.on_result(self.db, self.guild_id, winner.id, loser.id, "rock paper scissors")
 
     async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
         if self.done or quitter not in (self.p1.id, self.p2.id):

@@ -9,6 +9,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+import bounty_market
 from cogs.help import INCOME_COMMANDS
 from config import fmt
 from game_info import CATEGORIES
@@ -39,6 +40,7 @@ def todays_quests(guild_id: int, day: int) -> list[tuple[str, str, int, set]]:
 class Bounties(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        bounty_market.bind(bot)
         self.post_boards.start()
 
     def cog_unload(self):
@@ -156,6 +158,56 @@ class Bounties(commands.Cog):
         await self.post_board(g, channel.id, day)
         await ctx.send(f"✅ The bounty board posts in {channel.mention} every day.")
         await self.bot.audit(g, f"📋 {ctx.author.mention} set the bounty board to {channel.mention}.")
+
+    # ---- member bounties
+
+    @commands.hybrid_command(name="placebounty", description="Put coins on a member. Whoever beats them in a game claims it")
+    @commands.guild_only()
+    @app_commands.describe(member="Member to put the bounty on", amount="Coins to put up",
+                           game="One game, or any (the default)")
+    @app_commands.choices(game=[app_commands.Choice(name=n, value=n) for n in ["any"] + bounty_market.GAMES])
+    async def placebounty(self, ctx: commands.Context, member: discord.Member,
+                          amount: commands.Range[int, 1, 1_000_000_000], game: str = "any"):
+        g, db = ctx.guild.id, self.bot.db
+        game = game.lower().strip()
+        if game not in ["any"] + bounty_market.GAMES:
+            return await ctx.send("Pick a game from: any, " + ", ".join(bounty_market.GAMES) + ".")
+        if member.bot:
+            return await ctx.send("Bots can't have bounties.")
+        if member.id == ctx.author.id:
+            return await ctx.send("You can't put a bounty on yourself.")
+        if not await db.remove(g, ctx.author.id, amount):
+            return await ctx.send(f"You need {fmt(amount, g)} to put that bounty up.")
+        bounty_id = await db.bounty_place(g, ctx.author.id, member.id, amount, None if game == "any" else game)
+        where = "any game" if game == "any" else f"**{game}**"
+        await ctx.send(f"🎯 Bounty **#{bounty_id}** is up: **{fmt(amount, g)}** on {member.mention} for {where}. "
+                       f"Beat them to claim it.", allowed_mentions=discord.AllowedMentions.none())
+        await self._announce(g, f"🎯 {ctx.author.mention} put a bounty of **{fmt(amount, g)}** on {member.mention} "
+                                f"for {where} (#{bounty_id}).")
+
+    @commands.hybrid_command(name="bountylist", description="Open bounties on members")
+    @commands.guild_only()
+    async def bountylist(self, ctx: commands.Context):
+        g = ctx.guild.id
+        rows = await self.bot.db.bounty_open_list(g, 20)
+        if not rows:
+            return await ctx.send("No open bounties on members. Put one up with `placebounty`.")
+        lines = [f"**#{bid}** · {fmt(amount, g)} on <@{target}> for {game or 'any game'} · by <@{placer}>"
+                 for bid, placer, target, amount, game in rows]
+        await ctx.send(embed=discord.Embed(title="🎯 Bounties on members", description="\n".join(lines),
+                                           colour=discord.Color.dark_gold()),
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_command(name="cancelbounty", description="Take back a bounty you put up")
+    @commands.guild_only()
+    @app_commands.describe(bounty_id="The bounty number (shown when you put it up)")
+    async def cancelbounty(self, ctx: commands.Context, bounty_id: int):
+        g, db = ctx.guild.id, self.bot.db
+        refund = await db.bounty_cancel(g, ctx.author.id, bounty_id)
+        if refund is None:
+            return await ctx.send(f"You don't have an open bounty #{bounty_id}.")
+        await db.add(g, ctx.author.id, refund)
+        await ctx.send(f"Bounty #{bounty_id} cancelled. {fmt(refund, g)} returned to you.")
 
 
 async def setup(bot):

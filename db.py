@@ -522,6 +522,19 @@ SCHEMA = [
         PRIMARY KEY (guild_id, member_id)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS player_bounties (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id    INTEGER NOT NULL,
+        placer_id   INTEGER NOT NULL,
+        target_id   INTEGER NOT NULL,
+        amount      INTEGER NOT NULL,
+        game        TEXT,
+        status      TEXT NOT NULL DEFAULT 'open',
+        claimed_by  INTEGER,
+        created_at  REAL NOT NULL DEFAULT 0
+    )
+    """,
 ]
 
 COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_slut", "last_adventure", "last_merchant",
@@ -649,6 +662,9 @@ class Database:
         cur = await self.conn.execute("PRAGMA table_info(invite_joins)")
         if "joined_at" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE invite_joins ADD COLUMN joined_at REAL NOT NULL DEFAULT 0")
+        cur = await self.conn.execute("PRAGMA table_info(invite_joins)")
+        if "reward" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE invite_joins ADD COLUMN reward INTEGER NOT NULL DEFAULT 0")
         cur = await self.conn.execute("PRAGMA table_info(pay_rules)")
         if "warnings" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE pay_rules ADD COLUMN warnings INTEGER NOT NULL DEFAULT 1")
@@ -1280,11 +1296,11 @@ class Database:
                                     "ON CONFLICT(guild_id) DO UPDATE SET amount=excluded.amount", (guild_id, amount))
             await self.conn.commit()
 
-    async def invite_join_new(self, guild_id: int, member_id: int, inviter_id: int) -> bool:
-        """Record that a member joined through an invite. False if they were already counted (a rejoin), so no pay."""
+    async def invite_join_new(self, guild_id: int, member_id: int, inviter_id: int, reward: int = 0) -> bool:
+        """Record that a member joined through an invite and what it paid. False if they were already counted (a rejoin)."""
         async with self.lock:
-            cur = await self.conn.execute("INSERT OR IGNORE INTO invite_joins (guild_id, member_id, inviter_id, joined_at) "
-                                          "VALUES (?, ?, ?, ?)", (guild_id, member_id, inviter_id, time.time()))
+            cur = await self.conn.execute("INSERT OR IGNORE INTO invite_joins (guild_id, member_id, inviter_id, joined_at, reward) "
+                                          "VALUES (?, ?, ?, ?, ?)", (guild_id, member_id, inviter_id, time.time(), reward))
             await self.conn.commit()
             return cur.rowcount == 1
 
@@ -1294,6 +1310,61 @@ class Database:
             cur = await self.conn.execute("SELECT inviter_id, COUNT(*) AS n FROM invite_joins WHERE guild_id=? "
                                           "GROUP BY inviter_id ORDER BY n DESC, inviter_id LIMIT ?", (guild_id, limit))
             return [(row[0], row[1]) for row in await cur.fetchall()]
+
+    async def bounty_place(self, guild_id: int, placer_id: int, target_id: int, amount: int, game: str | None) -> int:
+        """Open a bounty on a member. The placer's coins must already be taken. Returns the bounty number."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "INSERT INTO player_bounties (guild_id, placer_id, target_id, amount, game, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'open', ?)", (guild_id, placer_id, target_id, amount, game, time.time()))
+            await self.conn.commit()
+            return cur.lastrowid
+
+    async def bounty_open_list(self, guild_id: int, limit: int) -> list[tuple[int, int, int, int, str | None]]:
+        """(id, placer id, target id, amount, game or None for any), oldest first."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT id, placer_id, target_id, amount, game FROM player_bounties "
+                "WHERE guild_id=? AND status='open' ORDER BY id LIMIT ?", (guild_id, limit))
+            return [(r[0], r[1], r[2], r[3], r[4]) for r in await cur.fetchall()]
+
+    async def bounty_cancel(self, guild_id: int, placer_id: int, bounty_id: int) -> int | None:
+        """Cancel an open bounty the placer put up. Returns its amount to refund, or None if it isn't theirs and open."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT amount FROM player_bounties WHERE id=? AND guild_id=? AND placer_id=? AND status='open'",
+                (bounty_id, guild_id, placer_id))
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await self.conn.execute("UPDATE player_bounties SET status='cancelled' WHERE id=?", (bounty_id,))
+            await self.conn.commit()
+            return row[0]
+
+    async def bounty_claim(self, guild_id: int, target_id: int, winner_id: int, game: str) -> list[tuple[int, int, int]]:
+        """Mark every open bounty on the target that this win counts for as claimed by the winner.
+
+        Returns (bounty id, amount, placer id). A bounty for any game counts; one for a specific game counts only for
+        that game. A placer can't claim their own bounty.
+        """
+        async with self.lock:
+            cur = await self.conn.execute(
+                "SELECT id, amount, placer_id FROM player_bounties WHERE guild_id=? AND target_id=? AND status='open' "
+                "AND (game IS NULL OR game=?) AND placer_id != ?", (guild_id, target_id, game, winner_id))
+            rows = await cur.fetchall()
+            for bounty_id, _amount, _placer in rows:
+                await self.conn.execute("UPDATE player_bounties SET status='claimed', claimed_by=? WHERE id=?",
+                                        (winner_id, bounty_id))
+            await self.conn.commit()
+            return [(r[0], r[1], r[2]) for r in rows]
+
+    async def invite_stats(self, guild_id: int, inviter_id: int) -> tuple[int, int]:
+        """(people this member has brought in, coins they've earned from invites)."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT COUNT(*), COALESCE(SUM(reward), 0) FROM invite_joins "
+                                          "WHERE guild_id=? AND inviter_id=?", (guild_id, inviter_id))
+            row = await cur.fetchone()
+        return int(row[0]), int(row[1])
 
     async def invite_recent(self, guild_id: int, limit: int) -> list[tuple[int, int, float]]:
         """(member id, inviter id, joined at unix time), newest first."""

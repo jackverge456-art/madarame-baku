@@ -10,7 +10,7 @@ LABELS = {
     "transactions": "money changes: game results, work, crime, shop, gifts, debt",
     "staff": "every staff (restricted) command that is run",
     "other": "pet XP, pet finds, tamed pets, broken gear",
-    "invites": "every member who joins through an invite link, and who invited them",
+    "invites": "every member who joins through an invite link, who invited them, how many people that inviter has brought in and the coins they've earned from invites",
     "updates": "what changed in each new build of the bot (features and fixes)",
 }
 

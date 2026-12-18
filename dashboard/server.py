@@ -211,6 +211,11 @@ a{color:inherit;text-decoration:none}
 .side .nav-bar{padding:0 10px 12px;display:flex;gap:6px;flex-wrap:wrap}
 .side .nav-bar .btn{padding:4px 10px;font-size:12px}
 .nav-tools{display:none;gap:6px;padding:0 10px 8px}
+@media (pointer:coarse){.nav-tools{display:flex}}
+.side .nav-sec > h4{cursor:grab}
+.nav-sec.dragging{opacity:.45}
+.nav-sec.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
+.nav-sec.drop-after{box-shadow:inset 0 -2px 0 var(--accent)}
 .nav-edit .nav-tools{display:flex}
 .nav-tools .btn{padding:2px 8px;font-size:11px}
 .side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:var(--text);font-size:14px}
@@ -361,6 +366,22 @@ THEMES = {
             "line": "#3b3260", "text": "#f2eefc", "muted": "#c2b8dd", "accent": "#c9a7ff", "on_accent": "#1b1530",
             "highlight": "#332a55", "dark": "#2c2449", "ghost": "#f2eefc", "copy": "#332a55", "slash": "#2c2449",
             "slash_line": "#3b3260", "rule": "#3b3260"}},
+    "forest": {"label": "Forest", "vars": {"bg": "#0f1a14", "card": "#17251c", "side": "#0a130d", "code": "#1e2f24",
+            "line": "#2f4537", "text": "#e9f3ec", "muted": "#a6bfae", "accent": "#8fd19e", "on_accent": "#0f1a14",
+            "highlight": "#243a2b", "dark": "#1e2f24", "ghost": "#e9f3ec", "copy": "#243a2b", "slash": "#1e2f24",
+            "slash_line": "#2f4537", "rule": "#2f4537"}},
+    "rose": {"label": "Rose", "vars": {"bg": "#1f1216", "card": "#2a191f", "side": "#170d11", "code": "#341f27",
+            "line": "#4a2d37", "text": "#f9edf1", "muted": "#d0aab8", "accent": "#f48fb1", "on_accent": "#1f1216",
+            "highlight": "#3a232c", "dark": "#341f27", "ghost": "#f9edf1", "copy": "#3a232c", "slash": "#341f27",
+            "slash_line": "#4a2d37", "rule": "#4a2d37"}},
+    "sand": {"label": "Sand", "vars": {"bg": "#f6efe0", "card": "#fffaf0", "side": "#ebe1cc", "code": "#f1e8d4",
+            "line": "#d5c7a9", "text": "#2a2117", "muted": "#5e5040", "accent": "#9a4d1f", "on_accent": "#ffffff",
+            "highlight": "#e6dbc3", "dark": "#f1e8d4", "ghost": "#2a2117", "copy": "#e6dbc3", "slash": "#f1e8d4",
+            "slash_line": "#d5c7a9", "rule": "#d5c7a9"}},
+    "mint": {"label": "Mint", "vars": {"bg": "#eef6f1", "card": "#ffffff", "side": "#dcebe2", "code": "#e6f1ea",
+            "line": "#bfd6c8", "text": "#14241b", "muted": "#4b6356", "accent": "#17704a", "on_accent": "#ffffff",
+            "highlight": "#d3e6da", "dark": "#e6f1ea", "ghost": "#14241b", "copy": "#d3e6da", "slash": "#e6f1ea",
+            "slash_line": "#bfd6c8", "rule": "#bfd6c8"}},
 }
 
 APP_JS_RAW = """
@@ -567,13 +588,49 @@ document.addEventListener('click', e => {
   }
   const heading = e.target.closest('.nav-sec > h4');
   if (heading) { toggleCollapsed(heading.parentElement); return; }
-  if (e.target.closest('#nav-edit')) { document.body.classList.toggle('nav-edit'); return; }
   if (e.target.closest('#nav-reset')) {
     try { localStorage.removeItem(NAV_KEY); } catch (err) { /* ignore */ }
     orderGroups(list, JSON.parse(list.dataset.default));
   }
 });
 applyNavOrder();
+let dragKey = null;
+function clearDropMarks() {
+  document.querySelectorAll('.nav-sec').forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after'));
+}
+document.addEventListener('dragstart', e => {
+  const sec = e.target.closest && e.target.closest('.nav-list > .nav-sec');
+  if (!sec) return;
+  dragKey = sec.dataset.nav;
+  sec.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  try { e.dataTransfer.setData('text/plain', dragKey); } catch (err) { /* some browsers need data set; ignore */ }
+});
+document.addEventListener('dragover', e => {
+  const over = e.target.closest && e.target.closest('.nav-list > .nav-sec');
+  if (!over || dragKey === null || over.dataset.nav === dragKey) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const r = over.getBoundingClientRect();
+  const before = e.clientY < r.top + r.height / 2;
+  document.querySelectorAll('.nav-sec').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+  over.classList.add(before ? 'drop-before' : 'drop-after');
+});
+document.addEventListener('drop', e => {
+  const over = e.target.closest && e.target.closest('.nav-list > .nav-sec');
+  const list = document.querySelector('.nav-list');
+  if (!over || !list || dragKey === null) return;
+  e.preventDefault();
+  const src = list.querySelector('.nav-sec[data-nav="' + CSS.escape(dragKey) + '"]');
+  if (src && src !== over) {
+    const before = over.classList.contains('drop-before');
+    list.insertBefore(src, before ? over : over.nextElementSibling);
+    saveNavOrder(list);
+  }
+  clearDropMarks();
+  dragKey = null;
+});
+document.addEventListener('dragend', () => { clearDropMarks(); dragKey = null; });
 const COLLAPSE_KEY = 'dash-nav-collapsed';
 function collapsedGroups() {
   try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]'); } catch (e) { return []; }
@@ -597,7 +654,7 @@ APP_JS = APP_JS_RAW.replace("__THEMES__", json.dumps({k: v["vars"] for k, v in T
 
 def _nav_group(key: str, label: str, links: str) -> str:
     """One sidebar group: its heading, Up/Down buttons (shown in reorder mode), then its links."""
-    return (f"<div class='nav-sec' data-nav='{html.escape(key, quote=True)}'><h4>{label}</h4>"
+    return (f"<div class='nav-sec' draggable='true' data-nav='{html.escape(key, quote=True)}'><h4>{label}</h4>"
             "<div class='nav-tools'><button class='btn ghost' type='button' data-nav-move='-1'>Up</button>"
             "<button class='btn ghost' type='button' data-nav-move='1'>Down</button></div>"
             f"{links}</div>")
@@ -621,20 +678,21 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
     groups.append(("core:COMMANDS", "COMMANDS", "<a href='/commands' data-search>All commands</a>"))
     for section, cmds in help_sections(bot).items():
         links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
-                        for name, _cmd in sorted(cmds, key=lambda c: c[0]))
+                        for name, _cmd in sorted(cmds, key=lambda c: (len(c[0]), c[0])))
         groups.append((f"help:{section}", html.escape(section.upper()), links))
     groups.append(("core:ADMIN", "ADMIN", "<a href='/admin' data-search>All admin commands</a>"))
     for section, cmds in admin_sections(bot).items():
         links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
-                        for name, _cmd in cmds)
+                        for name, _cmd in sorted(cmds, key=lambda c: (len(c[0]), c[0])))
         groups.append((f"admin:{section}", html.escape(section.upper()), links))
     groups.append(("core:ACCOUNT", "ACCOUNT",
                    "<a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>"))
 
+    groups.sort(key=lambda g: g[2].count("<a "))          # smallest categories first; stable for ties
     nav = "".join(_nav_group(key, label, links) for key, label, links in groups)
     default_order = html.escape(json.dumps([key for key, _label, _links in groups]), quote=True)
-    bar = ("<div class='nav-bar'><button class='btn ghost' id='nav-edit' type='button'>Reorder sidebar</button>"
-           "<button class='btn ghost nav-tools' id='nav-reset' type='button'>Reset order</button></div>")
+    bar = ("<div class='nav-bar'><span class='hint' style='margin:0'>Drag a section to move it.</span>"
+           "<button class='btn ghost' id='nav-reset' type='button'>Reset order</button></div>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
                 f"<button class='menu-btn' id='menu-toggle' type='button'>Menu</button><aside class='side'><div class='brand'>Currency bot</div>{bar}"

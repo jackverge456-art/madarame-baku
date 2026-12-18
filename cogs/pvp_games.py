@@ -11,6 +11,7 @@ from activegames import MULTI_SECONDS, track, untrack
 from casino_logic import card_text, dice_text, make_deck
 from config import fmt
 from cogs.pvp import ChallengeView, start_challenge
+import bounty_market
 from animation import play_result
 from gamefmt import LIVE, LOSS, PUSH, WIN, card
 from gauntlet import run_gauntlet
@@ -26,8 +27,10 @@ def roll2d6() -> tuple[list[int], int]:
     return dice, sum(dice)
 
 
-async def pay_pot(db, guild_id: int, winner: discord.Member, bet: int):
+async def pay_pot(db, guild_id: int, winner: discord.Member, bet: int, loser=None, game: str | None = None):
     await db.add(guild_id, winner.id, bet * 2)
+    if loser is not None and game:
+        await bounty_market.on_result(db, guild_id, winner.id, loser.id, game)
 
 
 async def refund(db, guild_id: int, a: discord.Member, b: discord.Member, bet: int):
@@ -54,7 +57,7 @@ class DiceDuelView(ChallengeView):
             e = result_embed("🎲 Dice duel", "🤝 Tie! Bets returned.", fields, pot, False)
         else:
             winner = self.challenger if t1 > t2 else self.opponent
-            await pay_pot(self.db, g, winner, self.bet)
+            await pay_pot(self.db, g, winner, self.bet, loser=self.opponent if winner is self.challenger else self.challenger, game="diceduel")
             e = result_embed("🎲 Dice duel", f"🏆 **{winner.display_name}** wins **{pot}**!", fields, pot, True)
         await play_result(interaction, interaction.message, e.title or "Result", e)
 
@@ -73,7 +76,7 @@ class CardDuelView(ChallengeView):
             e = result_embed("🃏 Card duel", "🤝 Same rank! Bets returned.", fields, pot, False)
         else:
             winner = self.challenger if c1[0] > c2[0] else self.opponent
-            await pay_pot(self.db, g, winner, self.bet)
+            await pay_pot(self.db, g, winner, self.bet, loser=self.opponent if winner is self.challenger else self.challenger, game="carduel")
             e = result_embed("🃏 Card duel", f"🏆 **{winner.display_name}** wins **{pot}**!", fields, pot, True)
         await play_result(interaction, interaction.message, e.title or "Result", e)
 
@@ -145,7 +148,7 @@ class OddEvenPlayView(discord.ui.View):
             if winner is None:
                 await refund(self.db, self.guild_id, self.p1, self.p2, self.bet)
             else:
-                await pay_pot(self.db, self.guild_id, winner, self.bet)
+                await pay_pot(self.db, self.guild_id, winner, self.bet, loser=self.p2 if winner is self.p1 else self.p1, game="oddeven")
 
     async def show(self, interaction, e):
         await play_result(interaction, self.message, e.title or "Result", e)
@@ -244,7 +247,7 @@ class QuickDrawView(discord.ui.View):
             await refund(self.db, self.guild_id, self.p1, self.p2, self.bet)
             e = result_embed(self.game, line, [], fmt(self.bet * 2, self.guild_id), False)
         else:
-            await pay_pot(self.db, self.guild_id, winner, self.bet)
+            await pay_pot(self.db, self.guild_id, winner, self.bet, loser=self.other(winner.id), game="quickdraw")
             e = result_embed(self.game, line, [], fmt(self.bet * 2, self.guild_id), True)
         await play_result(interaction, self.message, e.title or "Result", e)
 
@@ -353,7 +356,7 @@ class NimView(discord.ui.View):
             # Show the result first so Discord gets its answer in time; the payout follows
             await play_result(interaction, self.message, e.title or "Result", e)
         finally:
-            await pay_pot(self.db, self.guild_id, winner, self.bet)
+            await pay_pot(self.db, self.guild_id, winner, self.bet, loser=self.p2 if winner is self.p1 else self.p1, game="nim")
 
     async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
         if self.done or quitter not in (self.p1.id, self.p2.id):
@@ -456,7 +459,7 @@ class ClosestPlayView(discord.ui.View):
             if winner is None:
                 await refund(self.db, self.guild_id, self.p1, self.p2, self.bet)
             else:
-                await pay_pot(self.db, self.guild_id, winner, self.bet)
+                await pay_pot(self.db, self.guild_id, winner, self.bet, loser=self.p2 if winner is self.p1 else self.p1, game="closest")
 
     async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
         if self.done or quitter not in (self.p1.id, self.p2.id):
