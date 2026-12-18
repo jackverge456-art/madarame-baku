@@ -3,6 +3,7 @@
 Sessions are kept in memory, so a redeploy logs everyone out (they just log in again).
 """
 import hmac
+import json
 import html
 import logging
 import os
@@ -129,23 +130,28 @@ async def home(request: web.Request) -> web.Response:
     return _shell("Dashboard", body, bot)
 
 SHELL_CSS = """
-:root{--bg:#15171d;--card:#1e222b;--side:#101217;--code:#262b36;--line:#353c4a;--hover:#2a303c;--text:#f4f1ea;--muted:#c3cad6;--accent:#e0b04f;--accent-ink:#15171d}
+:root{--bg:#15171d;--card:#1e222b;--side:#101217;--code:#262b36;--line:#353c4a;--text:#f4f1ea;--muted:#c3cad6;--accent:#e0b04f;--on-accent:#15171d;--highlight:#2a303c;--dark:#262b36;--ghost:#f4f1ea;--copy:#2a303c;--slash:#262b36;--slash-line:#353c4a;--rule:#353c4a}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
 .search{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 12px;font-size:14px;margin-bottom:20px}
 .side{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
 .brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:var(--text);border-bottom:1px solid var(--line);margin-bottom:6px}
-.side h4{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--accent);margin:20px 10px 8px;padding-top:12px;border-top:1px solid var(--line)}
-.side h4:first-of-type{border-top:none;padding-top:0;margin-top:8px}
+.side h4{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--accent);margin:20px 10px 8px;padding-top:12px;border-top:1px solid var(--dark)}
+.nav-list > .nav-sec:first-child h4{border-top:none;padding-top:0;margin-top:8px}
+.side .nav-bar{padding:0 10px 12px;display:flex;gap:6px;flex-wrap:wrap}
+.side .nav-bar .btn{padding:4px 10px;font-size:12px}
+.nav-tools{display:none;gap:6px;padding:0 10px 8px}
+.nav-edit .nav-tools{display:flex}
+.nav-tools .btn{padding:2px 8px;font-size:11px}
 .side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:var(--text);font-size:14px}
-.side a:hover{background:var(--hover);color:var(--text)}
+.side a:hover{background:var(--highlight);color:var(--text)}
 .side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:var(--text);letter-spacing:.02em;padding-left:14px}
 .side a.cmd::before{content:'\\203A';color:var(--accent);font-weight:700;margin-right:8px}
-.side a.cmd:hover{color:var(--text);background:var(--hover)}
+.side a.cmd:hover{color:var(--accent)}
 .cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid var(--accent);padding-left:10px;margin:0 0 6px}
 .cmdname a{color:var(--text)}
-.side a.on{background:var(--hover);color:var(--text);border-left-color:var(--accent)}
+.side a.on{background:var(--highlight);color:var(--text);border-left-color:var(--accent)}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
 .head{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-bottom:20px}
 .head h1{margin:0 0 4px;font-size:22px;color:var(--text)}
@@ -158,28 +164,36 @@ a{color:inherit;text-decoration:none}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
 .card h3{margin:0 0 4px;font-size:15px;color:var(--text)}
 .card p{margin:0 0 10px;font-size:13px;color:var(--muted)}
-.tag{display:inline-block;background:var(--accent);color:var(--accent-ink);border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
-.tag.dim{background:var(--code);color:var(--text);font-weight:400}
+.tag{display:inline-block;background:var(--accent);color:var(--on-accent);border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
+.tag.dim{background:var(--dark);color:var(--on-accent);font-weight:400}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:16px;color:var(--text)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--muted);font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
-td{padding:8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--highlight)}
 .empty{color:var(--muted);font-size:14px}
 .field{display:flex;align-items:stretch;margin-right:12px}
 .field input{width:90px;background:var(--card);border:1px solid var(--line);border-right:none;border-radius:6px 0 0 6px;color:var(--text);padding:10px 12px;font-size:14px}
-.field span{display:flex;align-items:center;padding:0 12px;background:var(--hover);border:1px solid var(--line);border-radius:0 6px 6px 0;color:var(--muted);font-size:13px}
+.field span{display:flex;align-items:center;padding:0 12px;background:var(--highlight);border:1px solid var(--line);border-radius:0 6px 6px 0;color:var(--muted);font-size:13px}
 .row{display:flex;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
-.btn{background:var(--accent);color:var(--accent-ink);border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
-.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn{background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;padding:10px 16px;font-weight:600;font-size:14px;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ghost);border:1px solid var(--line)}
 .hint{color:var(--muted);font-size:13px;margin:0 0 10px}
 .badge{display:inline-block;font-size:11px;font-weight:600;border-radius:4px;padding:3px 7px;margin-right:6px;vertical-align:middle}
-.badge.slash{background:var(--code);color:var(--muted);border:1px solid var(--line)}
-.badge.prefix{background:var(--hover);color:var(--text);border:1px solid var(--line)}
+.badge.slash{background:var(--slash);color:var(--muted);border:1px solid var(--slash-line)}
+.badge.prefix{background:var(--highlight);color:var(--ghost);border:1px solid var(--line)}
 .label{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:14px 0 6px}
 .codebox{display:flex;justify-content:space-between;align-items:center;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:var(--text)}
-.copy{background:var(--hover);color:var(--text);border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
-.flash{background:var(--hover);border:1px solid var(--accent);border-radius:8px;padding:10px 14px;margin-bottom:16px;color:var(--text);font-size:14px}
+.copy{background:var(--copy);color:var(--on-accent);border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
+.sec-tools{display:flex;gap:6px;justify-content:flex-end;margin:0 0 6px}
+.sec-tools .btn{padding:4px 10px;font-size:12px}
+.side .nav-sec > h4{cursor:pointer}
+.side .nav-sec > h4::after{content:'\\25BE';float:right;margin-right:4px;color:var(--accent)}
+.side .nav-sec.collapsed > h4::after{content:'\\25B8'}
+.side .nav-sec.collapsed > :not(h4){display:none}
+.nav-searching .side .nav-sec.collapsed > a{display:block}
+.pick{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px 0 0 6px;padding:10px}
+.flash{background:var(--highlight);border:1px solid var(--accent);border-radius:8px;padding:10px 14px;margin-bottom:16px;color:var(--on-accent);font-size:14px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .btn[aria-busy='true']{opacity:.7;cursor:progress}
 .panel{overflow-x:auto}
@@ -191,7 +205,7 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
     head = "".join(f"<th align='left'>{h}</th>" for h in headers)
     body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
     return (f"<table cellpadding='6' style='border-collapse:collapse;width:100%'>"
-            f"<tr style='border-bottom:1px solid var(--line)'>{head}</tr>{body}</table>")
+            f"<tr style='border-bottom:1px solid var(--rule)'>{head}</tr>{body}</table>")
 
 
 def help_sections(bot) -> dict[str, list[tuple[str, object]]]:
@@ -256,42 +270,66 @@ function rgbOf(hex) {
 function hexOf(rgb) {
   return '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 }
+const COLOUR_KEY = 'dash-colours';
+const COLOUR_KEYS = ['bg', 'card', 'side', 'code', 'line', 'text', 'muted', 'accent', 'on_accent',
+                     'highlight', 'dark', 'ghost', 'copy', 'slash', 'slash_line', 'rule'];
+
+function savedColours() {
+  try {
+    const raw = localStorage.getItem(COLOUR_KEY);
+    if (raw) return JSON.parse(raw) || {};
+    const legacy = localStorage.getItem(APPEARANCE_KEY);   // background saved before the other colours were customizable
+    return legacy ? { bg: legacy } : {};
+  } catch (e) { return {}; }
+}
+function storeColours(o) {
+  try { localStorage.setItem(COLOUR_KEY, JSON.stringify(o)); } catch (e) { /* storage blocked: keep it for this visit */ }
+}
 function relLum(rgb) {
   const c = rgb.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
-function shade(rgb, amt) {
+function shadeRgb(rgb, amt) {
   return rgb.map(v => amt >= 0 ? v + (255 - v) * amt : v * (1 + amt));
 }
-function applyAppearance(hex) {
-  const rgb = rgbOf(hex);
+function applyColours() {
+  const o = savedColours();
   const style = document.documentElement.style;
-  const set = (k, v) => style.setProperty(k, hexOf(v));
-  style.setProperty('--bg', hex);
-  if (relLum(rgb) < 0.18) {
-    set('--card', shade(rgb, 0.07)); set('--side', shade(rgb, -0.3)); set('--code', shade(rgb, 0.12));
-    set('--line', shade(rgb, 0.2)); set('--hover', shade(rgb, 0.14));
-    style.setProperty('--text', '#f4f1ea'); style.setProperty('--muted', '#c3cad6');
-    style.setProperty('--accent', '#e0b04f'); style.setProperty('--accent-ink', '#15171d');
-  } else {
-    set('--card', rgb.map(v => v * 0.9)); set('--side', rgb.map(v => v * 0.8)); set('--code', rgb.map(v => v * 0.94));
-    set('--line', rgb.map(v => v * 0.74)); set('--hover', rgb.map(v => v * 0.86));
-    style.setProperty('--text', '#15171d'); style.setProperty('--muted', '#2b2440');
-    style.setProperty('--accent', '#2e2000'); style.setProperty('--accent-ink', '#ffffff');
-  }
-  const pick = document.getElementById('bg-pick');
-  if (pick) pick.value = hex;
+  const rgb = rgbOf(o.bg || DEFAULT_BG);
+  const dark = relLum(rgb) < 0.18;
+  const sh = amt => shadeRgb(rgb, amt);
+  // colours that follow the background unless the user picked their own
+  const derived = dark ? {
+    card: hexOf(sh(0.07)), side: hexOf(sh(-0.3)), code: hexOf(sh(0.12)), line: hexOf(sh(0.2)),
+    highlight: hexOf(sh(0.14)), dark: hexOf(sh(0.12)), copy: hexOf(sh(0.14)),
+    slash: hexOf(sh(0.12)), slash_line: hexOf(sh(0.2)), rule: hexOf(sh(0.2)),
+    text: '#f4f1ea', muted: '#c3cad6', ghost: '#f4f1ea', accent: '#e0b04f', on_accent: '#15171d'
+  } : {
+    card: hexOf(rgb.map(v => v * 0.9)), side: hexOf(rgb.map(v => v * 0.8)), code: hexOf(rgb.map(v => v * 0.94)),
+    line: hexOf(rgb.map(v => v * 0.74)), highlight: hexOf(rgb.map(v => v * 0.86)), dark: hexOf(rgb.map(v => v * 0.8)),
+    copy: hexOf(rgb.map(v => v * 0.86)), slash: hexOf(rgb.map(v => v * 0.9)), slash_line: hexOf(rgb.map(v => v * 0.74)),
+    rule: hexOf(rgb.map(v => v * 0.74)), text: '#15171d', muted: '#2b2440', ghost: '#15171d',
+    accent: '#2e2000', on_accent: '#ffffff'
+  };
+  COLOUR_KEYS.forEach(key => {
+    const name = '--' + key.replace(/_/g, '-');
+    if (o[key]) style.setProperty(name, o[key]);
+    else if (derived[key]) style.setProperty(name, derived[key]);
+    else style.removeProperty(name);                       // back to the default in the stylesheet
+  });
+  const computed = getComputedStyle(document.documentElement);
+  document.querySelectorAll('[data-colour]').forEach(input => {
+    input.value = computed.getPropertyValue('--' + input.dataset.colour.replace(/_/g, '-')).trim();
+  });
 }
-function savedBackground() {
-  try { return localStorage.getItem(APPEARANCE_KEY) || DEFAULT_BG; } catch (e) { return DEFAULT_BG; }
-}
-applyAppearance(savedBackground());
+applyColours();
 
 
 function applyFilter() {
   const q = document.getElementById('q');
   if (!q) return;
   const t = q.value.trim().toLowerCase();
+  document.body.classList.toggle('nav-searching', !!t);
   document.querySelectorAll('.searchable').forEach(el => {
     el.style.display = (!t || el.textContent.toLowerCase().includes(t)) ? '' : 'none';
   });
@@ -323,7 +361,8 @@ function swapMain(html, finalUrl, hash, push) {
   document.querySelector('.main').replaceWith(fresh);
   document.title = doc.title;
   if (push) history.pushState({}, '', finalUrl + (hash || ''));
-  applyAppearance(savedBackground());
+  applyColours();
+  applyLayout();
   const target = hash ? document.querySelector(hash) : null;
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
   applyFilter();
@@ -341,18 +380,28 @@ async function loadPage(url, method, body, push) {
 
 document.addEventListener('input', e => {
   if (e.target.id === 'q') applyFilter();
-  if (e.target.id === 'bg-pick') {
-    applyAppearance(e.target.value);
-    try { localStorage.setItem(APPEARANCE_KEY, e.target.value); } catch (err) { /* storage blocked: keep it for this visit */ }
+  if (e.target.dataset && e.target.dataset.colour) {
+    const o = savedColours();
+    o[e.target.dataset.colour] = e.target.value;
+    storeColours(o);
+    applyColours();
   }
 });
 
 document.addEventListener('click', e => {
   const copy = e.target.closest('.copy');
   if (copy && navigator.clipboard) { navigator.clipboard.writeText(copy.dataset.copy); return; }
-  if (e.target.id === 'bg-reset') {
-    try { localStorage.removeItem(APPEARANCE_KEY); } catch (err) { /* ignore */ }
-    applyAppearance(DEFAULT_BG);
+  const colourReset = e.target.closest('[data-colour-reset]');
+  if (colourReset) {
+    const o = savedColours();
+    delete o[colourReset.dataset.colourReset];
+    storeColours(o);
+    applyColours();
+    return;
+  }
+  if (e.target.id === 'colour-reset-all') {
+    storeColours({});
+    applyColours();
     return;
   }
   const a = e.target.closest('a[href]');
@@ -383,7 +432,119 @@ window.addEventListener('popstate', () => {
 
 applyFilter();
 markActive();
+const LAYOUT_KEY = 'dash-layout-overview';
+
+function savedLayout() {
+  try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); } catch (e) { return null; }
+}
+function setOrder(box, keys) {
+  const els = {};
+  [...box.children].forEach(el => { els[el.dataset.sec] = el; });
+  const order = keys.filter(k => els[k]);
+  Object.keys(els).forEach(k => { if (!order.includes(k)) order.push(k); });
+  order.forEach(k => box.appendChild(els[k]));
+}
+function currentOrder(box) {
+  return [...box.children].map(el => el.dataset.sec);
+}
+function applyLayout() {
+  const box = document.getElementById('dash-sections');
+  if (!box) return;
+  const saved = savedLayout();
+  setOrder(box, Array.isArray(saved) ? saved : []);
+  [...box.children].forEach(el => {
+    if (el.querySelector('.sec-tools')) return;
+    const bar = document.createElement('div');
+    bar.className = 'sec-tools';
+    bar.innerHTML = "<button class='btn ghost' type='button' data-move='-1'>Up</button>" +
+                    "<button class='btn ghost' type='button' data-move='1'>Down</button>";
+    el.prepend(bar);
+  });
+}
+document.addEventListener('click', e => {
+  const box = document.getElementById('dash-sections');
+  if (!box) return;
+  const move = e.target.closest('[data-move]');
+  if (move) {
+    const el = move.closest('.dash-sec');
+    const dir = Number(move.dataset.move);
+    if (dir < 0 && el.previousElementSibling) box.insertBefore(el, el.previousElementSibling);
+    if (dir > 0 && el.nextElementSibling) box.insertBefore(el.nextElementSibling, el);
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(currentOrder(box))); } catch (err) { /* storage blocked: keep it for this visit */ }
+    return;
+  }
+  if (e.target.id === 'layout-reset') {
+    try { localStorage.removeItem(LAYOUT_KEY); } catch (err) { /* ignore */ }
+    setOrder(box, box.dataset.default.split(','));
+  }
+});
+applyLayout();
+
+const NAV_KEY = 'dash-nav-order';
+function orderGroups(list, keys) {
+  const els = {};
+  [...list.children].forEach(el => { els[el.dataset.nav] = el; });
+  const order = keys.filter(k => els[k]);
+  Object.keys(els).forEach(k => { if (!order.includes(k)) order.push(k); });
+  order.forEach(k => list.appendChild(els[k]));
+}
+function applyNavOrder() {
+  const list = document.querySelector('.nav-list');
+  if (!list) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(NAV_KEY) || 'null'); } catch (e) { saved = null; }
+  orderGroups(list, Array.isArray(saved) ? saved : []);
+}
+function saveNavOrder(list) {
+  try { localStorage.setItem(NAV_KEY, JSON.stringify([...list.children].map(el => el.dataset.nav))); } catch (e) { /* storage blocked: keep it for this visit */ }
+}
+document.addEventListener('click', e => {
+  const list = document.querySelector('.nav-list');
+  if (!list) return;
+  const move = e.target.closest('[data-nav-move]');
+  if (move) {
+    const el = move.closest('.nav-sec');
+    const dir = Number(move.dataset.navMove);
+    if (dir < 0 && el.previousElementSibling) list.insertBefore(el, el.previousElementSibling);
+    if (dir > 0 && el.nextElementSibling) list.insertBefore(el.nextElementSibling, el);
+    saveNavOrder(list);
+    return;
+  }
+  const heading = e.target.closest('.nav-sec > h4');
+  if (heading) { toggleCollapsed(heading.parentElement); return; }
+  if (e.target.closest('#nav-edit')) { document.body.classList.toggle('nav-edit'); return; }
+  if (e.target.closest('#nav-reset')) {
+    try { localStorage.removeItem(NAV_KEY); } catch (err) { /* ignore */ }
+    orderGroups(list, JSON.parse(list.dataset.default));
+  }
+});
+applyNavOrder();
+const COLLAPSE_KEY = 'dash-nav-collapsed';
+function collapsedGroups() {
+  try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]'); } catch (e) { return []; }
+}
+function toggleCollapsed(sec) {
+  const key = sec.dataset.nav;
+  const list = collapsedGroups().filter(k => k !== key);
+  const nowCollapsed = !sec.classList.contains('collapsed');
+  if (nowCollapsed) list.push(key);
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked: keep it for this visit */ }
+  sec.classList.toggle('collapsed', nowCollapsed);
+}
+function applyCollapsed() {
+  const saved = collapsedGroups();
+  document.querySelectorAll('.nav-sec').forEach(sec => sec.classList.toggle('collapsed', saved.includes(sec.dataset.nav)));
+}
+applyCollapsed();
 """
+
+
+def _nav_group(key: str, label: str, links: str) -> str:
+    """One sidebar group: its heading, Up/Down buttons (shown in reorder mode), then its links."""
+    return (f"<div class='nav-sec' data-nav='{html.escape(key, quote=True)}'><h4>{label}</h4>"
+            "<div class='nav-tools'><button class='btn ghost' type='button' data-nav-move='-1'>Up</button>"
+            "<button class='btn ghost' type='button' data-nav-move='1'>Down</button></div>"
+            f"{links}</div>")
 
 
 def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
@@ -394,24 +555,32 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
         ("COOLDOWNS", [("Cooldowns", "/overview#cooldowns")]),
         ("STORE", [("Store", "/store"), ("Pets", "/pets")]),
     ]
-    parts = []
+    # (key, heading, links). Keys are stable names so a saved sidebar order still matches after a redeploy.
+    groups: list[tuple[str, str, str]] = []
     for section, items in core:
-        parts.append(f"<h4>{section}</h4>")
-        parts += [f"<a href='{href}' data-search>{label}</a>" for label, href in items]
-    parts.append("<h4>COMMANDS</h4><a href='/commands' data-search>All commands</a>")
+        links = "".join(f"<a href='{href}' data-search>{label}</a>" for label, href in items)
+        groups.append((f"core:{section}", section, links))
+    groups.append(("core:COMMANDS", "COMMANDS", "<a href='/commands' data-search>All commands</a>"))
     for section, cmds in help_sections(bot).items():
-        parts.append(f"<h4>{html.escape(section.upper())}</h4>")
-        for name, _cmd in sorted(cmds, key=lambda c: c[0]):
-            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
-    parts.append("<h4>ADMIN</h4><a href='/admin' data-search>All admin commands</a>")
+        links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
+                        for name, _cmd in sorted(cmds, key=lambda c: c[0]))
+        groups.append((f"help:{section}", html.escape(section.upper()), links))
+    groups.append(("core:ADMIN", "ADMIN", "<a href='/admin' data-search>All admin commands</a>"))
     for section, cmds in admin_sections(bot).items():
-        parts.append(f"<h4>{html.escape(section.upper())}</h4>")
-        for name, _cmd in cmds:
-            parts.append(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>")
-    parts.append("<h4>ACCOUNT</h4><a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>")
+        links = "".join(f"<a class='cmd' href='/command/{quote(name)}' data-search>{html.escape(name)}</a>"
+                        for name, _cmd in cmds)
+        groups.append((f"admin:{section}", html.escape(section.upper()), links))
+    groups.append(("core:ACCOUNT", "ACCOUNT",
+                   "<a href='/appearance' data-search>Appearance</a><a href='/logout' data-search>Log out</a>"))
+
+    nav = "".join(_nav_group(key, label, links) for key, label, links in groups)
+    default_order = html.escape(json.dumps([key for key, _label, _links in groups]), quote=True)
+    bar = ("<div class='nav-bar'><button class='btn ghost' id='nav-edit' type='button'>Reorder sidebar</button>"
+           "<button class='btn ghost nav-tools' id='nav-reset' type='button'>Reset order</button></div>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
-                f"<aside class='side'><div class='brand'>Currency bot</div>{''.join(parts)}</aside>"
+                f"<aside class='side'><div class='brand'>Currency bot</div>{bar}"
+                f"<div class='nav-list' data-default='{default_order}'>{nav}</div></aside>"
                 f"<main class='main'><input id='q' class='search' type='search' placeholder='Search commands, settings, members...'>"
                 f"{body}</main><script src='/static/app.js'></script></body></html>")
     return web.Response(text=html_doc, content_type="text/html")
@@ -444,7 +613,7 @@ async def commands_page(request: web.Request) -> web.Response:
 
 
 async def overview(request: web.Request) -> web.Response:
-    """Read-only server overview, styled like the reference dashboard."""
+    """Read-only server overview. Its sections can be reordered in the browser (see the layout script in APP_JS)."""
     session = _admin_session(request)
     if session is None:
         raise web.HTTPFound("/login" if _current_session(request) is None else "/")
@@ -482,40 +651,63 @@ async def overview(request: web.Request) -> web.Response:
                        for label, value, dim in items)
 
     richest = name_of(stats["richest_id"]) if stats["richest_id"] else "nobody"
+    sections = {
+        "stats": (
+            "<div class='stats'>"
+            f"<div class='stat searchable'><small>Accounts</small><div>{stats['accounts']:,}</div></div>"
+            f"<div class='stat searchable'><small>Cash in circulation</small><div>{symbol} {stats['cash']:,}</div></div>"
+            f"<div class='stat searchable'><small>Bank total</small><div>{symbol} {stats['bank']:,}</div></div>"
+            f"<div class='stat searchable'><small>Richest member</small><div>{richest}</div></div>"
+            "</div>"
+        ),
+        "summary": (
+            "<div class='grid'>"
+            "<div class='card searchable'><h3>Economy &amp; Store</h3><p>Currency and payout settings.</p>"
+            + tags([("Currency", symbol or "none", False), ("Base rate", str(cfg.get("base_rate", "-")), False),
+                    ("Prefix", html.escape(str(cfg.get("prefix", ","))), False),
+                    ("Max bet", str(cfg.get("max_bet", "none")), False)]) + "</div>"
+            "<div class='card searchable'><h3>Income &amp; Rewards</h3><p>Role income and chat earnings.</p>"
+            + tags([("Roles paying income", str(len(income)), False),
+                    ("Chat income", str(cfg.get("chat_amount", "off")), False)]) + "</div>"
+            "<div class='card searchable'><h3>Roles &amp; Boosts</h3><p>House edges and pet boosts by role.</p>"
+            + tags([("House edge set", str(len(edges)), False), ("Pet boosts set", str(len(boosts)), False)]) + "</div>"
+            "<div class='card searchable'><h3>Cooldowns</h3><p>Commands with a custom cooldown.</p>"
+            + tags([("Custom cooldowns", str(len(overrides)), False)]) + "</div>"
+            "</div>"
+        ),
+        "settings": (
+            "<section class='panel searchable' id='settings'><h2>Settings</h2>"
+            f"<p>Currency {symbol or 'none'} · Base rate {cfg.get('base_rate', '-')} (scales payouts and prices) · Prefix {html.escape(str(cfg.get('prefix', ',')))} "
+            f"· Max bet {cfg.get('max_bet', 'none')} · Chat income {cfg.get('chat_amount', 'off')}</p></section>"
+        ),
+        "economy": (
+            "<section class='panel searchable' id='economy'><h2>Economy</h2><p class='empty'>Totals are shown at the top of this page.</p></section>"
+        ),
+        "top": (
+            "<section class='panel searchable' id='top'><h2>Top members by net worth</h2>"
+            + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
+        ),
+        "income": (
+            "<section class='panel searchable' id='income'><h2>Role income</h2>"
+            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
+        ),
+        "roles": (
+            "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
+            + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
+        ),
+        "cooldowns": (
+            "<section class='panel searchable' id='cooldowns'><h2>Cooldown overrides</h2>"
+            + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
+        ),
+    }
+    default_order = ",".join(sections)
+    blocks = "".join(f"<div class='dash-sec' data-sec='{key}'>{content}</div>" for key, content in sections.items())
     body = (
         f"<div class='head'><h1>{html.escape(guild.name)}</h1>"
         "<p>Read-only overview. Changes are made with bot commands for now.</p></div>"
-        "<div class='stats'>"
-        f"<div class='stat searchable'><small>Accounts</small><div>{stats['accounts']:,}</div></div>"
-        f"<div class='stat searchable'><small>Cash in circulation</small><div>{symbol} {stats['cash']:,}</div></div>"
-        f"<div class='stat searchable'><small>Bank total</small><div>{symbol} {stats['bank']:,}</div></div>"
-        f"<div class='stat searchable'><small>Richest member</small><div>{richest}</div></div>"
-        "</div>"
-        "<div class='grid'>"
-        "<div class='card searchable'><h3>Economy &amp; Store</h3><p>Currency and payout settings.</p>"
-        + tags([("Currency", symbol or "none", False), ("Base rate", str(cfg.get("base_rate", "-")), False),
-                ("Prefix", html.escape(str(cfg.get("prefix", ","))), False),
-                ("Max bet", str(cfg.get("max_bet", "none")), False)]) + "</div>"
-        "<div class='card searchable'><h3>Income &amp; Rewards</h3><p>Role income and chat earnings.</p>"
-        + tags([("Roles paying income", str(len(income)), False),
-                ("Chat income", str(cfg.get("chat_amount", "off")), False)]) + "</div>"
-        "<div class='card searchable'><h3>Roles &amp; Boosts</h3><p>House edges and pet boosts by role.</p>"
-        + tags([("House edge set", str(len(edges)), False), ("Pet boosts set", str(len(boosts)), False)]) + "</div>"
-        "<div class='card searchable'><h3>Cooldowns</h3><p>Commands with a custom cooldown.</p>"
-        + tags([("Custom cooldowns", str(len(overrides)), False)]) + "</div>"
-        "</div>"
-        "<section class='panel searchable' id='settings'><h2>Settings</h2>"
-        f"<p>Currency {symbol or 'none'} · Base rate {cfg.get('base_rate', '-')} (scales payouts and prices) · Prefix {html.escape(str(cfg.get('prefix', ',')))} "
-        f"· Max bet {cfg.get('max_bet', 'none')} · Chat income {cfg.get('chat_amount', 'off')}</p></section>"
-        "<section class='panel searchable' id='economy'><h2>Economy</h2><p class='empty'>Totals are shown at the top of this page.</p></section>"
-        "<section class='panel searchable' id='top'><h2>Top members by net worth</h2>"
-        + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
-        "<section class='panel searchable' id='income'><h2>Role income</h2>"
-        + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
-        "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
-        + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
-        "<section class='panel searchable' id='cooldowns'><h2>Cooldown overrides</h2>"
-        + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
+        "<div class='row'><button class='btn ghost' id='layout-reset' type='button'>Reset layout</button>"
+        "<span class='hint' style='margin:0'>Use Up and Down on a section to move it. Saved in this browser.</span></div>"
+        f"<div id='dash-sections' data-default='{default_order}'>{blocks}</div>"
     )
     return _shell("Server overview", body, bot)
 
@@ -541,18 +733,46 @@ async def admin_page(request: web.Request) -> web.Response:
     return _shell("Admin commands", body, bot)
 
 
+# Every colour the dashboard uses, in the order the Appearance page lists them.
+COLOUR_FIELDS = [
+    ("bg", "Page background"),
+    ("card", "Boxes"),
+    ("side", "Sidebar"),
+    ("code", "Code boxes"),
+    ("line", "Borders"),
+    ("text", "Main text"),
+    ("muted", "Secondary text"),
+    ("accent", "Headings and accents"),
+    ("on_accent", "Text on buttons and tags"),
+    ("highlight", "Highlights and hover"),
+    ("dark", "Dividers and dim tags"),
+    ("ghost", "Outline button and prefix text"),
+    ("copy", "Copy button"),
+    ("slash", "Slash badge"),
+    ("slash_line", "Slash badge border"),
+    ("rule", "Table lines"),
+]
+
+
 async def appearance_page(request: web.Request) -> web.Response:
     session = _admin_session(request)
     if session is None:
         raise web.HTTPFound("/login" if _current_session(request) is None else "/")
     bot = request.app["bot"]
+    rows = "".join(
+        "<div class='row' style='margin:8px 0'>"
+        f"<label class='field'><input type='color' data-colour='{key}' "
+        "style='width:72px;height:42px;padding:4px;cursor:pointer'>"
+        f"<span>{html.escape(label)}</span></label>"
+        f"<button class='btn ghost' type='button' data-colour-reset='{key}'>Reset</button></div>"
+        for key, label in COLOUR_FIELDS
+    )
     body = (
-        "<div class='head'><h1>Appearance</h1><p>Choose the dashboard background. Your choice is saved in this browser.</p></div>"
-        "<section class='panel'><h2>Background</h2>"
-        "<div class='row'><label class='field'><input id='bg-pick' type='color' value='#9e88d8' "
-        "style='width:72px;height:42px;padding:4px;cursor:pointer'><span>colour</span></label>"
-        "<button class='btn ghost' id='bg-reset' type='button'>Reset to default</button></div>"
-        "<p class='hint'>Boxes and the sidebar are shaded a little darker than the background, and the text colour adjusts to stay readable.</p>"
+        "<div class='head'><h1>Appearance</h1><p>Pick any colour on the dashboard. Your choices are saved in this browser.</p></div>"
+        "<section class='panel'><h2>Colours</h2>" + rows +
+        "<div class='row' style='margin-top:12px'><button class='btn' id='colour-reset-all' type='button'>Reset all colours</button></div>"
+        "<p class='hint'>Boxes, sidebar, code boxes, borders and text follow the page background unless you pick them yourself. "
+        "Reset returns a colour to its default.</p>"
         "</section>"
     )
     return _shell("Appearance", body, bot)
@@ -801,7 +1021,7 @@ async def store_page(request: web.Request) -> web.Response:
         + ("".join(role_rows) or "<p class='empty'>No roles in the shop.</p>") +
         f"<form method='post' action='/store/role/add' class='row' style='margin-top:12px'>"
         f"<input type='hidden' name='csrf' value='{token}'>"
-        f"<label class='field'><select name='role' style='width:220px;background:#8c77c6;color:#ffffff;border:1px solid #7560b0;border-radius:6px 0 0 6px;padding:10px'>{options}</select><span>role</span></label>"
+        f"<label class='field'><select name='role' class='pick' style='width:220px'>{options}</select><span>role</span></label>"
         f"{_money_field('price', None, 'price')}<button class='btn' type='submit'>Add role</button></form></section>")
 
     body = (
@@ -905,7 +1125,7 @@ async def pets_page(request: web.Request) -> web.Response:
         "<div class='row'>"
         "<label class='field'><input name='name' type='text' maxlength='32' placeholder='name' style='width:200px'><span>name</span></label>"
         "<label class='field'><input name='emoji' type='text' maxlength='40' placeholder='🐉' style='width:90px'><span>emoji</span></label>"
-        f"<label class='field'><select name='rarity' style='background:#8c77c6;color:#ffffff;border:1px solid #7560b0;border-radius:6px 0 0 6px;padding:10px'>{rarity_options}</select><span>rarity</span></label>"
+        f"<label class='field'><select name='rarity' class='pick'>{rarity_options}</select><span>rarity</span></label>"
         "</div><button class='btn' type='submit'>Create pet</button></form></section>")
 
     body = (
