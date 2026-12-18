@@ -1,9 +1,13 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 100
+BUILD = 136
 
 CHANGELOG = {
+    136: [
+        "Updates are checked every two minutes while the bot runs, so a new build posts into the updates channel as soon as it's live, without a restart.",
+        "`all` posts a wild pet it runs into (while exploring) as its own message, so you can fight it straight away.",
+    ],
     100: [
         "`history [member]` shows your last 25 game rounds, five per page, with what you bet, what you got back and when. Use the Newer and Older buttons to page through. Only you can page your own history.",
         "History covers games from this build onwards. Each round counts the bet and every payout, including buttons pressed later.",

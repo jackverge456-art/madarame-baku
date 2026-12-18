@@ -188,13 +188,24 @@ class CurrencyBot(commands.Bot):
 
     async def on_ready(self):
         logging.info("Logged in as %s", self.user)
-        if not getattr(self, "_updates_posted", False):    # on_ready can run again after a reconnect
-            self._updates_posted = True
-            await self.post_updates()
+        if not getattr(self, "_updates_watch", False):     # on_ready can run again after a reconnect
+            self._updates_watch = True
+            asyncio.create_task(self._update_watch())
         self.audit_permissions()
         if not getattr(self, "_ban_watch", False):
             self._ban_watch = True
             asyncio.create_task(banmatch.watch(self))
+
+    async def _update_watch(self):
+        """Post new builds as soon as the bot is running them, then keep checking, so a finished build goes out
+        without a manual step or waiting for the next restart."""
+        await self.wait_until_ready()
+        while not self.is_closed():
+            try:
+                await self.post_updates()
+            except Exception:
+                logging.exception("Posting updates failed")
+            await asyncio.sleep(120)
 
     async def post_updates(self):
         """Post every build newer than the one each server last saw into its updates channel."""

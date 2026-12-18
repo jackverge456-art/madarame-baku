@@ -388,8 +388,12 @@ class Economy(commands.Cog):
             view = kwargs.get("view")
             if isinstance(view, RemindCard):          # a cooldown message: keep the time left, not the text
                 cooling["left"] = view.seconds
-            else:
-                said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
+                return _Sent()
+            if view is not None:
+                # an interactive message (a wild pet to fight): post it on its own so its buttons work
+                keep = {k: kwargs[k] for k in ("embed", "embeds", "view", "allowed_mentions") if k in kwargs}
+                return await ctx.channel.send(content, **keep)
+            said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
             return _Sent()
 
         fake = copy.copy(ctx)                    # same author, guild and channel; replies are captured instead of sent
