@@ -1,7 +1,6 @@
 """Bet history: the last 25 game rounds for a member, five per page. The round data is recorded by the ledger
 (see ledger.py): one round is one game command with its buttons, so a bet and its payouts are counted together.
 """
-import datetime
 import math
 
 import discord
@@ -32,32 +31,35 @@ class HistoryView(discord.ui.View):
             return False
         return True
 
-    async def build(self) -> discord.Embed:
+    async def build(self) -> list[discord.Embed]:
+        """One embed per game: a green bar for a win, red for a loss or a quit. Embeds show server emoji, which
+        code blocks can't."""
         rows = await self.bot.db.game_history_page(self.guild.id, self.member.id, self.page, PER_PAGE)
-        # a diff block colours each line: "+" lines are green (a win), "-" lines are red (a loss or a quit)
-        lines = []
+        embeds = []
         for game, bet, net, at in rows:
             title = GAMES.get(game, {}).get("title", game)
-            mark = "+" if net > 0 else "-" if net < 0 else " "
-            when = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%d %b %Y %H:%M UTC")
-            lines.append(f"{mark} {title} · bet {fmt(bet, self.guild.id)} · "
-                         f"{'+' if net > 0 else ''}{fmt(net, self.guild.id)} · {when}")
-        body = "\n".join(lines) or "No games yet."
-        return discord.Embed(title=f"🎲 Game history · {self.member.display_name}",
-                             description=f"```diff\n{body}\n```",
-                             colour=discord.Color.blurple()).set_footer(text=f"Page {self.page} of {self.pages}")
+            colour = discord.Colour.green() if net > 0 else discord.Colour.red() if net < 0 else discord.Colour.greyple()
+            sign = "+" if net > 0 else ""
+            embeds.append(discord.Embed(description=f"**{title}**\nBet {fmt(bet, self.guild.id)} · "
+                                                    f"{sign}{fmt(net, self.guild.id)} · <t:{int(at)}:R>",
+                                        colour=colour))
+        if not embeds:
+            embeds.append(discord.Embed(description="No games yet.", colour=discord.Colour.blurple()))
+        embeds[0].title = f"🎲 Game history · {self.member.display_name}"
+        embeds[-1].set_footer(text=f"Page {self.page} of {self.pages}")
+        return embeds
 
     @discord.ui.button(label="◀ Newer", style=discord.ButtonStyle.secondary)
     async def newer(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page -= 1
         self._sync()
-        await interaction.response.edit_message(embed=await self.build(), view=self)
+        await interaction.response.edit_message(embeds=await self.build(), view=self)
 
     @discord.ui.button(label="Older ▶", style=discord.ButtonStyle.secondary)
     async def older(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page += 1
         self._sync()
-        await interaction.response.edit_message(embed=await self.build(), view=self)
+        await interaction.response.edit_message(embeds=await self.build(), view=self)
 
 
 class GameHistory(commands.Cog):
@@ -75,7 +77,7 @@ class GameHistory(commands.Cog):
                                   allowed_mentions=discord.AllowedMentions.none())
         pages = min(MAX_PAGES, math.ceil(total / PER_PAGE))
         view = HistoryView(self.bot, ctx.guild, member, ctx.author, pages)
-        await ctx.send(embed=await view.build(), view=view, allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(embeds=await view.build(), view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot):
