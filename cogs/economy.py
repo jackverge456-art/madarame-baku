@@ -455,7 +455,9 @@ class Economy(commands.Cog):
                 line = f"-{fmt(-gain, g)}"
             else:
                 line = "No cash change"
-            fields.append((name, f"{r['text'][:800]}\n**{line}**"[:1024], False))
+            # the command's own text already states the amount, so the gain line is only a fallback for empty text
+            value = r['text'][:1024] if r['text'] else f"**{line}**"
+            fields.append((name, value, False))
         skipped = [(name, r["text"]) for name, r in results if r["status"] in ("blocked", "error")]
         if skipped:                              # never let a failed command vanish from the message
             fields.append(("⛔ Didn't run", "\n".join(f"• **{name}**: {text}" for name, text in skipped)[:1024], False))

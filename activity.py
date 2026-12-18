@@ -15,9 +15,11 @@ import discord
 import ledger
 
 
-KINDS = ("transactions", "staff", "other")
-COLOURS = {"transactions": discord.Color.green(), "staff": discord.Color.orange(), "other": discord.Color.blurple()}
-TITLES = {"transactions": "💱 Transactions", "staff": "🛠️ Staff command", "other": "🎲 Activity"}
+KINDS = ("transactions", "staff", "other", "invites")
+COLOURS = {"transactions": discord.Color.green(), "staff": discord.Color.orange(), "other": discord.Color.blurple(),
+           "invites": discord.Color.teal()}
+TITLES = {"transactions": "💱 Transactions", "staff": "🛠️ Staff command", "other": "🎲 Activity",
+          "invites": "🔗 Invite joined"}
 
 _bot = None
 _current: ContextVar = ContextVar("activity_current", default=None)
@@ -93,6 +95,11 @@ def other(guild_id: int, text: str):
         run.other.append(text)
     else:
         _send_soon(guild_id, "other", text)
+
+
+def invite(guild_id: int, text: str):
+    """A member joined through an invite link: who joined, who invited them, and any reward paid."""
+    _send_soon(guild_id, "invites", text)
 
 
 def staff(guild_id: int, text: str):

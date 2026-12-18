@@ -142,8 +142,12 @@ class Shop(commands.Cog):
 
     async def entries(self, guild: discord.Guild) -> list[dict]:
 
-        out = [{"key": f"item:{i}", "emoji": v[1], "name": v[0], "desc": v[5], "price": self.price_of(guild.id, i),
-                "cat": SHOP_CATEGORY.get(v[2], "other")} for i, v in SHOP_ITEMS.items() if i not in EXOTIC_ITEMS]
+        from db import featured_items
+        featured = featured_items(guild.id)
+        out = [{"key": f"item:{i}", "emoji": v[1], "name": v[0],
+                "desc": v[5] + (" ⭐ Featured this week: 25% off." if i in featured else ""),
+                "price": self.price_of(guild.id, i), "cat": SHOP_CATEGORY.get(v[2], "other")}
+               for i, v in SHOP_ITEMS.items() if i not in EXOTIC_ITEMS]
         for role_id, price in await self.bot.db.shop_items(guild.id):
             role = guild.get_role(role_id)
             if role:

@@ -26,6 +26,7 @@ COG_SECTION = {
     "Trading": "Trading", "ExclusiveMarket": "Trading", "Wishlist": "Trading",
     "Shop": "Other", "Repair": "Other", "Info": "Other", "Help": "Other", "LogChannels": "Other", "ChannelLock": "Other",
     "Aliases": "Other", "Autosave": "Other", "Cooldown": "Other", "Prefix": "Other", "Admin": "Other",
+    "Invites": "Other", "Insights": "Other", "Bounties": "Other",
 }
 STAFF_PERMS = ("Administrator",)
 # Referee help groups each staff command under its command group (by its first word)
@@ -38,7 +39,7 @@ REFEREE_SECTION = {
     "exclusive": "Market", "stall": "Market",
     "prefix": "Server", "alias": "Server", "cooldown": "Server", "cooldowns": "Server", "log": "Server",
     "clean": "Server", "autosave": "Server", "permit": "Server", "reset": "Server",
-    "forcequit": "Moderation", "lock": "Server", "unlock": "Server", "block": "Server", "unblock": "Server", "blocked": "Server",
+    "forcequit": "Moderation", "invitereward": "Server", "invitelog": "Server", "announce": "Server", "undo": "Economy", "bountyboard": "Server", "servergoal": "Server", "event": "Server", "lock": "Server", "unlock": "Server", "block": "Server", "unblock": "Server", "blocked": "Server",
 }
 
 

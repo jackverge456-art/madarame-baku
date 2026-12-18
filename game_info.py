@@ -294,6 +294,62 @@ GAMES = {
 }
 
 GAMES.update({
+    "inviteboard": dict(
+        title="📨 Invite leaderboard", usage="inviteboard",
+        about="The members who have brought in the most people, most first.",
+        payouts="Invites pay the reward set by admins for each new member who joins through your link. Rejoins don't pay again."),
+    "invitereward": dict(
+        title="🎁 Invite reward", usage="invitereward [amount]",
+        about="Admins only. Sets how many coins the inviter gets for each new member. With no amount, shows the current reward. 0 turns it off.",
+        payouts="Paid to the inviter when the member joins."),
+    "invitelog": dict(
+        title="📜 Invite log", usage="invitelog [count]",
+        about="Admins only. The latest members who joined through an invite, and who invited them. Up to 25 entries."),
+    "undo": dict(
+        title="↩️ Undo", usage="undo",
+        about="Admins only. Reverses your most recent add money, remove money or remove. Only your own changes, one at a time."),
+    "announce": dict(
+        title="📣 Announcements", usage="announce add <#channel> <minutes> <message>  ·  announce list  ·  announce remove <id>",
+        about="Admins only. Post a message in a channel on a timer, every 5 minutes to a week. Up to 10 per server."),
+})
+
+GAMES.update({
+    "bounties": dict(
+        title="📋 Bounties", usage="bounties",
+        about="Today's three bounties and your progress. Finish one for its reward, all three for a bonus. The same bounties for everyone, reset at midnight UTC."),
+    "bountyboard": dict(
+        title="📋 Bounty board", usage="bountyboard [#channel] [disable]",
+        about="Admins only. Posts the daily bounty board in a channel, and shows each bounty as it's finished."),
+})
+
+GAMES.update({
+    "gift": dict(
+        title="🎁 Gift", usage="gift <member> <amount> [message]",
+        about="Wrap coins for another member with a short note. The coins leave your cash now; they open it with opengift."),
+    "gifts": dict(title="🎁 Gifts", usage="gifts", about="See the gifts waiting for you."),
+    "opengift": dict(title="🎁 Open gift", usage="opengift [id]",
+                     about="Open one gift by its number, or all of them if you leave the number out."),
+    "halloffame": dict(title="🏆 Hall of fame", usage="halloffame",
+                       about="The top members of each of the last six months. Recorded at the start of each month."),
+    "servergoals": dict(title="🎯 Server goal", usage="servergoals",
+                        about="How close the server is to this week's goal of income commands. Reaching it pays everyone who played that week."),
+    "servergoal": dict(title="🎯 Server goal (admin)", usage="servergoal [target]",
+                       about="Admins only. Sets the weekly goal of income commands used across the server. 0 turns it off."),
+})
+
+GAMES.update({
+    "event": dict(
+        title="🎉 Event (admin)", usage="event [doublepay <hours> | stop]",
+        about="Admins only. Runs a mini-event for a few hours. doublepay makes work and daily pay twice. `event` on its own shows what's running."),
+})
+
+GAMES.update({
+    "history": dict(
+        title="🎲 Game history", usage="history [member]",
+        about="Your last 25 games, five per page: what you bet, what you got back, and when. Use the buttons to page through."),
+})
+
+GAMES.update({
     "diceduel": dict(
         title="🎲 Dice duel", usage="diceduel <member> <bet>",
         about="Challenge a member. Once they accept, you both roll 2d6 and the higher total wins the pot. A tie returns both bets."),
@@ -455,7 +511,7 @@ CATEGORIES = {
     "Shop": ["shop", "buy", "item info", "repair"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
-    "Other": ["roll", "chart"],
+    "Other": ["roll", "chart", "inviteboard", "bounties", "gift", "gifts", "opengift", "halloffame", "servergoals", "history"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],

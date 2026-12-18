@@ -1,0 +1,162 @@
+"""The bounty board: three quests each day, picked the same way for everyone on a server. Finish one for a reward,
+finish all three for a bonus. The board is posted in the channel an admin picks, once each day (midnight UTC).
+"""
+import datetime
+import logging
+import random
+
+import discord
+from discord import app_commands
+from discord.ext import commands, tasks
+
+from cogs.help import INCOME_COMMANDS
+from config import fmt
+from game_info import CATEGORIES
+
+GAME_COMMANDS = {name for section in ("Casino", "Cards", "Dice", "Risk", "Against others") for name in CATEGORIES[section]}
+
+# id, label, how many times, which commands count
+POOL = [
+    ("income", "Use 5 income commands", 5, set(INCOME_COMMANDS)),
+    ("games", "Play 3 games", 3, GAME_COMMANDS),
+    ("work", "Use work 3 times", 3, {"work"}),
+    ("crime", "Use crime twice", 2, {"crime"}),
+    ("daily", "Claim your daily", 1, {"daily"}),
+]
+REWARD_MULTIPLE = 2     # each bounty pays base rate x this
+BONUS_MULTIPLE = 5      # finishing all three pays base rate x this, once a day
+
+
+def today() -> int:
+    return datetime.datetime.now(datetime.timezone.utc).toordinal()
+
+
+def todays_quests(guild_id: int, day: int) -> list[tuple[str, str, int, set]]:
+    """The same three for everyone on the server on a given day."""
+    return random.Random(f"{guild_id}-{day}").sample(POOL, 3)
+
+
+class Bounties(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.post_boards.start()
+
+    def cog_unload(self):
+        self.post_boards.cancel()
+
+    def _base(self, guild_id: int) -> int:
+        return self.bot.db.settings(guild_id)["base_rate"]
+
+    def _board_embed(self, guild_id: int, day: int) -> discord.Embed:
+        base = self._base(guild_id)
+        e = discord.Embed(title="📋 Bounty board",
+                          description="Three bounties for today. Finish one to get paid, finish all three for a bonus.\n"
+                                      "Use `bounties` to see your progress. The board resets at midnight UTC.",
+                          colour=discord.Color.dark_gold())
+        for i, (_qid, label, _target, _cmds) in enumerate(todays_quests(guild_id, day), 1):
+            e.add_field(name=f"{i}. {label}", value=f"Reward {fmt(base * REWARD_MULTIPLE, guild_id)}", inline=False)
+        e.add_field(name="All three", value=f"Bonus {fmt(base * BONUS_MULTIPLE, guild_id)}", inline=False)
+        return e
+
+    async def post_board(self, guild_id: int, channel_id: int, day: int):
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            return
+        try:
+            await channel.send(embed=self._board_embed(guild_id, day), allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            logging.warning("Bounty board: couldn't post in %s", channel_id)
+
+    @tasks.loop(minutes=5)
+    async def post_boards(self):
+        day = today()
+        for guild in self.bot.guilds:
+            channel_id = self.bot.db.log_channel(guild.id, "bounties")
+            if not channel_id:
+                continue
+            if await self.bot.db.bounty_last_day(guild.id) != day:
+                await self.bot.db.bounty_last_day_set(guild.id, day)
+                await self.post_board(guild.id, channel_id, day)
+
+    @post_boards.before_loop
+    async def _wait_ready(self):
+        await self.bot.wait_until_ready()
+
+    # ---- progress
+
+    @commands.Cog.listener()
+    async def on_command_completion(self, ctx: commands.Context):
+        if ctx.guild is None or ctx.command is None:
+            return
+        g, u, day, db = ctx.guild.id, ctx.author.id, today(), self.bot.db
+        name = ctx.command.qualified_name
+        base = self._base(g)
+        quests = todays_quests(g, day)
+        for qid, label, target, commands_for in quests:
+            if name not in commands_for and name.split()[0] not in commands_for:
+                continue
+            if await db.quest_bump(g, u, day, qid, target):
+                await db.add(g, u, base * REWARD_MULTIPLE)
+                await self._announce(g, f"🎯 <@{u}> finished **{label}** and earned {fmt(base * REWARD_MULTIPLE, g)}.")
+                progress = await db.quest_progress_for(g, u, day)
+                if all(progress.get(q[0], (0, False))[1] for q in quests) and await db.bounty_bonus_claim(g, u, day):
+                    await db.add(g, u, base * BONUS_MULTIPLE)
+                    await self._announce(g, f"🏆 <@{u}> finished all three bounties and earned a bonus of "
+                                            f"{fmt(base * BONUS_MULTIPLE, g)}!")
+
+    async def _announce(self, guild_id: int, text: str):
+        channel_id = self.bot.db.log_channel(guild_id, "bounties")
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is not None:
+            try:
+                await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
+
+    # ---- commands
+
+    @commands.hybrid_command(name="bounties", description="See today's bounties and your progress")
+    @commands.guild_only()
+    async def bounties(self, ctx: commands.Context):
+        g, u, day = ctx.guild.id, ctx.author.id, today()
+        progress = await self.bot.db.quest_progress_for(g, u, day)
+        lines = []
+        for qid, label, target, _cmds in todays_quests(g, day):
+            count, done = progress.get(qid, (0, False))
+            mark = "✅" if done else "▫️"
+            lines.append(f"{mark} {label} · {min(count, target)}/{target}")
+        if await self.bot.db.bounty_bonus_done(g, u, day):
+            bonus = "🏆 Bonus paid today."
+        elif all(progress.get(q[0], (0, False))[1] for q in todays_quests(g, day)):
+            bonus = "🏆 All three done. The bonus is on its way."
+        else:
+            bonus = "Finish all three for a bonus."
+        await ctx.send(embed=discord.Embed(title="📋 Your bounties", description="\n".join(lines) + f"\n\n{bonus}",
+                                           colour=discord.Color.dark_gold()))
+
+    @commands.hybrid_command(name="bountyboard", description="Admin: post the daily bounty board in a channel")
+    @commands.guild_only()
+    @app_commands.describe(channel="Channel for the board", disable="Stop posting the board")
+    async def bountyboard(self, ctx: commands.Context, channel: discord.TextChannel | None = None, disable: bool = False):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.")
+        g, db = ctx.guild.id, self.bot.db
+        if disable:
+            await db.log_channel_set(g, "bounties", None)
+            return await ctx.send("Bounty board turned off.")
+        if channel is None:
+            cid = db.log_channel(g, "bounties")
+            return await ctx.send(f"Bounty board: <#{cid}>" if cid else "No bounty board channel is set.")
+        perms = channel.permissions_for(ctx.guild.me)
+        if not (perms.view_channel and perms.send_messages and perms.embed_links):
+            return await ctx.send(f"❌ I need View Channel, Send Messages and Embed Links in {channel.mention}.")
+        await db.log_channel_set(g, "bounties", channel.id)
+        day = today()
+        await db.bounty_last_day_set(g, day)
+        await self.post_board(g, channel.id, day)
+        await ctx.send(f"✅ The bounty board posts in {channel.mention} every day.")
+        await self.bot.audit(g, f"📋 {ctx.author.mention} set the bounty board to {channel.mention}.")
+
+
+async def setup(bot):
+    await bot.add_cog(Bounties(bot))

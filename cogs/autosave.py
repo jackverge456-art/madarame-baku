@@ -14,6 +14,20 @@ from db import DATA_TABLES, SNAPSHOT_TABLES, data_dir
 
 SAVE_EVERY_HOURS = 1
 SAVE_VERSION = 2   # 1 = settings only (still readable), 2 = settings plus all player data
+# Saves are encrypted when BACKUP_KEY is set (a Fernet key: python -c "from cryptography.fernet import Fernet;
+# print(Fernet.generate_key().decode())"). Keep that key safe: without it the saves can't be read.
+ENCRYPTED_MARK = b"ENC1:"
+
+
+def _cipher():
+    key = (os.getenv("BACKUP_KEY") or "").strip()
+    if not key:
+        return None
+    try:
+        from cryptography.fernet import Fernet
+    except ImportError as exc:
+        raise RuntimeError("BACKUP_KEY is set but the cryptography package isn't installed") from exc
+    return Fernet(key.encode())
 
 
 def main_guild_id() -> int | None:
@@ -75,11 +89,18 @@ class Autosave(commands.Cog):
         """The newest readable save for a server. Falls back to the previous save (.bak) if the newest is damaged."""
         for path in (self.path_for(guild_id), self.path_for(guild_id) + ".bak"):
             try:
-                with open(path, encoding="utf-8") as f:
-                    return json.load(f)
+                with open(path, "rb") as f:
+                    raw = f.read()
+                if raw.startswith(ENCRYPTED_MARK):
+                    cipher = _cipher()
+                    if cipher is None:
+                        logging.error("Autosave: %s is encrypted but BACKUP_KEY isn't set", path)
+                        continue
+                    raw = cipher.decrypt(raw[len(ENCRYPTED_MARK):])
+                return json.loads(raw.decode("utf-8"))
             except FileNotFoundError:
                 continue
-            except (OSError, ValueError):
+            except Exception:
                 logging.exception("Autosave couldn't read %s", path)
         return None
 
@@ -87,10 +108,14 @@ class Autosave(commands.Cog):
         os.makedirs(self.folder, exist_ok=True)
         path = self.path_for(guild_id)
         data = {"version": SAVE_VERSION, "guild_id": guild_id, "saved_at": now.isoformat(), "tables": tables}
+        cipher = _cipher()
+        body = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")   # compact: player data can be large
+        if cipher is not None:
+            body = ENCRYPTED_MARK + cipher.encrypt(body)
         temp = path + ".tmp"
         try:
-            with open(temp, "w", encoding="utf-8") as f:
-                json.dump(data, f, sort_keys=True, separators=(",", ":"))   # compact: player data can be large
+            with open(temp, "wb") as f:
+                f.write(body)
                 f.flush()
                 os.fsync(f.fileno())
         except Exception:
@@ -98,7 +123,13 @@ class Autosave(commands.Cog):
                 os.remove(temp)     # never leave a half-written file behind
             raise
         if os.path.exists(path):
-            os.replace(path, path + ".bak")   # keep the save before this one too
+            # keep the save before this one too, encrypted the same way (so an older plain copy doesn't linger)
+            with open(path, "rb") as f:
+                previous = f.read()
+            if cipher is not None and not previous.startswith(ENCRYPTED_MARK):
+                previous = ENCRYPTED_MARK + cipher.encrypt(previous)
+            with open(path + ".bak", "wb") as f:
+                f.write(previous)
         os.replace(temp, path)
 
     async def restore_missing(self) -> int:

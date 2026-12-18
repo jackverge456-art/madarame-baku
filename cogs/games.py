@@ -210,6 +210,7 @@ class HigherLowerView(OwnedView):
         self.pot = bet
         self.streak = 0
         self.card = random.randint(1, 13)
+        self._lock = asyncio.Lock()     # one click at a time: a double click can't act on a card that already changed
         self.refresh()
 
     def refresh(self):
@@ -228,6 +229,14 @@ class HigherLowerView(OwnedView):
 
     async def guess(self, interaction: discord.Interaction, higher: bool | None):
         """higher=True/False for higher/lower, None for 'same' (a tie on the same card pays the most)."""
+        async with self._lock:
+            if self.done:
+                return await interaction.response.send_message("That round is already over.", ephemeral=True)
+            if higher is not None and (13 - self.card if higher else self.card - 1) == 0:
+                return await interaction.response.send_message("No card can be that way from this one.", ephemeral=True)
+            await self._resolve(interaction, higher)
+
+    async def _resolve(self, interaction: discord.Interaction, higher: bool | None):
         nxt = random.randint(1, 13)
         if higher is None:
             won, mult = nxt == self.card, SAME_MULTIPLIER
@@ -263,14 +272,17 @@ class HigherLowerView(OwnedView):
 
     @discord.ui.button(label="Cash out", style=discord.ButtonStyle.success)
     async def cashout(self, interaction: discord.Interaction, button: discord.ui.Button):
-        self.done = True
-        self.stop()
-        e = self.embed(f"✅ Cashed out **{fmt(self.pot, self.guild_id)}** (+{fmt(self.pot - self.bet, self.guild_id)}).",
-                       color=WIN)
-        try:
-            await interaction.response.edit_message(embed=e, view=None)
-        finally:
-            await self.db.add(self.guild_id, self.user.id, self.pot)
+        async with self._lock:
+            if self.done:      # a second cash out must not pay out again
+                return await interaction.response.send_message("That round is already over.", ephemeral=True)
+            self.done = True
+            self.stop()
+            e = self.embed(f"✅ Cashed out **{fmt(self.pot, self.guild_id)}** (+{fmt(self.pot - self.bet, self.guild_id)}).",
+                           color=WIN)
+            try:
+                await interaction.response.edit_message(embed=e, view=None)
+            finally:
+                await self.db.add(self.guild_id, self.user.id, self.pot)
 
 
 # ---------- Russian roulette ----------

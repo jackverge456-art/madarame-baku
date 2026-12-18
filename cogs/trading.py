@@ -113,18 +113,40 @@ def owned_level(rows: list, pet_id: str) -> int | None:
     return None
 
 
+class CounterModal(discord.ui.Modal, title="Counter-offer"):
+    coins = discord.ui.TextInput(label="Coins you'll pay", placeholder="e.g. 5000", max_length=15)
+
+    def __init__(self, trade: "TradeView"):
+        super().__init__()
+        self.trade = trade
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            amount = int(str(self.coins).replace(",", "").strip())
+        except ValueError:
+            return await interaction.response.send_message("Type a whole number of coins.", ephemeral=True)
+        if not 1 <= amount <= 10**12:
+            return await interaction.response.send_message("The price must be between 1 and 1,000,000,000,000.", ephemeral=True)
+        await self.trade.send_counter(interaction, amount)
+
+
 class TradeView(discord.ui.View):
-    """An offer from one player to another. The target accepts or declines. The offerer can cancel it."""
+    """An offer from one player to another. The target accepts or declines. The offerer can cancel it.
+    A coin offer can be countered once: the target names a new price and the offerer accepts or declines it."""
 
     def __init__(self, bot, guild_id: int, offerer: discord.Member, target: discord.Member, give_pet: str,
-                 give_level: int, want_pet: str | None = None, want_level: int = 0, coins: int = 0):
+                 give_level: int, want_pet: str | None = None, want_level: int = 0, coins: int = 0,
+                 decider: discord.Member | None = None, counterable: bool = True):
         super().__init__(timeout=PET_TRADE_SECONDS)
         self.bot, self.db, self.g = bot, bot.db, guild_id
         self.offerer, self.target = offerer, target
+        self.decider = decider or target          # the player who accepts or declines this offer
         self.give_pet, self.give_level = give_pet, give_level
         self.want_pet, self.want_level, self.coins = want_pet, want_level, coins
         self.done = False
         self.message: discord.Message | None = None
+        if not (counterable and want_pet is None):
+            self.remove_item(self.counter)
 
     def describe(self) -> str:
         offer = f"{PETS[self.give_pet][1]} **{PETS[self.give_pet][0]}** (level {self.give_level})"
@@ -139,6 +161,24 @@ class TradeView(discord.ui.View):
             await interaction.response.send_message("This trade isn't yours.", ephemeral=True)
             return False
         return True
+
+    async def send_counter(self, interaction: discord.Interaction, amount: int):
+        """Replace this offer with a new price. The offerer now decides, and it can't be countered again."""
+        if self.done:
+            return await interaction.response.send_message("This trade is over.", ephemeral=True)
+        self.done = True
+        self.stop()
+        new = TradeView(self.bot, self.g, self.offerer, self.target, self.give_pet, self.give_level, coins=amount,
+                        decider=self.offerer, counterable=False)
+        await interaction.response.send_message("↩️ Counter-offer sent.", ephemeral=True)
+        if self.message is not None:
+            try:
+                await self.message.edit(content=f"↩️ {self.target.mention} counter-offered **{fmt(amount, self.g)}**.", view=None)
+            except discord.HTTPException:
+                pass
+        text = (f"🤝 {self.target.mention} counter-offers **{fmt(amount, self.g)}** for {PETS[self.give_pet][1]} "
+                f"**{PETS[self.give_pet][0]}** (level {self.give_level}). {self.offerer.mention}, accept or decline.")
+        new.message = await interaction.channel.send(content=text, view=new)
 
     async def _finish(self, interaction: discord.Interaction, text: str):
         self.done = True
@@ -178,7 +218,7 @@ class TradeView(discord.ui.View):
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.done:
             return await interaction.response.send_message("This trade is over.", ephemeral=True)
-        if interaction.user.id != self.target.id:
+        if interaction.user.id != self.decider.id:
             return await interaction.response.send_message("Only the player being offered the trade can accept.",
                                                            ephemeral=True)
         text = await self._execute()
@@ -188,8 +228,17 @@ class TradeView(discord.ui.View):
     async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.done:
             return await interaction.response.send_message("This trade is over.", ephemeral=True)
-        who = "declined" if interaction.user.id == self.target.id else "cancelled"
+        who = "declined" if interaction.user.id == self.decider.id else "cancelled"
         await self._finish(interaction, f"❌ Trade {who}.")
+
+    @discord.ui.button(label="Counter", style=discord.ButtonStyle.secondary)
+    async def counter(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return await interaction.response.send_message("This trade is over.", ephemeral=True)
+        if interaction.user.id != self.decider.id:
+            return await interaction.response.send_message("Only the player being offered the trade can counter.",
+                                                           ephemeral=True)
+        await interaction.response.send_modal(CounterModal(self))
 
     async def on_timeout(self):
         self.done = True

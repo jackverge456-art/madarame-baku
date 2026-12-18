@@ -2,6 +2,7 @@
 
 Sessions are kept in memory, so a redeploy logs everyone out (they just log in again).
 """
+import datetime
 import hmac
 import json
 import html
@@ -20,8 +21,56 @@ SESSION_COOKIE = "__Host-dash_session"
 STATE_COOKIE = "__Host-dash_state"
 SESSION_SECONDS = 12 * 60 * 60
 MAX_COOLDOWN = 30 * 24 * 60 * 60     # 30 days, the most a dashboard cooldown can be
+FRESH_SECONDS = 15 * 60              # changes need a login this recent (confirm it's really you)
+IDLE_SECONDS = 30 * 60               # a session that isn't used for 30 minutes is logged out
+LOGIN_LIMIT, LOGIN_WINDOW = 10, 600  # login attempts per address per 10 minutes
+FORM_LIMIT, FORM_WINDOW = 60, 60     # changes per admin per minute
+PAGE_LIMIT, PAGE_WINDOW = 240, 60    # page requests per address per minute (the overview's refresh is well under this)
 
-_sessions: dict[str, dict] = {}
+
+class _Limiter:
+    """Counts recent hits per key in memory. Resets on restart, which is fine for slowing down guessing."""
+
+    def __init__(self):
+        self.hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str, limit: int, window: float) -> bool:
+        now = time.monotonic()
+        recent = [t for t in self.hits.get(key, []) if now - t < window]
+        if len(recent) >= limit:
+            self.hits[key] = recent
+            return False
+        recent.append(now)
+        self.hits[key] = recent
+        if len(self.hits) > 5000:          # keep memory bounded
+            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < window}
+        return True
+
+
+LIMITER = _Limiter()
+
+
+def _client_ip(request: web.Request) -> str:
+    """Railway's proxy appends the real client address to X-Forwarded-For, so the last entry is the one to trust."""
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[-1].strip()
+    return request.remote or "unknown"
+
+
+async def _alert(request: web.Request, text: str):
+    """Put a security note in the audit trail and the audit channel."""
+    bot = request.app["bot"]
+    guild_id = os.environ.get("GUILD_ID")
+    if bot is not None and guild_id:
+        try:
+            await bot.audit(int(guild_id), f"🔐 {text}")
+        except Exception:
+            logging.exception("Couldn't write a dashboard security alert")
+
+
+def _too_many(text: str = "Too many requests. Wait a few minutes and try again.") -> web.Response:
+    return web.Response(status=429, text=text, content_type="text/plain")
 
 
 def _base_url() -> str:
@@ -49,12 +98,18 @@ def currency_html(raw: str) -> str:
     return "".join(out)
 
 
-def _current_session(request: web.Request) -> dict | None:
+async def _current_session(request: web.Request) -> dict | None:
     sid = request.cookies.get(SESSION_COOKIE)
-    session = _sessions.get(sid) if sid else None
-    if session is None or session["expires"] < time.time():
-        _sessions.pop(sid, None)
+    if not sid:
         return None
+    db = request.app["bot"].db
+    now = time.time()
+    session = await db.session_get(sid)
+    if session is None or session["expires"] < now or now - session["last_seen"] > IDLE_SECONDS:
+        await db.session_delete(sid)
+        return None
+    if not request.query.get("poll"):      # background refreshes don't count as activity
+        await db.session_touch(sid, now)
     return session
 
 
@@ -66,10 +121,13 @@ def _is_admin(bot, user_id: int) -> bool:
     return member is not None and member.guild_permissions.administrator
 
 
-def _admin_session(request: web.Request) -> dict | None:
+async def _admin_session(request: web.Request) -> dict | None:
     """The session if its user is an Administrator on this server right now, otherwise None."""
-    session = _current_session(request)
-    if session is None or not _is_admin(request.app["bot"], session["user_id"]):
+    session = await _current_session(request)
+    if session is None:
+        return None
+    if not _is_admin(request.app["bot"], session["user_id"]):
+        await request.app["bot"].db.session_delete_user(session["user_id"])
         return None
     return session
 
@@ -90,10 +148,20 @@ async def static_js(request: web.Request) -> web.Response:
 
 @web.middleware
 async def security_headers(request: web.Request, handler):
+    if not LIMITER.allow(f"page:{_client_ip(request)}", PAGE_LIMIT, PAGE_WINDOW):
+        response = _too_many()
+        _secure_headers(response)
+        return response
     try:
         response = await handler(request)
     except web.HTTPException as exc:          # redirects and errors are responses too; keep their headers
-        response = exc
+        _secure_headers(exc)
+        raise exc
+    _secure_headers(response)
+    return response
+
+
+def _secure_headers(response):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -103,11 +171,10 @@ async def security_headers(request: web.Request, handler):
                                 "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; "
                                 "style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self'; "
                                 "frame-ancestors 'none'; base-uri 'self'")
-    return response
 
 
 async def home(request: web.Request) -> web.Response:
-    session = _current_session(request)
+    session = await _current_session(request)
     if session is None:
         return _page("Currency bot dashboard",
                      "<p class='hint'>Log in with the Discord account of a server administrator.</p>"
@@ -126,18 +193,20 @@ async def home(request: web.Request) -> web.Response:
         f"<div class='head'><h1>Welcome, {name}</h1><p>You are an Administrator, so you can manage the bot here.</p></div>"
         "<section class='panel'><h2>Quick links</h2>" + buttons + "</section>"
         "<a class='btn ghost' href='/logout' style='display:inline-block;text-decoration:none'>Log out</a>"
+        f"<form method='post' action='/logout-everywhere' style='display:inline'><input type='hidden' name='csrf' value='{_csrf(session)}'>"
+        "<button class='btn ghost' type='submit' style='margin-left:8px'>Log out everywhere</button></form>"
     )
     return _shell("Dashboard", body, bot)
 
 SHELL_CSS = """
-:root{--bg:#15171d;--card:#1e222b;--side:#101217;--code:#262b36;--line:#353c4a;--text:#f4f1ea;--muted:#c3cad6;--accent:#e0b04f;--on-accent:#15171d;--highlight:#2a303c;--dark:#262b36;--ghost:#f4f1ea;--copy:#2a303c;--slash:#262b36;--slash-line:#353c4a;--rule:#353c4a}
+:root{--mono:ui-monospace,SFMono-Regular,Consolas,'Courier New',monospace;--bg:#15171d;--card:#1e222b;--side:#101217;--code:#262b36;--line:#353c4a;--text:#f4f1ea;--muted:#c3cad6;--accent:#e0b04f;--on-accent:#15171d;--highlight:#2a303c;--dark:#262b36;--ghost:#f4f1ea;--copy:#2a303c;--slash:#262b36;--slash-line:#353c4a;--rule:#353c4a}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh}
 a{color:inherit;text-decoration:none}
 .search{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 12px;font-size:14px;margin-bottom:20px}
 .side{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
 .brand{font-weight:700;font-size:17px;padding:8px 10px 18px;color:var(--text);border-bottom:1px solid var(--line);margin-bottom:6px}
-.side h4{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--accent);margin:20px 10px 8px;padding-top:12px;border-top:1px solid var(--dark)}
+.side h4{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--muted);margin:20px 10px 8px;padding-top:12px;border-top:1px solid var(--dark)}
 .nav-list > .nav-sec:first-child h4{border-top:none;padding-top:0;margin-top:8px}
 .side .nav-bar{padding:0 10px 12px;display:flex;gap:6px;flex-wrap:wrap}
 .side .nav-bar .btn{padding:4px 10px;font-size:12px}
@@ -147,25 +216,25 @@ a{color:inherit;text-decoration:none}
 .side a{display:block;padding:7px 10px 7px 16px;margin:2px 0;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:var(--text);font-size:14px}
 .side a:hover{background:var(--highlight);color:var(--text)}
 .side a.cmd{font-family:Consolas,'Courier New',monospace;font-size:13px;color:var(--text);letter-spacing:.02em;padding-left:14px}
-.side a.cmd::before{content:'\\203A';color:var(--accent);font-weight:700;margin-right:8px}
-.side a.cmd:hover{color:var(--accent)}
-.cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid var(--accent);padding-left:10px;margin:0 0 6px}
+.side a.cmd::before{content:'\\203A';color:var(--muted);font-weight:700;margin-right:8px}
+.side a.cmd:hover{color:var(--text)}
+.cmdname{font-family:Consolas,'Courier New',monospace;font-size:16px;letter-spacing:.02em;border-left:3px solid var(--muted);padding-left:10px;margin:0 0 6px}
 .cmdname a{color:var(--text)}
 .side a.on{background:var(--highlight);color:var(--text);border-left-color:var(--accent)}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
 .head{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-bottom:20px}
 .head h1{margin:0 0 4px;font-size:22px;color:var(--text)}
 .head p{margin:0;color:var(--muted);font-size:14px}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.stat small{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-.stat div{font-size:20px;font-weight:600;color:var(--text);margin-top:4px}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:20px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
-.card h3{margin:0 0 4px;font-size:15px;color:var(--text)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:24px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.stat small{font-family:var(--mono);color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.12em}
+.stat div{font-size:22px;font-weight:600;color:var(--text);margin-top:6px;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:24px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card h3{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--text)}
 .card p{margin:0 0 10px;font-size:13px;color:var(--muted)}
-.tag{display:inline-block;background:var(--accent);color:var(--on-accent);border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
-.tag.dim{background:var(--dark);color:var(--on-accent);font-weight:400}
+.tag{display:inline-block;background:var(--highlight);color:var(--text);border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
+.tag.dim{background:var(--dark);color:var(--muted);font-weight:400}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:16px;color:var(--text)}
 table{width:100%;border-collapse:collapse;font-size:14px}
@@ -185,10 +254,10 @@ td{padding:8px;border-bottom:1px solid var(--highlight)}
 .label{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:14px 0 6px}
 .codebox{display:flex;justify-content:space-between;align-items:center;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:var(--text)}
 .copy{background:var(--copy);color:var(--on-accent);border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
-.sec-tools{display:flex;gap:6px;justify-content:flex-end;margin:0 0 6px}
+.sec-tools{display:none;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .sec-tools .btn{padding:4px 10px;font-size:12px}
 .side .nav-sec > h4{cursor:pointer}
-.side .nav-sec > h4::after{content:'\\25BE';float:right;margin-right:4px;color:var(--accent)}
+.side .nav-sec > h4::after{content:'\\25BE';float:right;margin-right:4px;color:var(--muted)}
 .side .nav-sec.collapsed > h4::after{content:'\\25B8'}
 .side .nav-sec.collapsed > :not(h4){display:none}
 .nav-searching .side .nav-sec.collapsed > a{display:block}
@@ -197,15 +266,32 @@ td{padding:8px;border-bottom:1px solid var(--highlight)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .btn[aria-busy='true']{opacity:.7;cursor:progress}
 .panel{overflow-x:auto}
-@media (max-width:760px){body{flex-direction:column}.side{position:static;width:auto;max-height:40vh;border-right:none;border-bottom:1px solid var(--line)}.main{margin-left:0;width:100%;padding:18px 16px}.stats{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}.head h1{font-size:20px}}
+.nav-edit .sec-tools{display:flex}
+.edit-only{display:none}
+.nav-edit .edit-only{display:inline-flex}
+.menu-btn{display:none;position:sticky;top:0;z-index:5;width:100%;text-align:left;background:var(--side);color:var(--text);border:none;border-bottom:1px solid var(--line);padding:12px 16px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.theme-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.theme-card{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;text-align:left;cursor:pointer}
+.theme-card b{display:block;margin-top:10px;font-size:14px}
+.theme-card[aria-pressed='true']{box-shadow:0 0 0 2px var(--accent)}
+.swatch{display:block;height:64px;border-radius:8px;border:1px solid var(--line);position:relative;overflow:hidden}
+.swatch i{position:absolute;bottom:8px;width:26px;height:26px;border-radius:50%;border:1px solid rgba(0,0,0,.2)}
+.swatch i:first-child{left:8px}.swatch i:last-child{left:40px}
+@media (max-width:760px){body{flex-direction:column}.menu-btn{display:block}.side{position:static;width:auto;max-height:0;overflow:hidden;padding:0 14px;border-right:none;border-bottom:1px solid var(--line)}body.menu-open .side{max-height:75vh;overflow-y:auto;padding:18px 14px}.theme-grid{grid-template-columns:repeat(2,1fr)}.main{margin-left:0;width:100%;padding:18px 16px}.stats{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}.head h1{font-size:20px}}
 """
 
 
 def _table(headers: list[str], rows: list[list[str]]) -> str:
-    head = "".join(f"<th align='left'>{h}</th>" for h in headers)
-    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    numeric_re = re.compile(r"^\W*[+\-\u2212]?[\d,.]+\s*(s|%|x)?\W*$")
+    numeric = [bool(rows) and all(numeric_re.match(r[i].strip()) for r in rows if i < len(r) and r[i].strip())
+               for i in range(len(headers))]
+    head = "".join(f"<th class='{'num' if numeric[i] else ''}' align='{'right' if numeric[i] else 'left'}'>{h}</th>"
+                   for i, h in enumerate(headers))
+    body = "".join("<tr>" + "".join(f"<td class='{'num' if numeric[i] else ''}'>{c}</td>"
+                                    for i, c in enumerate(row)) + "</tr>" for row in rows)
     return (f"<table cellpadding='6' style='border-collapse:collapse;width:100%'>"
-            f"<tr style='border-bottom:1px solid var(--rule)'>{head}</tr>{body}</table>")
+            f"<tr style='border-bottom:1px solid var(--line)'>{head}</tr>{body}</table>")
 
 
 def help_sections(bot) -> dict[str, list[tuple[str, object]]]:
@@ -257,72 +343,42 @@ def anchor(name: str) -> str:
     return "cmd-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-APP_JS = """
+# Four looks for the whole dashboard. Each one sets the same sixteen colours.
+THEMES = {
+    "ink": {"label": "Ink", "vars": {"bg": "#15171d", "card": "#1e222b", "side": "#101217", "code": "#262b36",
+            "line": "#353c4a", "text": "#f4f1ea", "muted": "#c3cad6", "accent": "#e0b04f", "on_accent": "#15171d",
+            "highlight": "#2a303c", "dark": "#262b36", "ghost": "#f4f1ea", "copy": "#2a303c", "slash": "#262b36",
+            "slash_line": "#353c4a", "rule": "#353c4a"}},
+    "slate": {"label": "Slate", "vars": {"bg": "#0f1724", "card": "#172131", "side": "#0b121c", "code": "#1d2a3d",
+            "line": "#2c3b52", "text": "#e8eef7", "muted": "#a4b3c9", "accent": "#7cc4ff", "on_accent": "#0b1220",
+            "highlight": "#223249", "dark": "#1d2a3d", "ghost": "#e8eef7", "copy": "#223249", "slash": "#1d2a3d",
+            "slash_line": "#2c3b52", "rule": "#2c3b52"}},
+    "paper": {"label": "Paper", "vars": {"bg": "#f3f0e8", "card": "#ffffff", "side": "#e7e2d6", "code": "#ebe6da",
+            "line": "#cfc7b5", "text": "#1d1b17", "muted": "#55504a", "accent": "#8a5a00", "on_accent": "#ffffff",
+            "highlight": "#ddd6c6", "dark": "#ebe6da", "ghost": "#1d1b17", "copy": "#ddd6c6", "slash": "#ebe6da",
+            "slash_line": "#cfc7b5", "rule": "#cfc7b5"}},
+    "violet": {"label": "Violet", "vars": {"bg": "#1b1530", "card": "#241d3d", "side": "#15102a", "code": "#2c2449",
+            "line": "#3b3260", "text": "#f2eefc", "muted": "#c2b8dd", "accent": "#c9a7ff", "on_accent": "#1b1530",
+            "highlight": "#332a55", "dark": "#2c2449", "ghost": "#f2eefc", "copy": "#332a55", "slash": "#2c2449",
+            "slash_line": "#3b3260", "rule": "#3b3260"}},
+}
+
+APP_JS_RAW = """
 history.scrollRestoration = 'manual';
 const SKIP_PATHS = ['/logout', '/login', '/callback'];
-const APPEARANCE_KEY = 'dash-appearance';
-const DEFAULT_BG = '#15171d';
-
-function rgbOf(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+const THEME_KEY = 'dash-theme';
+const THEMES = __THEMES__;
+const DEFAULT_THEME = 'ink';
+function savedTheme() {
+  try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : DEFAULT_THEME; } catch (e) { return DEFAULT_THEME; }
 }
-function hexOf(rgb) {
-  return '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
-}
-const COLOUR_KEY = 'dash-colours';
-const COLOUR_KEYS = ['bg', 'card', 'side', 'code', 'line', 'text', 'muted', 'accent', 'on_accent',
-                     'highlight', 'dark', 'ghost', 'copy', 'slash', 'slash_line', 'rule'];
-
-function savedColours() {
-  try {
-    const raw = localStorage.getItem(COLOUR_KEY);
-    if (raw) return JSON.parse(raw) || {};
-    const legacy = localStorage.getItem(APPEARANCE_KEY);   // background saved before the other colours were customizable
-    return legacy ? { bg: legacy } : {};
-  } catch (e) { return {}; }
-}
-function storeColours(o) {
-  try { localStorage.setItem(COLOUR_KEY, JSON.stringify(o)); } catch (e) { /* storage blocked: keep it for this visit */ }
-}
-function relLum(rgb) {
-  const c = rgb.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-}
-function shadeRgb(rgb, amt) {
-  return rgb.map(v => amt >= 0 ? v + (255 - v) * amt : v * (1 + amt));
-}
-function applyColours() {
-  const o = savedColours();
+function applyTheme(name) {
+  const t = THEMES[name] || THEMES[DEFAULT_THEME];
   const style = document.documentElement.style;
-  const rgb = rgbOf(o.bg || DEFAULT_BG);
-  const dark = relLum(rgb) < 0.18;
-  const sh = amt => shadeRgb(rgb, amt);
-  // colours that follow the background unless the user picked their own
-  const derived = dark ? {
-    card: hexOf(sh(0.07)), side: hexOf(sh(-0.3)), code: hexOf(sh(0.12)), line: hexOf(sh(0.2)),
-    highlight: hexOf(sh(0.14)), dark: hexOf(sh(0.12)), copy: hexOf(sh(0.14)),
-    slash: hexOf(sh(0.12)), slash_line: hexOf(sh(0.2)), rule: hexOf(sh(0.2)),
-    text: '#f4f1ea', muted: '#c3cad6', ghost: '#f4f1ea', accent: '#e0b04f', on_accent: '#15171d'
-  } : {
-    card: hexOf(rgb.map(v => v * 0.9)), side: hexOf(rgb.map(v => v * 0.8)), code: hexOf(rgb.map(v => v * 0.94)),
-    line: hexOf(rgb.map(v => v * 0.74)), highlight: hexOf(rgb.map(v => v * 0.86)), dark: hexOf(rgb.map(v => v * 0.8)),
-    copy: hexOf(rgb.map(v => v * 0.86)), slash: hexOf(rgb.map(v => v * 0.9)), slash_line: hexOf(rgb.map(v => v * 0.74)),
-    rule: hexOf(rgb.map(v => v * 0.74)), text: '#15171d', muted: '#2b2440', ghost: '#15171d',
-    accent: '#2e2000', on_accent: '#ffffff'
-  };
-  COLOUR_KEYS.forEach(key => {
-    const name = '--' + key.replace(/_/g, '-');
-    if (o[key]) style.setProperty(name, o[key]);
-    else if (derived[key]) style.setProperty(name, derived[key]);
-    else style.removeProperty(name);                       // back to the default in the stylesheet
-  });
-  const computed = getComputedStyle(document.documentElement);
-  document.querySelectorAll('[data-colour]').forEach(input => {
-    input.value = computed.getPropertyValue('--' + input.dataset.colour.replace(/_/g, '-')).trim();
-  });
+  Object.keys(t).forEach(key => style.setProperty('--' + key.replace(/_/g, '-'), t[key]));
+  document.querySelectorAll('[data-theme-pick]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themePick === name)));
 }
-applyColours();
+applyTheme(savedTheme());
 
 
 function applyFilter() {
@@ -354,56 +410,55 @@ function showMessage(text) {
   main.prepend(box);
 }
 
-function swapMain(html, finalUrl, hash, push) {
+function swapMain(html, finalUrl, hash, push, keepScroll) {
+  const y = window.scrollY;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const fresh = doc.querySelector('.main');
   if (!fresh) { location.href = finalUrl; return; }
   document.querySelector('.main').replaceWith(fresh);
   document.title = doc.title;
   if (push) history.pushState({}, '', finalUrl + (hash || ''));
-  applyColours();
+  applyTheme(savedTheme());
   applyLayout();
   const target = hash ? document.querySelector(hash) : null;
-  if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
+  if (keepScroll) window.scrollTo(0, y);
+  else if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
   applyFilter();
   markActive();
 }
 
-async function loadPage(url, method, body, push) {
+async function loadPage(url, method, body, push, keepScroll) {
   const u = new URL(url, location.href);
   const res = await fetch(u.pathname + u.search, { method, body, credentials: 'same-origin' });
-  if (!res.ok) { showMessage(await res.text()); return; }
+  if (!res.ok) { if (!keepScroll) showMessage(await res.text()); return; }
   const html = await res.text();
   const finalUrl = new URL(res.url, location.href);
-  swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push);
+  swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push, keepScroll);
+}
+
+// The overview refreshes itself every 30 seconds. It pauses while someone is typing in a box.
+if (location.pathname === '/overview') {
+  setInterval(() => {
+    const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+    if (!typing && !document.hidden) loadPage(location.pathname + (location.search ? location.search + '&' : '?') + 'poll=1', 'GET', undefined, false, true);
+  }, 30000);
 }
 
 document.addEventListener('input', e => {
   if (e.target.id === 'q') applyFilter();
-  if (e.target.dataset && e.target.dataset.colour) {
-    const o = savedColours();
-    o[e.target.dataset.colour] = e.target.value;
-    storeColours(o);
-    applyColours();
-  }
 });
 
 document.addEventListener('click', e => {
   const copy = e.target.closest('.copy');
   if (copy && navigator.clipboard) { navigator.clipboard.writeText(copy.dataset.copy); return; }
-  const colourReset = e.target.closest('[data-colour-reset]');
-  if (colourReset) {
-    const o = savedColours();
-    delete o[colourReset.dataset.colourReset];
-    storeColours(o);
-    applyColours();
+  const pick = e.target.closest('[data-theme-pick]');
+  if (pick) {
+    try { localStorage.setItem(THEME_KEY, pick.dataset.themePick); } catch (err) { /* storage blocked: keep it for this visit */ }
+    applyTheme(pick.dataset.themePick);
     return;
   }
-  if (e.target.id === 'colour-reset-all') {
-    storeColours({});
-    applyColours();
-    return;
-  }
+  if (e.target.closest('#menu-toggle')) { document.body.classList.toggle('menu-open'); return; }
+  if (e.target.closest('.side a') && window.innerWidth <= 760) document.body.classList.remove('menu-open');
   const a = e.target.closest('a[href]');
   if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const raw = a.getAttribute('href');
@@ -537,6 +592,7 @@ function applyCollapsed() {
 }
 applyCollapsed();
 """
+APP_JS = APP_JS_RAW.replace("__THEMES__", json.dumps({k: v["vars"] for k, v in THEMES.items()}))
 
 
 def _nav_group(key: str, label: str, links: str) -> str:
@@ -554,6 +610,8 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
         ("INCOME", [("Role income", "/overview#income"), ("Roles, edges & boosts", "/overview#roles")]),
         ("COOLDOWNS", [("Cooldowns", "/overview#cooldowns")]),
         ("STORE", [("Store", "/store"), ("Pets", "/pets")]),
+        ("INVITES", [("Invites", "/invites")]),
+        ("ACTIVITY", [("Audit log", "/audit"), ("Command usage", "/usage"), ("Announcements", "/announcements")]),
     ]
     # (key, heading, links). Keys are stable names so a saved sidebar order still matches after a redeploy.
     groups: list[tuple[str, str, str]] = []
@@ -579,7 +637,7 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
            "<button class='btn ghost nav-tools' id='nav-reset' type='button'>Reset order</button></div>")
     html_doc = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{html.escape(title)}</title><style>{SHELL_CSS}</style></head><body>"
-                f"<aside class='side'><div class='brand'>Currency bot</div>{bar}"
+                f"<button class='menu-btn' id='menu-toggle' type='button'>Menu</button><aside class='side'><div class='brand'>Currency bot</div>{bar}"
                 f"<div class='nav-list' data-default='{default_order}'>{nav}</div></aside>"
                 f"<main class='main'><input id='q' class='search' type='search' placeholder='Search commands, settings, members...'>"
                 f"{body}</main><script src='/static/app.js'></script></body></html>")
@@ -588,9 +646,9 @@ def _shell(title: str, body: str, bot, active: str = "") -> web.Response:
 
 async def commands_page(request: web.Request) -> web.Response:
     """Every command that appears in !help, with its usage and description."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     from cogs.help import SECTION_ORDER
     from game_info import GAMES
@@ -614,12 +672,14 @@ async def commands_page(request: web.Request) -> web.Response:
 
 async def overview(request: web.Request) -> web.Response:
     """Read-only server overview. Its sections can be reordered in the browser (see the layout script in APP_JS)."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     db = bot.db
     guild = bot.get_guild(int(os.environ["GUILD_ID"]))
+    if guild is None:
+        return _page("Not connected", "<p class='hint'>The bot isn't connected to the server yet. Try again in a moment.</p>")
     g = guild.id
 
     def name_of(user_id: int) -> str:
@@ -685,19 +745,19 @@ async def overview(request: web.Request) -> web.Response:
         ),
         "top": (
             "<section class='panel searchable' id='top'><h2>Top members by net worth</h2>"
-            + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet.</p>") + "</section>"
+            + (_table(["#", "Member", "Net worth"], top_rows) if top_rows else "<p class='empty'>No accounts yet. Members appear here once they earn currency.</p>") + "</section>"
         ),
         "income": (
             "<section class='panel searchable' id='income'><h2>Role income</h2>"
-            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income.</p>") + "</section>"
+            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income yet. Set one with <code>{html.escape(str(cfg.get('prefix', ',')))}income set</code>.</p>") + "</section>"
         ),
         "roles": (
             "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
-            + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>None set.</p>") + "</section>"
+            + (_table(["Role", "House edge", "Pet boost"], role_rows) if role_rows else "<p class='empty'>No house edges set. Admins set them with the role commands in Discord.</p>") + "</section>"
         ),
         "cooldowns": (
             "<section class='panel searchable' id='cooldowns'><h2>Cooldown overrides</h2>"
-            + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>None set.</p>") + "</section>"
+            + (_table(["Command", "Cooldown"], cooldown_rows) if cooldown_rows else "<p class='empty'>No cooldown overrides. Admins set them with the cooldown command in Discord.</p>") + "</section>"
         ),
     }
     default_order = ",".join(sections)
@@ -705,8 +765,8 @@ async def overview(request: web.Request) -> web.Response:
     body = (
         f"<div class='head'><h1>{html.escape(guild.name)}</h1>"
         "<p>Read-only overview. Changes are made with bot commands for now.</p></div>"
-        "<div class='row'><button class='btn ghost' id='layout-reset' type='button'>Reset layout</button>"
-        "<span class='hint' style='margin:0'>Use Up and Down on a section to move it. Saved in this browser.</span></div>"
+        "<div class='row'><button class='btn ghost edit-only' id='layout-reset' type='button'>Reset layout</button>"
+        "<span class='hint edit-only' style='margin:0'>Use Up and Down on a section to move it. Saved in this browser.</span></div>"
         f"<div id='dash-sections' data-default='{default_order}'>{blocks}</div>"
     )
     return _shell("Server overview", body, bot)
@@ -714,9 +774,9 @@ async def overview(request: web.Request) -> web.Response:
 
 async def admin_page(request: web.Request) -> web.Response:
     """Every admin command from referee help, with its usage and description. Each links to its own page."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     blocks = []
     for section, cmds in admin_sections(bot).items():
@@ -733,53 +793,27 @@ async def admin_page(request: web.Request) -> web.Response:
     return _shell("Admin commands", body, bot)
 
 
-# Every colour the dashboard uses, in the order the Appearance page lists them.
-COLOUR_FIELDS = [
-    ("bg", "Page background"),
-    ("card", "Boxes"),
-    ("side", "Sidebar"),
-    ("code", "Code boxes"),
-    ("line", "Borders"),
-    ("text", "Main text"),
-    ("muted", "Secondary text"),
-    ("accent", "Headings and accents"),
-    ("on_accent", "Text on buttons and tags"),
-    ("highlight", "Highlights and hover"),
-    ("dark", "Dividers and dim tags"),
-    ("ghost", "Outline button and prefix text"),
-    ("copy", "Copy button"),
-    ("slash", "Slash badge"),
-    ("slash_line", "Slash badge border"),
-    ("rule", "Table lines"),
-]
-
-
 async def appearance_page(request: web.Request) -> web.Response:
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
-    rows = "".join(
-        "<div class='row' style='margin:8px 0'>"
-        f"<label class='field'><input type='color' data-colour='{key}' "
-        "style='width:72px;height:42px;padding:4px;cursor:pointer'>"
-        f"<span>{html.escape(label)}</span></label>"
-        f"<button class='btn ghost' type='button' data-colour-reset='{key}'>Reset</button></div>"
-        for key, label in COLOUR_FIELDS
+    cards = "".join(
+        f"<button class='theme-card' type='button' data-theme-pick='{key}' aria-pressed='false'>"
+        f"<span class='swatch' style='background:{t['vars']['bg']}'>"
+        f"<i style='background:{t['vars']['card']}'></i><i style='background:{t['vars']['accent']}'></i></span>"
+        f"<b>{html.escape(t['label'])}</b></button>"
+        for key, t in THEMES.items()
     )
     body = (
-        "<div class='head'><h1>Appearance</h1><p>Pick any colour on the dashboard. Your choices are saved in this browser.</p></div>"
-        "<section class='panel'><h2>Colours</h2>" + rows +
-        "<div class='row' style='margin-top:12px'><button class='btn' id='colour-reset-all' type='button'>Reset all colours</button></div>"
-        "<p class='hint'>Boxes, sidebar, code boxes, borders and text follow the page background unless you pick them yourself. "
-        "Reset returns a colour to its default.</p>"
-        "</section>"
+        "<div class='head'><h1>Appearance</h1><p>Choose one of four looks. Your choice is saved in this browser.</p></div>"
+        f"<section class='panel'><h2>Theme</h2><div class='theme-grid'>{cards}</div></section>"
     )
     return _shell("Appearance", body, bot)
 
 
 def _csrf(session: dict) -> str:
-    return session.setdefault("csrf", secrets.token_urlsafe(16))
+    return session["csrf"]
 
 
 def _split_seconds(total: int) -> tuple[int, int, int, int]:
@@ -791,9 +825,9 @@ def _split_seconds(total: int) -> tuple[int, int, int, int]:
 
 async def command_page(request: web.Request) -> web.Response:
     """One command's settings, laid out like the reference: cooldown and (for games) bet limit."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     name = request.match_info["name"]
     cmd = bot.get_command(name)
@@ -896,18 +930,22 @@ def info_section(bot, g: int, cmd) -> str:
     return "".join(parts)
 
 
-def _checked_session(request: web.Request, form) -> dict | None:
-    session = _admin_session(request)
+async def _checked_session(request: web.Request, form) -> dict | None:
+    session = await _admin_session(request)
     expected = session.get("csrf") if session else None
     sent = form.get("csrf")
     if not expected or not isinstance(sent, str) or not hmac.compare_digest(expected, sent):
         return None
+    if not LIMITER.allow(f"form:{session['user_id']}", FORM_LIMIT, FORM_WINDOW):
+        raise web.HTTPTooManyRequests(text="Too many changes in a short time. Wait a minute and try again.")
+    if session["fresh_until"] < time.time():
+        raise web.HTTPForbidden(text="Changes need a recent login. Log in with Discord again, then repeat the change.")
     return session
 
 
 async def command_cooldown(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _checked_session(request, form)
+    session = await _checked_session(request, form)
     if session is None:
         raise web.HTTPForbidden(text="Your session expired or the form is invalid. Reload the page and try again.")
     bot = request.app["bot"]
@@ -930,13 +968,13 @@ async def command_cooldown(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Cooldown can be at most 30 days.")
         await bot.db.cooldown_set(g, cmd.qualified_name, seconds)
         msg = f"{cmd.qualified_name} cooldown saved."
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the {cmd.qualified_name} cooldown")
+    await bot.audit(g, f"Dashboard: {session['name']} changed the {cmd.qualified_name} cooldown")
     raise web.HTTPFound(f"/command/{quote(cmd.qualified_name)}?saved={quote(msg)}")
 
 
 async def command_bet(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _checked_session(request, form)
+    session = await _checked_session(request, form)
     if session is None:
         raise web.HTTPForbidden(text="Your session expired or the form is invalid. Reload the page and try again.")
     bot = request.app["bot"]
@@ -957,15 +995,15 @@ async def command_bet(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="The bet limit must be more than 0.")
         msg = f"{cmd.qualified_name} bet limit saved."
     await bot.db.game_bet_set(g, cmd.qualified_name, amount)
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the {cmd.qualified_name} bet limit")
+    await bot.audit(g, f"Dashboard: {session['name']} changed the {cmd.qualified_name} bet limit")
     raise web.HTTPFound(f"/command/{quote(cmd.qualified_name)}?saved={quote(msg)}")
 
 
 CUSTOM_EMOJI = re.compile(r"<a?:\w+:(\d+)>")
 
 
-def _form_or_403(request, form):
-    session = _checked_session(request, form)
+async def _form_or_403(request, form):
+    session = await _checked_session(request, form)
     if session is None:
         raise web.HTTPForbidden(text="Your session expired or the form is invalid. Reload the page and try again.")
     return session
@@ -979,9 +1017,9 @@ def _money_field(name: str, value, placeholder: str = "") -> str:
 
 async def store_page(request: web.Request) -> web.Response:
     """Shop tab: gear item prices and the role shop. Creating new general items isn't supported by the bot yet."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     guild = bot.get_guild(g)
@@ -997,7 +1035,7 @@ async def store_page(request: web.Request) -> web.Response:
         custom = " (custom)" if item_id in overrides else ""
         gear_cards.append(
             "<div class='card searchable' style='margin-bottom:10px'>"
-            f"<h3>{emoji} {html.escape(name)}</h3><p>{html.escape(category)} · price {price:,}{custom}</p>"
+            f"<h3>{emoji} {html.escape(name)}</h3><p>{html.escape(category)} · price {_coins(price)}{custom}</p>"
             f"<p>{html.escape(_rest[-1] if _rest else '')}</p>"
             f"<form method='post' action='/store/item/{quote(item_id)}/price' class='row'>"
             f"<input type='hidden' name='csrf' value='{token}'>{_money_field('price', None, str(price))}"
@@ -1024,9 +1062,17 @@ async def store_page(request: web.Request) -> web.Response:
         f"<label class='field'><select name='role' class='pick' style='width:220px'>{options}</select><span>role</span></label>"
         f"{_money_field('price', None, 'price')}<button class='btn' type='submit'>Add role</button></form></section>")
 
+    bulk_form = (
+        "<section class='panel'><h2>Bulk prices</h2>"
+        "<p class='hint'>One item per line: the item name or id, then the new price. You'll see a review before anything saves.</p>"
+        f"<form method='post' action='/store/bulk'><input type='hidden' name='csrf' value='{token}'>"
+        "<textarea name='prices' rows='5' placeholder='Fishing rod 500' style='width:100%;background:var(--bg);color:var(--text);"
+        "border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit'></textarea>"
+        "<div class='row' style='margin-top:12px'><button class='btn' type='submit'>Review changes</button></div></form></section>")
     body = (
         "<div class='head'><h1>Store</h1><p>Prices for the built-in items and the role shop. Items you create yourself need a bot update first.</p></div>"
         + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
+        + bulk_form
         + "<section class='panel'><h2>Gear</h2>" + "".join(gear_cards) + "</section>"
         + role_form
     )
@@ -1035,7 +1081,7 @@ async def store_page(request: web.Request) -> web.Response:
 
 async def store_item_price(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     from config import SHOP_ITEMS
     item_id = request.match_info["item_id"]
@@ -1055,13 +1101,13 @@ async def store_item_price(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Price must be at least 1.")
         await bot.db.item_price_set(g, item_id, price)
         msg = f"{name} price saved."
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the price of {name}")
+    await bot.audit(g, f"Dashboard: {session['name']} changed the price of {name}")
     raise web.HTTPFound(f"/store?saved={quote(msg)}")
 
 
 async def store_role_add(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     try:
@@ -1075,27 +1121,27 @@ async def store_role_add(request: web.Request) -> web.Response:
     if price < 1:
         raise web.HTTPBadRequest(text="Price must be at least 1.")
     await bot.db.shop_set(g, role_id, price)
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} added {role.name} to the role shop")
+    await bot.audit(g, f"Dashboard: {session['name']} added {role.name} to the role shop")
     raise web.HTTPFound(f"/store?saved={quote(role.name + ' added to the shop.')}")
 
 
 async def store_role_remove(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     role_id = int(request.match_info["role_id"])
     if not await bot.db.shop_remove(g, role_id):
         raise web.HTTPNotFound()
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} removed a role from the role shop")
+    await bot.audit(g, f"Dashboard: {session['name']} removed a role from the role shop")
     raise web.HTTPFound(f"/store?saved={quote('Role removed from the shop.')}")
 
 
 async def pets_page(request: web.Request) -> web.Response:
     """Pets tab: custom server pets, their prices, and a form to create new ones."""
-    session = _admin_session(request)
+    session = await _admin_session(request)
     if session is None:
-        raise web.HTTPFound("/login" if _current_session(request) is None else "/")
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     from cogs.pets import custom_pets_of
@@ -1131,7 +1177,7 @@ async def pets_page(request: web.Request) -> web.Response:
     body = (
         f"<div class='head'><h1>Pets</h1><p>{len(custom_pets_of(g))} of {MAX_CUSTOM_PETS} custom pets. Built-in pets can't be edited here yet.</p></div>"
         + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
-        + "<section class='panel'><h2>Custom pets</h2>" + ("".join(cards) or "<p class='empty'>No custom pets yet.</p>") + "</section>"
+        + "<section class='panel'><h2>Custom pets</h2>" + ("".join(cards) or "<p class='empty'>No custom pets yet. Create one with the form above.</p>") + "</section>"
         + create
     )
     return _shell("Pets", body, bot)
@@ -1139,7 +1185,7 @@ async def pets_page(request: web.Request) -> web.Response:
 
 async def pets_add(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     from cogs.pets import custom_pets_of, find_pet, new_pet_id
@@ -1161,13 +1207,13 @@ async def pets_add(request: web.Request) -> web.Response:
     pid = new_pet_id(g, name)
     PETS[pid] = (name, emoji, rarity)
     await bot.db.custom_pet_save(g, pid, name, emoji, rarity)
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} created the custom pet {name}")
+    await bot.audit(g, f"Dashboard: {session['name']} created the custom pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(name + ' added.')}")
 
 
 async def pets_price(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     from cogs.pets import custom_pets_of
@@ -1187,13 +1233,13 @@ async def pets_price(request: web.Request) -> web.Response:
             raise web.HTTPBadRequest(text="Price must be at least 1.")
         await bot.db.pet_price_set(g, pid, price)
         msg = f"{name} price saved."
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} changed the price of the pet {name}")
+    await bot.audit(g, f"Dashboard: {session['name']} changed the price of the pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(msg)}")
 
 
 async def pets_delete(request: web.Request) -> web.Response:
     form = await request.post()
-    session = _form_or_403(request, form)
+    session = await _form_or_403(request, form)
     bot = request.app["bot"]
     g = int(os.environ["GUILD_ID"])
     from cogs.pets import custom_pets_of
@@ -1204,17 +1250,306 @@ async def pets_delete(request: web.Request) -> web.Response:
     name = custom_pets_of(g)[pid][0]
     await bot.db.custom_pet_delete(g, pid)
     PETS.pop(pid, None)
-    await bot.audit(g, f"Dashboard: {html.escape(session['name'])} deleted the custom pet {name}")
+    await bot.audit(g, f"Dashboard: {session['name']} deleted the custom pet {name}")
     raise web.HTTPFound(f"/pets?saved={quote(name + ' deleted. Anyone who owned it lost it.')}")
 
 
+# ---------- invites, audit trail, command usage, announcements, bulk prices ----------
+
+def _guild_or_503(bot):
+    guild = bot.get_guild(int(os.environ["GUILD_ID"]))
+    if guild is None:
+        raise web.HTTPServiceUnavailable(text="The bot isn't connected to the server yet. Try again in a moment.")
+    return guild
+
+
+def _coins(value) -> str:
+    return f"{value:,}" if isinstance(value, int) else "-"
+
+
+def _when(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+_MENTION_RE = re.compile(r"<@!?(\d+)>")
+
+
+def _pretty_mentions(text: str, guild) -> str:
+    """Escape a logged line and turn <@id> mentions into member names, so the page reads like Discord."""
+    def name(match):
+        member = guild.get_member(int(match.group(1)))
+        return "@" + (member.display_name if member else match.group(1))
+    return html.escape(_MENTION_RE.sub(name, text))
+
+
+def _bar(value: int, top: int) -> str:
+    pct = 0 if top <= 0 else max(2, round(value * 100 / top))
+    return (f"<div style='height:6px;background:var(--line);border-radius:3px;min-width:120px'>"
+            f"<div style='width:{pct}%;height:100%;background:var(--accent);border-radius:3px'></div></div>")
+
+
+async def invites_page(request: web.Request) -> web.Response:
+    session = await _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
+    from cogs.invites import MAX_REWARD
+    bot = request.app["bot"]
+    guild = _guild_or_503(bot)
+    g = guild.id
+    db = bot.db
+    token = _csrf(session)
+    flash = request.query.get("saved")
+    reward = await db.invite_reward(g)
+    board = await db.invite_leaderboard(g, 20)
+    recent = await db.invite_recent(g, 25)
+
+    def name_of(user_id: int) -> str:
+        member = guild.get_member(user_id)
+        return html.escape(member.display_name if member else f"User {user_id}")
+
+    board_rows = [[str(i), name_of(uid), f"{n:,}"] for i, (uid, n) in enumerate(board, 1)]
+    log_rows = [[_when(at) if at else "earlier", name_of(mid), name_of(iid)] for mid, iid, at in recent]
+    body = (
+        "<div class='head'><h1>Invites</h1><p>Who brought people in, and the reward paid for each join.</p></div>"
+        + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
+        + "<section class='panel'><h2>Reward</h2>"
+        f"<p class='hint'>Coins paid to the inviter for each new member. Currently <b>{reward:,}</b>. 0 turns it off.</p>"
+        f"<form method='post' action='/invites/reward'><input type='hidden' name='csrf' value='{token}'>"
+        f"<div class='row'><label class='field'><input name='amount' type='number' min='0' max='{MAX_REWARD}' value='{reward}'>"
+        "<span>coins</span></label><button class='btn' type='submit'>Save reward</button></div></form></section>"
+        "<section class='panel'><h2>Leaderboard</h2>"
+        + (_table(["#", "Member", "Invites"], board_rows) if board_rows else "<p class='empty'>Nobody has invited anyone yet. Invites count once someone joins with a link.</p>")
+        + "</section>"
+        "<section class='panel'><h2>Recent joins</h2>"
+        + (_table(["When", "Joined", "Invited by"], log_rows) if log_rows else "<p class='empty'>No joins logged yet.</p>")
+        + "</section>"
+    )
+    return _shell("Invites", body, bot)
+
+
+async def invites_reward(request: web.Request) -> web.Response:
+    from cogs.invites import MAX_REWARD
+    form = await request.post()
+    session = await _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    try:
+        amount = int(form.get("amount") or 0)
+    except ValueError:
+        raise web.HTTPBadRequest(text="Use a whole number for the reward.")
+    if not 0 <= amount <= MAX_REWARD:
+        raise web.HTTPBadRequest(text=f"The reward must be from 0 to {MAX_REWARD:,}.")
+    await bot.db.invite_reward_set(g, amount)
+    await bot.audit(g, f"Dashboard: {session['name']} set the invite reward to {amount:,}.")
+    raise web.HTTPFound(f"/invites?saved={quote('Invite reward saved.')}")
+
+
+async def audit_page(request: web.Request) -> web.Response:
+    session = await _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    guild = _guild_or_503(bot)
+    rows = await bot.db.staff_log_recent(guild.id, 150)
+    table_rows = [[_when(at), _pretty_mentions(text, guild)] for at, text in rows]
+    body = ("<div class='head'><h1>Audit log</h1><p>Every staff and dashboard change, newest first. "
+            "Includes admin money changes, cooldowns, prices, invite rewards and announcements.</p></div>"
+            "<section class='panel'><h2>Changes</h2>"
+            + (_table(["When", "Change"], table_rows) if table_rows else "<p class='empty'>Nothing logged yet.</p>")
+            + "</section>")
+    return _shell("Audit log", body, bot)
+
+
+async def usage_page(request: web.Request) -> web.Response:
+    session = await _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
+    bot = request.app["bot"]
+    guild = _guild_or_503(bot)
+    top = await bot.db.usage_top(guild.id, 30)
+    total = sum(n for _, n in top)
+    biggest = top[0][1] if top else 0
+    rows = [[f"<code>{html.escape(cmd)}</code>", f"{n:,}", _bar(n, biggest)] for cmd, n in top]
+    body = ("<div class='head'><h1>Command usage</h1><p>How often each command has run on this server, "
+            f"most used first. {total:,} runs counted across the top {len(top)}.</p></div>"
+            "<section class='panel'><h2>Top commands</h2>"
+            + (_table(["Command", "Runs", ""], rows) if rows else "<p class='empty'>No commands have run yet.</p>")
+            + "</section>")
+    return _shell("Command usage", body, bot)
+
+
+async def announcements_page(request: web.Request) -> web.Response:
+    session = await _admin_session(request)
+    if session is None:
+        raise web.HTTPFound("/login" if await _current_session(request) is None else "/")
+    from cogs.insights import MAX_ANNOUNCEMENTS, MIN_MINUTES, MAX_MINUTES
+    bot = request.app["bot"]
+    guild = _guild_or_503(bot)
+    token = _csrf(session)
+    flash = request.query.get("saved")
+    rows = await bot.db.announce_list(guild.id)
+    cards = []
+    for aid, channel_id, text, minutes, next_at in rows:
+        cards.append(
+            "<div class='card' style='margin-bottom:10px'>"
+            f"<h3>#{aid} · every {minutes} min · <span class='hint' style='margin:0'>in <code>#{html.escape(str(channel_id))}</code></span></h3>"
+            f"<p style='white-space:pre-wrap;color:var(--text)'>{html.escape(text)}</p>"
+            f"<p class='hint'>Next: {_when(next_at)}</p>"
+            f"<form method='post' action='/announcements/{aid}/delete'><input type='hidden' name='csrf' value='{token}'>"
+            "<button class='btn ghost' type='submit'>Remove</button></form></div>")
+    channels = "".join(f"<option value='{c.id}'>#{html.escape(c.name)}</option>" for c in guild.text_channels)
+    full = len(rows) >= MAX_ANNOUNCEMENTS
+    form = (
+        "<section class='panel'><h2>New announcement</h2>"
+        + ("<p class='empty'>The server has the maximum of " + str(MAX_ANNOUNCEMENTS) + " announcements. Remove one first.</p>" if full else
+           f"<form method='post' action='/announcements/add'><input type='hidden' name='csrf' value='{token}'>"
+           f"<div class='row'><label class='field'><select name='channel' style='width:220px;background:var(--bg);color:var(--text);"
+           f"border:1px solid var(--line);border-radius:8px 0 0 8px;padding:10px'>{channels}</select><span>channel</span></label>"
+           f"<label class='field'><input name='minutes' type='number' min='{MIN_MINUTES}' max='{MAX_MINUTES}' value='60'>"
+           "<span>minutes</span></label></div>"
+           "<label class='label'>Message</label>"
+           "<textarea name='text' maxlength='1500' rows='4' required style='width:100%;background:var(--bg);color:var(--text);"
+           "border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit'></textarea>"
+           "<div class='row' style='margin-top:12px'><button class='btn' type='submit'>Schedule</button></div></form>")
+        + "</section>")
+    body = ("<div class='head'><h1>Announcements</h1><p>Messages the bot posts on a timer. The first one goes out after one interval.</p></div>"
+            + (f"<div class='flash'>{html.escape(flash)}</div>" if flash else "")
+            + "<section class='panel'><h2>Scheduled</h2>" + ("".join(cards) or "<p class='empty'>Nothing is scheduled yet.</p>") + "</section>"
+            + form)
+    return _shell("Announcements", body, bot)
+
+
+async def announcements_add(request: web.Request) -> web.Response:
+    from cogs.insights import MAX_ANNOUNCEMENTS, MIN_MINUTES, MAX_MINUTES
+    form = await request.post()
+    session = await _form_or_403(request, form)
+    bot = request.app["bot"]
+    guild = _guild_or_503(bot)
+    g = guild.id
+    try:
+        channel_id = int(form.get("channel") or 0)
+        minutes = int(form.get("minutes") or 0)
+    except ValueError:
+        raise web.HTTPBadRequest(text="Pick a channel and a number of minutes.")
+    channel = guild.get_channel(channel_id)
+    if not hasattr(channel, "send"):
+        raise web.HTTPBadRequest(text="Pick a text channel from this server.")
+    if not MIN_MINUTES <= minutes <= MAX_MINUTES:
+        raise web.HTTPBadRequest(text=f"Minutes must be from {MIN_MINUTES} to {MAX_MINUTES}.")
+    text = (form.get("text") or "").strip()
+    if not 1 <= len(text) <= 1500:
+        raise web.HTTPBadRequest(text="The message must be 1 to 1500 characters.")
+    if len(await bot.db.announce_list(g)) >= MAX_ANNOUNCEMENTS:
+        raise web.HTTPBadRequest(text=f"A server can have up to {MAX_ANNOUNCEMENTS} announcements.")
+    new_id = await bot.db.announce_add(g, channel.id, text, minutes)
+    await bot.audit(g, f"Dashboard: {session['name']} added announcement #{new_id} to #{channel.name} every {minutes} min.")
+    raise web.HTTPFound(f"/announcements?saved={quote(f'Announcement #{new_id} scheduled.')}")
+
+
+async def announcements_delete(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = await _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    aid = int(request.match_info["aid"])
+    if not await bot.db.announce_remove(g, aid):
+        raise web.HTTPNotFound()
+    await bot.audit(g, f"Dashboard: {session['name']} removed announcement #{aid}.")
+    raise web.HTTPFound(f"/announcements?saved={quote(f'Announcement #{aid} removed.')}")
+
+
+def _parse_price_lines(raw: str, items: dict) -> tuple[list[tuple[str, str, int]], list[str]]:
+    """'item price' per line; item is an id or a name. Returns ([(item id, name, price)], [errors])."""
+    by_name = {name.lower(): item_id for item_id, (name, *_rest) in items.items()}
+    changes, errors = [], []
+    for number, line in enumerate((raw or "").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            label, price_text = line.rsplit(None, 1)
+            price = int(price_text)
+        except ValueError:
+            errors.append(f"Line {number}: write the item then the price, like `Fishing rod 500`.")
+            continue
+        item_id = label if label in items else by_name.get(label.lower())
+        if item_id is None:
+            errors.append(f"Line {number}: no item called “{label}”.")
+            continue
+        if not 1 <= price <= 10**9:
+            errors.append(f"Line {number}: the price must be from 1 to 1,000,000,000.")
+            continue
+        changes.append((item_id, items[item_id][0], price))
+    return changes, errors
+
+
+async def store_bulk(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = await _form_or_403(request, form)
+    bot = request.app["bot"]
+    g = int(os.environ["GUILD_ID"])
+    from config import SHOP_ITEMS
+    token = _csrf(session)
+    stage = form.get("stage")
+    if stage == "apply":
+        changes, errors = _parse_price_lines(form.get("payload") or "", SHOP_ITEMS)
+        if errors or not changes:
+            raise web.HTTPBadRequest(text="Nothing to apply. Reload the store and try again.")
+        for item_id, _name, price in changes:
+            await bot.db.item_price_set(g, item_id, price)
+        names = ", ".join(name for _, name, _ in changes)
+        await bot.audit(g, f"Dashboard: {session['name']} changed the prices of {len(changes)} items ({names}).")
+        raise web.HTTPFound(f"/store?saved={quote(f'Updated {len(changes)} prices.')}")
+
+    changes, errors = _parse_price_lines(form.get("prices") or "", SHOP_ITEMS)
+    shop_cog = bot.get_cog("Shop")
+    rows = []
+    percents = []
+    for item_id, name, price in changes:
+        old = shop_cog.price_of(g, item_id) if shop_cog else "-"
+        if isinstance(old, int) and old > 0:
+            change = (price - old) * 100 / old
+            percents.append(change)
+            shown_change = f"{change:+.0f}%"
+        else:
+            shown_change = "-"
+        rows.append([html.escape(name), _coins(old), f"<b>{price:,}</b>", shown_change])
+    summary = ""
+    if percents:
+        average = sum(percents) / len(percents)
+        summary = (f"<p class='hint'>Across {len(percents)} item{'s' if len(percents) != 1 else ''}, "
+                   f"the average price change is <b>{average:+.0f}%</b>. Nothing is saved yet.</p>")
+    error_html = "".join(f"<p class='hint' style='color:var(--text)'>⚠ {html.escape(e)}</p>" for e in errors)
+    if not changes:
+        body = (f"<div class='head'><h1>Bulk prices</h1><p>Nothing valid to change.</p></div>{error_html}"
+                "<p><a class='btn ghost' href='/store'>Back to the store</a></p>")
+        return _shell("Bulk prices", body, bot)
+    payload = "\n".join(f"{item_id} {price}" for item_id, _name, price in changes)
+    body = (
+        "<div class='head'><h1>Review price changes</h1><p>Nothing is saved until you confirm.</p></div>"
+        + error_html
+        + "<section class='panel'><h2>Changes</h2>" + summary + _table(["Item", "Now", "New", "Change"], rows) + "</section>"
+        + f"<form method='post' action='/store/bulk'><input type='hidden' name='csrf' value='{token}'>"
+          f"<input type='hidden' name='stage' value='apply'>"
+          f"<textarea name='payload' hidden>{html.escape(payload)}</textarea>"
+          "<button class='btn' type='submit'>Confirm and save</button> "
+          "<a class='btn ghost' href='/store' style='text-decoration:none'>Cancel</a></form>"
+    )
+    return _shell("Review price changes", body, bot)
+
+
 async def login(request: web.Request) -> web.Response:
+    ip = _client_ip(request)
+    if not LIMITER.allow(f"login:{ip}", LOGIN_LIMIT, LOGIN_WINDOW):
+        if LIMITER.allow(f"alerted:{ip}", 1, LOGIN_WINDOW):
+            await _alert(request, f"Dashboard login rate limit hit from {ip}. Further attempts are being refused.")
+        return _too_many()
     state = secrets.token_urlsafe(24)
     params = {
         "client_id": os.environ["DISCORD_CLIENT_ID"],
         "redirect_uri": f"{_base_url()}/callback",
         "response_type": "code",
-        "scope": "identify guilds",
+        "scope": "identify",
         "state": state,
     }
     response = web.HTTPFound(f"https://discord.com/oauth2/authorize?{urlencode(params)}")
@@ -1223,9 +1558,13 @@ async def login(request: web.Request) -> web.Response:
 
 
 async def callback(request: web.Request) -> web.Response:
+    ip = _client_ip(request)
+    if not LIMITER.allow(f"login:{ip}", LOGIN_LIMIT, LOGIN_WINDOW):
+        return _too_many()
     state = request.query.get("state")
     code = request.query.get("code")
     if not code or not state or state != request.cookies.get(STATE_COOKIE):
+        await _alert(request, f"Dashboard login failed from {ip}: the login link was invalid or expired.")
         return _page("Login failed", "<p>The login link expired or was tampered with. <a href='/login'>Try again</a>.</p>")
 
     async with aiohttp.ClientSession() as http:
@@ -1238,27 +1577,49 @@ async def callback(request: web.Request) -> web.Response:
         })
         if token_resp.status != 200:
             logging.warning("Dashboard login: token exchange failed (%s)", token_resp.status)
+            await _alert(request, f"Dashboard login failed from {ip}: Discord refused the login code.")
             return _page("Login failed", "<p>Discord didn't accept the login. Try again.</p>")
         access = (await token_resp.json())["access_token"]
 
         me_resp = await http.get(f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {access}"})
-        me = await me_resp.json()
+        me = await me_resp.json() if me_resp.status == 200 else {}
+    if "id" not in me:
+        logging.warning("Dashboard login: could not read the Discord user (%s)", me_resp.status)
+        await _alert(request, f"Dashboard login failed from {ip}: Discord didn't return the account.")
+        return _page("Login failed", "<p>Discord didn't return your account. <a href='/login'>Try again</a>.</p>")
 
+    now = time.time()
+    db = request.app["bot"].db
+    if not _is_admin(request.app["bot"], int(me["id"])):
+        await _alert(request, f"Dashboard login refused from {ip}: {me.get('global_name') or me['username']} "
+                              "isn't an Administrator on this server.")
+        return _page("Not allowed", "<p class='hint'>That Discord account isn't an Administrator on this server.</p>")
+    await _alert(request, f"Dashboard login: {me.get('global_name') or me['username']} from {ip}.")
+    await db.session_purge(now)
     sid = secrets.token_urlsafe(32)
-    _sessions[sid] = {
-        "user_id": int(me["id"]),
-        "name": me.get("global_name") or me["username"],
-        "expires": time.time() + SESSION_SECONDS,
-    }
+    await db.session_put(sid, int(me["id"]), me.get("global_name") or me["username"], secrets.token_urlsafe(16),
+                         now + SESSION_SECONDS, now + FRESH_SECONDS)
     response = web.HTTPFound("/")
     response.set_cookie(SESSION_COOKIE, sid, **_cookie_kwargs(SESSION_SECONDS))
     response.del_cookie(STATE_COOKIE, path="/")
     raise response
 
 
+async def logout_everywhere(request: web.Request) -> web.Response:
+    form = await request.post()
+    session = await _form_or_403(request, form)
+    bot = request.app["bot"]
+    ended = await bot.db.session_delete_user(session["user_id"])
+    await _alert(request, f"{session['name']} logged out every dashboard session ({ended} ended).")
+    response = web.HTTPFound("/")
+    response.del_cookie(SESSION_COOKIE, path="/")
+    raise response
+
+
 async def logout(request: web.Request) -> web.Response:
     sid = request.cookies.get(SESSION_COOKIE)
-    _sessions.pop(sid, None)
+    if sid:
+        await request.app["bot"].db.session_delete(sid)
     response = web.HTTPFound("/")
     response.del_cookie(SESSION_COOKIE, path="/")
     raise response
@@ -1273,11 +1634,20 @@ async def start(bot) -> web.AppRunner:
     app.router.add_get("/login", login)
     app.router.add_get("/callback", callback)
     app.router.add_get("/logout", logout)
+    app.router.add_post("/logout-everywhere", logout_everywhere)
     app.router.add_get("/overview", overview)
     app.router.add_get("/commands", commands_page)
     app.router.add_get("/admin", admin_page)
     app.router.add_get("/appearance", appearance_page)
     app.router.add_get("/store", store_page)
+    app.router.add_post("/store/bulk", store_bulk)
+    app.router.add_get("/invites", invites_page)
+    app.router.add_post("/invites/reward", invites_reward)
+    app.router.add_get("/audit", audit_page)
+    app.router.add_get("/usage", usage_page)
+    app.router.add_get("/announcements", announcements_page)
+    app.router.add_post("/announcements/add", announcements_add)
+    app.router.add_post("/announcements/{aid:\\d+}/delete", announcements_delete)
     app.router.add_post("/store/item/{item_id}/price", store_item_price)
     app.router.add_post("/store/role/add", store_role_add)
     app.router.add_post("/store/role/{role_id}/remove", store_role_remove)

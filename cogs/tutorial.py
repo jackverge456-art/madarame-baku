@@ -89,9 +89,17 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
     bank = (
         f"• `{p}deposit <amount>` and `{p}withdraw <amount>` move coins between cash and bank.\n"
         "• Cash can be robbed. The bank can't be.\n"
+        "• If admins remove money you don't have, the bank can go negative. That's debt: depositing pays it off, and you can't withdraw until it's cleared.\n"
         f"• `{p}give @member <amount>` sends cash to a member. Amounts can be `500`, `2k`, `1.5m`, `half` or `all`.\n"
         "• Admins can limit how much one payment can send. If it's on, going over the limit gets you a warning first.\n"
         f"• `{p}money` shows your cash, bank and net worth. `{p}leaderboard` ranks members. `{p}rate` shows the base rate.")
+
+    invites = (
+        "Bring friends in and get paid for it.\n"
+        f"• Share your invite link. When someone joins through it, you get the reward admins set for each join.\n"
+        f"• A member who leaves and rejoins never pays out again.\n"
+        f"• `{p}inviteboard` shows who has brought in the most people.\n"
+        "• The bot needs to read invites for this to work, so tell an admin if rewards aren't paying out.")
 
     def games_for(categories):
         out = []
@@ -167,6 +175,7 @@ def _topics(p: str) -> dict[str, tuple[str, str, callable]]:
         "commands": ("Command list", "Every command, grouped", commands_embeds),
         "roles": ("Roles", "Booster and Kakerou membership perks", static("Roles", roles)),
         "channels": ("Channel rules", "Locks, blocked commands and the chat cooldown", static("Channel rules", channels)),
+        "invites": ("Invites", "Rewards for bringing members in", static("Invites", invites)),
     }
 
 

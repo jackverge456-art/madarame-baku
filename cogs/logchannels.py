@@ -10,6 +10,7 @@ LABELS = {
     "transactions": "money changes: game results, work, crime, shop, gifts, debt",
     "staff": "every staff (restricted) command that is run",
     "other": "pet XP, pet finds, tamed pets, broken gear",
+    "invites": "every member who joins through an invite link, and who invited them",
     "updates": "what changed in each new build of the bot (features and fixes)",
 }
 
@@ -56,6 +57,13 @@ class LogChannels(commands.Cog):
     async def log_other(self, ctx: commands.Context, channel: Optional[discord.TextChannel] = None,
                         disable: bool = False):
         await self._set(ctx, "other", channel, disable)
+
+    @log.command(name="invites", description="Log every member who joins through an invite into a channel")
+    @commands.guild_only()
+    @app_commands.describe(channel="Channel to log to", disable="Turn this log off")
+    async def log_invites(self, ctx: commands.Context, channel: Optional[discord.TextChannel] = None,
+                          disable: bool = False):
+        await self._set(ctx, "invites", channel, disable)
 
     @log.command(name="updates", description="Post what changed in each new build into a channel")
     @commands.guild_only()

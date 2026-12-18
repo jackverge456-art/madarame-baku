@@ -65,6 +65,14 @@ async def _view_scheduled_task(self, item, interaction: discord.Interaction):
         _apply_edge(interaction)
     except Exception:
         logging.exception("Could not look up the house edge for a button click; using the server edge")
+    # A game that already paid out or ended must not act on a second click: two quick clicks could both settle it.
+    if getattr(self, "done", False):
+        if not interaction.response.is_done():
+            try:
+                await interaction.response.send_message("That round is already over.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+        return
     try:
         item._refresh_state(interaction, interaction.data)  # type: ignore
         allow = await item._run_checks(interaction) and await self.interaction_check(interaction)

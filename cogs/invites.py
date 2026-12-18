@@ -1,0 +1,145 @@
+"""Invite rewards. When a member joins through someone's invite link, that person is paid coins (set by an admin with
+invitereward). The bot compares each invite's use count before and after a join to work out which invite was used.
+
+Needs the Manage Server permission so the bot can read the invites. A member who leaves and rejoins never pays twice.
+"""
+import asyncio
+import logging
+from typing import Optional
+
+import discord
+from discord.ext import commands
+
+import activity
+from config import fmt
+
+MAX_REWARD = 1_000_000_000
+
+
+class Invites(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        # guild id -> invite code -> (uses, max uses or 0 for unlimited, inviter id or None)
+        self.cache: dict[int, dict[str, tuple[int, int, Optional[int]]]] = {}
+        self.locks: dict[int, asyncio.Lock] = {}
+
+    def _lock(self, guild_id: int) -> asyncio.Lock:
+        return self.locks.setdefault(guild_id, asyncio.Lock())
+
+    async def _snapshot(self, guild: discord.Guild):
+        try:
+            invites = await guild.invites()
+        except discord.HTTPException:
+            logging.warning("Invite rewards: can't read invites in %s (needs Manage Server)", guild.name)
+            return None
+        return {i.code: (i.uses or 0, i.max_uses or 0, i.inviter.id if i.inviter else None) for i in invites}
+
+    async def _refresh(self, guild: discord.Guild):
+        async with self._lock(guild.id):
+            snap = await self._snapshot(guild)
+            if snap is not None:
+                self.cache[guild.id] = snap
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for guild in self.bot.guilds:
+            await self._refresh(guild)
+
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild: discord.Guild):
+        await self._refresh(guild)
+
+    @commands.Cog.listener()
+    async def on_invite_create(self, invite: discord.Invite):
+        if invite.guild is None:
+            return
+        cache = self.cache.setdefault(invite.guild.id, {})
+        cache[invite.code] = (invite.uses or 0, invite.max_uses or 0, invite.inviter.id if invite.inviter else None)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        if member.bot:
+            return
+        guild = member.guild
+        async with self._lock(guild.id):
+            before = self.cache.get(guild.id)
+            now = await self._snapshot(guild)
+            if now is None:
+                return
+            inviter = None
+            if before is not None:
+                # an invite whose use count went up was the one used
+                for code, (uses, _max, inviter_id) in now.items():
+                    if uses > before.get(code, (0, 0, None))[0]:
+                        inviter = inviter_id
+                        break
+                # a single-use invite disappears once used: it was the one if it reached its limit
+                if inviter is None:
+                    for code, (uses, max_uses, inviter_id) in before.items():
+                        if code not in now and max_uses and uses + 1 >= max_uses:
+                            inviter = inviter_id
+                            break
+            self.cache[guild.id] = now
+
+        if inviter is None or inviter == member.id:
+            return
+        is_new = await self.bot.db.invite_join_new(guild.id, member.id, inviter)
+        if not is_new:
+            return
+        amount = await self.bot.db.invite_reward(guild.id)
+        paid = ""
+        if amount > 0:
+            await self.bot.db.add(guild.id, inviter, amount)
+            paid = f" <@{inviter}> got {fmt(amount, guild.id)}."
+            await self.bot.audit(guild.id, f"🎉 {member.mention} joined through <@{inviter}>'s invite.{paid}")
+        activity.invite(guild.id, f"{member.mention} joined through <@{inviter}>'s invite.{paid}")
+
+    @commands.hybrid_command(name="invitereward",
+                             description="Admin: set how many coins a member gets for each person who joins with their invite")
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def invitereward(self, ctx: commands.Context, amount: Optional[int] = None):
+        g = ctx.guild.id
+        if amount is None:
+            current = await self.bot.db.invite_reward(g)
+            return await ctx.send(f"Each invite pays {fmt(current, g)}. Change it with `invitereward <amount>`, "
+                                  f"or use 0 to turn invite rewards off.")
+        if not 0 <= amount <= MAX_REWARD:
+            return await ctx.send(f"❌ Pick an amount from 0 to {MAX_REWARD:,}.")
+        await self.bot.db.invite_reward_set(g, amount)
+        if amount == 0:
+            await ctx.send("✅ Invite rewards are off.")
+        else:
+            await ctx.send(f"✅ Each invite now pays {fmt(amount, g)}.")
+        await self.bot.audit(g, f"{ctx.author.mention} set the invite reward to {fmt(amount, g)}.")
+
+    @commands.hybrid_command(name="inviteboard", description="Top members by how many people they've invited")
+    @commands.guild_only()
+    async def inviteboard(self, ctx: commands.Context):
+        rows = await self.bot.db.invite_leaderboard(ctx.guild.id, 10)
+        if not rows:
+            return await ctx.send("Nobody has invited anyone yet.")
+        lines = [f"**{i}.** <@{inviter}> · {n:,} invite{'s' if n != 1 else ''}"
+                 for i, (inviter, n) in enumerate(rows, 1)]
+        embed = discord.Embed(title="📨 Invite leaderboard", description="\n".join(lines),
+                              color=discord.Color.light_grey())
+        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_command(name="invitelog", description="Admin: latest members who joined through an invite")
+    @commands.guild_only()
+    async def invitelog(self, ctx: commands.Context, count: commands.Range[int, 1, 25] = 15):
+        if not ctx.author.guild_permissions.administrator:
+            return await ctx.send("You need the Administrator permission to use that.")
+        rows = await self.bot.db.invite_recent(ctx.guild.id, count)
+        if not rows:
+            return await ctx.send("No invite joins logged yet.")
+        lines = []
+        for member_id, inviter_id, joined_at in rows:
+            when = f"<t:{int(joined_at)}:R>" if joined_at else "earlier"
+            lines.append(f"{when} · <@{member_id}> joined through <@{inviter_id}>")
+        embed = discord.Embed(title="📜 Invite log", description="\n".join(lines), color=discord.Color.light_grey())
+        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def setup(bot):
+    await bot.add_cog(Invites(bot))

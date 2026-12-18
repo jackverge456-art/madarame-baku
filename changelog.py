@@ -1,9 +1,42 @@
 """What changed in each build. Add a new entry at the top each time you ship a zip.
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
-BUILD = 95
+BUILD = 100
 
 CHANGELOG = {
+    100: [
+        "`history [member]` shows your last 25 game rounds, five per page, with what you bet, what you got back and when. Use the Newer and Older buttons to page through. Only you can page your own history.",
+        "History covers games from this build onwards. Each round counts the bet and every payout, including buttons pressed later.",
+    ],
+    99: [
+        "Shop rotation: three shop items are featured each week, 25% off, the same for everyone on the server. They change every Monday (UTC) and show ⭐ in the shop.",
+        "`event doublepay <hours>` (admins) doubles work and daily pay for a few hours. `event` shows what's running, `event stop` ends it.",
+        "Pet trades: when a player is offered coins for a pet, they can counter once with a new price. The offerer then accepts or declines.",
+        "Dashboard: the bulk price preview shows each change as a percentage and the average change, before anything is saved.",
+    ],
+    98: [
+        "`gift @member <amount> [note]` wraps coins for someone. They see it with `gifts` and open it with `opengift` (one number, or all).",
+        "Hall of fame: at the start of each month the top members are saved as that season's results. `halloffame` shows the last six months' top three.",
+        "Server goal: admins set a weekly target with `servergoal <target>`. Reaching it pays everyone who played that week. `servergoals` shows progress.",
+    ],
+    97: [
+        "Bounty board: three bounties a day, the same for everyone on a server. Finish one for its reward, finish all three for a bonus. Admins post it with `bountyboard #channel`, and `bounties` shows your progress. It resets at midnight UTC.",
+        "Daily streak: claim `daily` on consecutive days for a growing bonus (+1x base rate per day in a row, up to 10 days). Miss a day and it starts again.",
+    ],
+    96: [
+        "Invites: `invitereward <amount>` sets the coins paid for each member who joins through someone's invite (0 turns it off). A member who leaves and rejoins never pays twice.",
+        "`inviteboard` shows the top inviters. `invitelog` (admins) shows recent joins. `log invites #channel` posts every invite join live, like the other logs.",
+        "`undo` (admins) reverses your most recent add money, remove money or remove.",
+        "`announce add #channel <minutes> <message>` posts a message on a timer (5 minutes to a week, up to 10 per server). `announce list` and `announce remove <id>` manage them.",
+        "Dashboard: invites page (reward, leaderboard, recent joins), audit log page, command usage page, announcements page, and bulk price editing on the store with a review before saving.",
+        "Dashboard: the overview refreshes itself every 30 seconds. Changes made from the dashboard need a login from the last 15 minutes. Sessions survive a bot restart.",
+        "Dashboard security: login and change attempts are rate limited, sessions end after 30 minutes unused, the login asks only for your identity, and you can log out everywhere. Login attempts, refusals and logouts are posted to the audit log.",
+        "Autosave files are encrypted when the BACKUP_KEY setting is set. Keep that key somewhere safe: without it the saves can't be read.",
+        "Dashboard sessions are stored as hashes, so a copy of the bot's database can't be used to log in. Admins who were logged in once will need to log in again.",
+        "Fixed: buttons on a game that already ended could be clicked again and pay out twice. Those clicks now get a reply instead.",
+        "Fixed: the store page crashed when a price couldn't be read.",
+        "The tutorial has a new Invites page and explains that admin removals can leave a bank in debt. `info` and the command list cover every new command.",
+    ],
     95: [
         "New `doall` command: runs every income command at once (dig, fish, hunt, slut, work, crime, daily, collect, adventure, exploration) and lists each reply and what it gained in one message. Each command's cooldown still applies.",
         "Admins choose which roles can use doall with `doallroles add @role`, `doallroles remove @role` and `doallroles list`.",

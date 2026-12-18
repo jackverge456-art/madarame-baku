@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 import os
 import re
 import time
@@ -50,7 +51,7 @@ ledger.install()   # tag views with the command that made them, so game payouts 
 
 EXTENSIONS = (
     "cogs.economy", "cogs.games", "cogs.pvp", "cogs.shop",
-    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart", "cogs.banmatch", "cogs.tutorial", "cogs.incomechannel",
+    "cogs.bank", "cogs.pets", "cogs.casino", "cogs.arcade", "cogs.race", "cogs.admin", "cogs.aliases", "cogs.cooldown", "cogs.prefix", "cogs.info", "cogs.help", "cogs.spawns", "cogs.quitgame", "cogs.pvp_games", "cogs.logchannels", "cogs.channellock", "cogs.eternal", "cogs.autosave", "cogs.trading", "cogs.wishlist", "cogs.exclusive", "cogs.repair", "cogs.chart", "cogs.banmatch", "cogs.tutorial", "cogs.incomechannel", "cogs.invites", "cogs.insights", "cogs.bounties", "cogs.community", "cogs.gamehistory",
 )
 
 
@@ -398,6 +399,12 @@ class CurrencyBot(commands.Bot):
 
     async def _activity_before(self, ctx: commands.Context):
         ledger.SOURCE.set(ctx.command.qualified_name if ctx.command else "")
+        if ctx.guild is not None and ctx.command is not None:
+            # every command run gets a round, so a game's bet and its payouts can be matched up for the history
+            round_id = uuid.uuid4().hex
+            ledger.ROUND.set(round_id)
+            ledger.round_begin(round_id, ctx.guild.id, ctx.command.qualified_name)
+            ctx._round_id = round_id
         if ctx.guild is not None and hasattr(ctx.author, "roles"):
             config.apply_house_edge(ctx.guild.id, [r.id for r in ctx.author.roles])
         await self.cooldowns.before_invoke(ctx)
@@ -409,10 +416,14 @@ class CurrencyBot(commands.Bot):
         activity.begin(ctx)
 
     async def _activity_after(self, ctx: commands.Context):
+        round_id = getattr(ctx, "_round_id", None)
+        if round_id is not None:
+            ledger.round_end(round_id)
         await activity.end(ctx)
 
     async def audit(self, guild_id: int, text: str):
-        """Post a line to the server's money audit log channel, if one is set."""
+        """Record a staff change in the audit trail (dashboard page) and post it to the money audit log, if set."""
+        await self.db.staff_log_add(guild_id, text)
         channel_id = self.db.settings(guild_id)["audit_channel"]
         if not channel_id:
             return
