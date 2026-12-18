@@ -125,6 +125,8 @@ RESTRICTED_COMMANDS = {
     "prefix": "Administrator", "exclusive": "Administrator", "robimmunity": "Administrator", "allroles": "Administrator", "houseedge": "Administrator", "houseedge set": "Administrator", "houseedge remove": "Administrator", "petboost": "Administrator", "petboost set": "Administrator", "petboost remove": "Administrator", "stall": "Administrator", "prefix set": "Administrator", "rate change": "Administrator", "income": "Administrator", "log": "Administrator",
     "money audit": "Administrator", "forcequit": "Administrator", "shop add": "Administrator", "shop remove": "Administrator", "shop price": "Administrator", "pet add": "Administrator", "pet remove": "Administrator", "pet move": "Administrator", "pet give": "Administrator", "pet xpset": "Administrator", "pet spawn": "Administrator",
     "incomechannel": "Administrator", "incomemessage": "Administrator", "lock": "Administrator", "unlock": "Administrator", "block": "Administrator", "unblock": "Administrator", "blocked": "Administrator",
+    "invitereward": "Administrator", "invitelog": "Administrator", "bountyboard": "Administrator",
+    "servergoal": "Administrator", "event": "Administrator", "undo": "Administrator", "announce": "Administrator",
 }
 
 
