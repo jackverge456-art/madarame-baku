@@ -69,7 +69,8 @@ def _fetch(url: str, limit: int, workdir: str):
     files = [os.path.join(workdir, f) for f in os.listdir(workdir)]
     if not files:
         return None, None
-    return max(files, key=os.path.getsize), info.get("title")
+    handle = info.get("uploader_id") or info.get("uploader") or info.get("channel")
+    return max(files, key=os.path.getsize), handle
 
 
 class Download(commands.Cog):
@@ -97,7 +98,7 @@ class Download(commands.Cog):
         async with self.slots:
             with tempfile.TemporaryDirectory() as workdir:
                 try:
-                    path, title = await asyncio.to_thread(_fetch, url, limit, workdir)
+                    path, handle = await asyncio.to_thread(_fetch, url, limit, workdir)
                 except yt_dlp.utils.DownloadError:
                     return await ctx.send("Couldn't download that link. It may be private, too long or unsupported.")
                 except Exception:
@@ -108,8 +109,10 @@ class Download(commands.Cog):
                 if os.path.getsize(path) > limit:
                     return await ctx.send("That video is bigger than this server's upload limit.")
                 name = os.path.basename(path)
-                label = discord.utils.escape_markdown(title or "video")
-                await ctx.send(f"📥 **{label}**", file=discord.File(path, filename=name),
+                who = f"@{handle}" if handle else "Unknown uploader"
+                embed = discord.Embed(description=discord.utils.escape_markdown(who),
+                                      colour=discord.Colour.dark_grey())
+                await ctx.send(embed=embed, file=discord.File(path, filename=name),
                                allowed_mentions=discord.AllowedMentions.none())
 
 

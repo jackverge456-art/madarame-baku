@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    151: [
+        "`download` posts the video with the uploader's username in a small embed, instead of the title.",
+    ],
     150: [
         "`all` now includes `train`. `train` without a name uses your strongest pet that isn't at max level.",
         "`announce` is a text command now (no / version), and `/download` appears as a slash command.",
