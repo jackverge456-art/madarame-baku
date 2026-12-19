@@ -156,14 +156,12 @@ class CurrencyBot(commands.Bot):
         self.enable_user_installs()
         guild_id = os.getenv("GUILD_ID")
         if guild_id:
+            # Older builds copied commands to this one server only. Remove those copies so each command shows once,
+            # and sync globally so the commands also work in personal (user-installed) apps.
             guild = discord.Object(id=int(guild_id))
-            self.tree.copy_global_to(guild=guild)
+            self.tree.clear_commands(guild=guild)
             await self.tree.sync(guild=guild)
-            # Remove any global copies registered earlier, otherwise every command shows up twice
-            self.tree.clear_commands(guild=None)
-            await self.tree.sync()
-        else:
-            await self.tree.sync()
+        await self.tree.sync()
 
     def enable_user_installs(self):
         """Let the slash commands work in a person's own apps (installed to them, not a server), including DMs.
