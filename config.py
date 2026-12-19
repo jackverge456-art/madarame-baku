@@ -143,6 +143,10 @@ PREFIX_ONLY_ADMIN = {
 }
 
 
+# Free commands that still get a / version (everything else free is text-only, see bot.prune_free_slash_commands)
+FREE_SLASH = {"download"}
+
+
 def slash_allowed(command_name: str) -> bool:
     """False for commands (or groups) that are prefix only."""
     return not any(command_name == x or command_name.startswith(x + " ") for x in PREFIX_ONLY_ADMIN)

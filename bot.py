@@ -167,7 +167,7 @@ class CurrencyBot(commands.Bot):
         """Remove the / version of every command that needs no permission, so those are text-only (,work).
         Staff commands keep their / versions. Runs before the tree is synced, so Discord drops the removed ones."""
         def keep(name: str) -> bool:
-            return config.slash_allowed(name) and config.required_permission(name) is not None
+            return config.slash_allowed(name) and (config.required_permission(name) is not None or name in config.FREE_SLASH)
 
         def prune(group: app_commands.Group):
             for child in list(group.commands):

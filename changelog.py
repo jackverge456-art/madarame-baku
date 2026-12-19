@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    149: [
+        "`/download` is now a slash command as well as `download <link>`.",
+    ],
     148: [
         "`download <link>` fetches a video from a supported site and posts it in the channel. Videos over 10 minutes, or over the server's upload limit, are refused. One download per minute per person.",
     ],
