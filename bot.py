@@ -153,6 +153,7 @@ class CurrencyBot(commands.Bot):
         await resume_eternal(self)
         await dashboard.server.start(self)   # web login for admins; see dashboard/server.py
         self.prune_free_slash_commands()
+        self.enable_user_installs()
         guild_id = os.getenv("GUILD_ID")
         if guild_id:
             guild = discord.Object(id=int(guild_id))
@@ -163,6 +164,13 @@ class CurrencyBot(commands.Bot):
             await self.tree.sync()
         else:
             await self.tree.sync()
+
+    def enable_user_installs(self):
+        """Let the slash commands work in a person's own apps (installed to them, not a server), including DMs.
+        The Developer Portal's User Install toggle must also be on for this to show up."""
+        for top in self.tree.get_commands():
+            top.allowed_installs = app_commands.AppInstallationType(guild=True, user=True)
+            top.allowed_contexts = app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True)
 
     def prune_free_slash_commands(self):
         """Remove the / version of every command that needs no permission, so those are text-only (,work).
