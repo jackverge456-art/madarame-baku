@@ -511,7 +511,7 @@ CATEGORIES = {
     "Shop": ["shop", "buy", "item info", "repair"],
     "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
-    "Other": ["roll", "chart", "bounties", "history"],
+    "Other": ["roll", "chart", "bounties", "history", "download"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],

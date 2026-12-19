@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    148: [
+        "`download <link>` fetches a video from a supported site and posts it in the channel. Videos over 10 minutes, or over the server's upload limit, are refused. One download per minute per person.",
+    ],
     147: [
         "Bank tax: every 24 hours, a bank balance pays 2% for every 10 million it holds, up to 10%. Balances under 10 million aren't taxed.",
     ],
