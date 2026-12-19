@@ -139,7 +139,7 @@ GRANTABLE_COMMANDS = ("forcequit",)
 # Admin commands that are prefix only: no / version. Their permission checks don't change, and they stay on referee help.
 PREFIX_ONLY_ADMIN = {
     "alias", "banmatch", "clean leaderboard", "cooldown", "cooldowns", "eternalmerchant", "exclusive", "income",
-    "maximum", "money audit", "rate", "pet xpset", "set currency",
+    "maximum", "money audit", "rate", "pet xpset", "set currency", "announce",
 }
 
 

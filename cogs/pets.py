@@ -424,10 +424,13 @@ class Pets(commands.Cog):
             if pid is None or (await db.pet_collection(g, uid)).get(pid, 0) < 1:
                 return await ctx.send(f"You don't have a pet called **{name.strip()}**.", ephemeral=False)
         else:
-            pid = await best_pet(db, g, uid)
+            pid = await best_pet(db, g, uid, below_max=True)     # strongest pet that isn't max level yet
             if pid is None:
-                return await ctx.send("You don't have a pet to train yet. Find one while exploring or buy one "
-                                      "from the merchant.", ephemeral=False)
+                if await best_pet(db, g, uid) is None:
+                    return await ctx.send("You don't have a pet to train yet. Find one while exploring or buy one "
+                                          "from the merchant.", ephemeral=False)
+                return await ctx.send("All your pets are at max level, so there's nothing to train. "
+                                      "Name one to train it anyway.", ephemeral=False)
         emoji, pname, rarity = PETS[pid][1], PETS[pid][0], PETS[pid][2]
         base = db.settings(g)["base_rate"]
         pay = max(1, round(random.randint(*work_range(base)) * TRAIN_FACTOR.get(rarity, 0.6)))

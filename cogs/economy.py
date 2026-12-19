@@ -356,7 +356,7 @@ class Economy(commands.Cog):
         await ctx.send(f"Members with {role.mention} can't be robbed.", ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
     # The income commands commands runs, in the order they're shown. Rob needs a target, so it isn't here.
-    DOALL_COMMANDS = ("dig", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure", "exploration")
+    DOALL_COMMANDS = ("dig", "fish", "hunt", "slut", "work", "crime", "daily", "collect", "adventure", "exploration", "train")
 
     @staticmethod
     def _blocked_reason(e: Exception) -> str:

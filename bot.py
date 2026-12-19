@@ -136,7 +136,8 @@ class CurrencyBot(commands.Bot):
             name = command.qualified_name
             if not config.slash_allowed(name):
                 return None
-            if isinstance(command, app_commands.Group) or config.required_permission(name) is not None:
+            if isinstance(command, app_commands.Group) or config.required_permission(name) is not None \
+                    or name in config.FREE_SLASH:
                 return original(command, *args, **kwargs)
             return None
 

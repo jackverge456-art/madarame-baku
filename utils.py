@@ -203,9 +203,12 @@ def best_gear(owned: set[str], pet: bool = False) -> dict[str, tuple | None]:
     return gear
 
 
-async def best_pet_level(db, guild_id: int, user_id: int) -> tuple[str, int] | None:
-    """Your strongest pet as (pet id, level): rarity and level together decide (a random one on a tie)."""
+async def best_pet_level(db, guild_id: int, user_id: int, below_max: bool = False) -> tuple[str, int] | None:
+    """Your strongest pet as (pet id, level): rarity and level together decide (a random one on a tie).
+    below_max=True leaves out pets already at their max level."""
     owned = {p: v for p, v in (await db.pet_levels(guild_id, user_id)).items() if p in PETS}
+    if below_max:
+        owned = {p: v for p, v in owned.items() if v[0] < pet_max_level(PETS[p][2])}
     if not owned:
         return None
 
@@ -220,9 +223,9 @@ async def best_pet_level(db, guild_id: int, user_id: int) -> tuple[str, int] | N
     return pet_id, level_of(pet_id)
 
 
-async def best_pet(db, guild_id: int, user_id: int) -> str | None:
-    """Your strongest pet (rarity and level), or None if you have none."""
-    best = await best_pet_level(db, guild_id, user_id)
+async def best_pet(db, guild_id: int, user_id: int, below_max: bool = False) -> str | None:
+    """Your strongest pet (rarity and level), or None if you have none. below_max=True skips maxed pets."""
+    best = await best_pet_level(db, guild_id, user_id, below_max)
     return best[0] if best else None
 
 

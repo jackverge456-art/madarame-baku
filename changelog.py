@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    150: [
+        "`all` now includes `train`. `train` without a name uses your strongest pet that isn't at max level.",
+        "`announce` is a text command now (no / version), and `/download` appears as a slash command.",
+    ],
     149: [
         "`/download` is now a slash command as well as `download <link>`.",
     ],
