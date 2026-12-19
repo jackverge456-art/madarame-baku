@@ -109,10 +109,7 @@ class Download(commands.Cog):
                 if os.path.getsize(path) > limit:
                     return await ctx.send("That video is bigger than this server's upload limit.")
                 name = os.path.basename(path)
-                who = f"@{handle}" if handle else "Unknown uploader"
-                embed = discord.Embed(description=discord.utils.escape_markdown(who),
-                                      colour=discord.Colour.dark_grey())
-                await ctx.send(embed=embed, file=discord.File(path, filename=name),
+                await ctx.send(file=discord.File(path, filename=name),
                                allowed_mentions=discord.AllowedMentions.none())
 
 

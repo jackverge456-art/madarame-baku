@@ -3,7 +3,7 @@ The bot posts every build newer than the last one a server saw into its updates 
 
 CHANGELOG = {
     151: [
-        "`download` posts the video with the uploader's username in a small embed, instead of the title.",
+        "`download` posts just the video file, with no title or uploader name.",
     ],
     150: [
         "`all` now includes `train`. `train` without a name uses your strongest pet that isn't at max level.",
