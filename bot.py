@@ -76,6 +76,21 @@ class IncomeBlocked(commands.CheckFailure):
     """Raised when an income command is used in a channel where income commands are blocked."""
 
 
+HOME_INVITE = "discord.gg/kakerou"
+WRONG_SERVER_TEXT = f"This bot only works in the Kakerou server. Join {HOME_INVITE} to use it."
+
+
+def _away_from_home(guild) -> bool:
+    """True when a command comes from a server other than the one whose id is GUILD_ID. DMs aren't a server, so
+    they're not affected. If GUILD_ID isn't set, nothing is blocked."""
+    home = os.getenv("GUILD_ID", "").strip()
+    return guild is not None and home.isdigit() and guild.id != int(home)
+
+
+class WrongServer(commands.CheckFailure):
+    """Raised for a command used in a server other than the home server."""
+
+
 class ChatRecentlyActive(commands.CheckFailure):
     def __init__(self, retry_after: float):
         self.retry_after = retry_after
@@ -121,6 +136,8 @@ class CurrencyBot(commands.Bot):
         self.add_check(self._ban_match_check)                # the BAN match limits what teams and outlaws can do
         self.add_check(self._channel_rules_check)             # locked channels and per-channel blocked commands
         self.add_check(self._income_channel_check)           # income commands blocked in chosen channels (/incomechannel)
+        self.add_check(self._home_server_check)              # only the home server (GUILD_ID) gets commands
+        self.tree.interaction_check = self._tree_home_gate   # the same rule for / commands
         self.add_check(self._general_chat_cooldown_check)   # income commands wait for general chat to go quiet
         self.before_invoke(self._activity_before)   # gives every command its cooldown, and starts activity logging
         self.after_invoke(self._activity_after)
@@ -303,6 +320,17 @@ class CurrencyBot(commands.Bot):
     async def get_context(self, origin, *, cls=ColorContext):
         return await super().get_context(origin, cls=cls)
 
+    def _home_server_check(self, ctx: commands.Context) -> bool:
+        if _away_from_home(ctx.guild):
+            raise WrongServer()
+        return True
+
+    async def _tree_home_gate(self, interaction: discord.Interaction) -> bool:
+        if not _away_from_home(interaction.guild):
+            return True
+        await interaction.response.send_message(WRONG_SERVER_TEXT, ephemeral=True)
+        return False
+
     def _permission_check(self, ctx: commands.Context) -> bool:
         if ctx.guild is not None and ctx.command is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
             raise NoPermission(ctx.command.qualified_name)
@@ -385,6 +413,8 @@ class CurrencyBot(commands.Bot):
         error = getattr(error, "original", error)
         if isinstance(error, commands.CommandNotFound):
             return
+        if isinstance(error, WrongServer):
+            return await ctx.send(WRONG_SERVER_TEXT)
         # Checked before anything else, so a member who can't use a staff command never sees its usage text
         if ctx.command is not None and ctx.guild is not None and lacks_permission(ctx.author, ctx.command.qualified_name):
             return await ctx.send(f"You don't have permission to use `{ctx.command.qualified_name}`.", ephemeral=False)

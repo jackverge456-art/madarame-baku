@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    155: [
+        "The bot only works in the Kakerou server. In any other server, commands reply with an invite to discord.gg/kakerou.",
+    ],
     151: [
         "`download` posts just the video file, with no title or uploader name.",
     ],
