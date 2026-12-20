@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    157: [
+        "Dashboard: a more formal look, with flatter panels, plainer type and status labels that show a word as well as a colour.",
+        "Dashboard tables: filter each table, sort by any column, pick a time range (24 h, 7 days, 30 days) on the audit log and recent joins, filter the audit log by kind, switch to compact rows, and select a row to see it in full.",
+        "Dashboard: a loading bar while pages open, a clear error message when the dashboard can't be reached, and a Pause button and last-updated time for the overview's 30-second refresh.",
+    ],
     156: [
         "Fixed: the announcement for a new member bounty was deleted as soon as it was posted, because the board re-post wiped the channel straight after. It now posts after the board.",
         "Fixed: the database always fell back to its slower journal mode at start-up because of a locked-table error. It now stays in WAL mode where the host supports it.",

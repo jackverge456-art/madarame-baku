@@ -199,13 +199,14 @@ async def home(request: web.Request) -> web.Response:
     return _shell("Dashboard", body, bot)
 
 SHELL_CSS = """
-:root{--mono:ui-monospace,SFMono-Regular,Consolas,'Courier New',monospace;--bg:#0b0d14;--card:#141826;--side:#0f121c;--code:#1b2030;--line:#262c40;--text:#eef0ff;--muted:#9aa3c2;--accent:#7c8cff;--on-accent:#0b0d14;--highlight:#1d2236;--dark:#1b2030;--ghost:#eef0ff;--copy:#1d2236;--slash:#1b2030;--slash-line:#262c40;--rule:#262c40}
+:root{--mono:ui-monospace,SFMono-Regular,Consolas,'Courier New',monospace;--bg:#0b0d14;--card:#141826;--side:#0f121c;--code:#1b2030;--line:#262c40;--text:#eef0ff;--muted:#9aa3c2;--accent:#7c8cff;--on-accent:#0b0d14;--highlight:#1d2236;--dark:#1b2030;--ghost:#eef0ff;--copy:#1d2236;--slash:#1b2030;--slash-line:#262c40;--rule:#262c40;--ok:#3fb27f;--warn:#d9a441;--danger:#e5645c}
 *{box-sizing:border-box}
-body{margin:0;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--bg);background-image:radial-gradient(1100px 520px at 80% -12%,rgba(124,140,255,.18),transparent 62%);background-attachment:fixed;color:var(--text);display:flex;min-height:100vh;-webkit-font-smoothing:antialiased}
+body{margin:0;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:1.5;background:var(--bg);color:var(--text);display:flex;min-height:100vh;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 .search{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 12px;font-size:14px;margin-bottom:20px}
 .side{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:fixed;top:0;bottom:0;overflow-y:auto}
-.brand{font-weight:800;font-size:18px;letter-spacing:-.01em;padding:8px 10px 18px;background:linear-gradient(90deg,var(--text),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;border-bottom:1px solid var(--line);margin-bottom:6px}
+.brand{font-weight:700;font-size:15px;letter-spacing:.02em;padding:8px 10px 16px;color:var(--text);border-bottom:1px solid var(--line);margin-bottom:6px}
+.brand::before{content:'';display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--accent);margin-right:10px;vertical-align:1px}
 .side h4{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--muted);margin:20px 10px 8px;padding-top:12px;border-top:1px solid var(--dark)}
 .nav-list > .nav-sec:first-child h4{border-top:none;padding-top:0;margin-top:8px}
 .side .nav-bar{padding:0 10px 12px;display:flex;gap:6px;flex-wrap:wrap}
@@ -227,21 +228,21 @@ a{color:inherit;text-decoration:none}
 .cmdname a{color:var(--text)}
 .side a.on{background:var(--highlight);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
 .main{margin-left:230px;padding:28px 32px;width:calc(100% - 230px)}
-.head{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-bottom:20px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
-.head h1{margin:0 0 4px;font-size:24px;font-weight:800;letter-spacing:-.01em;color:var(--text)}
+.head{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.head h1{margin:0 0 4px;font-size:22px;font-weight:650;letter-spacing:-.005em;color:var(--text)}
 .head p{margin:0;color:var(--muted);font-size:14px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:24px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:0 6px 20px rgba(0,0,0,.18)}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
 .stat small{font-family:Inter,system-ui,sans-serif;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.1em}
 .stat div{font-size:26px;font-weight:700;color:var(--text);margin-top:6px;font-variant-numeric:tabular-nums}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;transition:border-color .15s}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;transition:border-color .15s}
 .card:hover{border-color:var(--accent)}
 .card h3{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--text)}
 .card p{margin:0 0 10px;font-size:13px;color:var(--muted)}
 .tag{display:inline-block;background:var(--highlight);color:var(--text);border-radius:5px;padding:4px 9px;margin:0 6px 6px 0;font-size:12px;font-weight:600}
 .tag.dim{background:var(--dark);color:var(--muted);font-weight:400}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:20px;scroll-margin-top:20px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:20px;scroll-margin-top:20px}
 .panel h2{margin:0 0 12px;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--muted);font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
@@ -251,7 +252,7 @@ td{padding:8px;border-bottom:1px solid var(--highlight)}
 .field input{width:90px;background:var(--card);border:1px solid var(--line);border-right:none;border-radius:6px 0 0 6px;color:var(--text);padding:10px 12px;font-size:14px}
 .field span{display:flex;align-items:center;padding:0 12px;background:var(--highlight);border:1px solid var(--line);border-radius:0 6px 6px 0;color:var(--muted);font-size:13px}
 .row{display:flex;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
-.btn{background:var(--accent);color:var(--on-accent);border:none;border-radius:999px;padding:9px 18px;font-weight:700;font-size:14px;cursor:pointer;transition:filter .15s,transform .05s}
+.btn{background:var(--accent);color:var(--on-accent);border:1px solid transparent;border-radius:6px;padding:8px 16px;font-weight:600;font-size:14px;cursor:pointer;transition:filter .15s,transform .05s}
 .btn:hover{filter:brightness(1.1)}
 .btn:active{transform:translateY(1px)}
 .btn.ghost{background:transparent;color:var(--ghost);border:1px solid var(--line)}
@@ -262,7 +263,7 @@ td{padding:8px;border-bottom:1px solid var(--highlight)}
 .badge.prefix{background:var(--highlight);color:var(--ghost);border:1px solid var(--line)}
 .label{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:14px 0 6px}
 .codebox{display:flex;justify-content:space-between;align-items:center;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:Consolas,monospace;font-size:14px;color:var(--text)}
-.copy{background:var(--copy);color:var(--on-accent);border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
+.copy{background:var(--copy);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;margin-left:12px}
 .sec-tools{display:none;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .sec-tools .btn{padding:4px 10px;font-size:12px}
 .side .nav-sec > h4{cursor:pointer}
@@ -271,7 +272,9 @@ td{padding:8px;border-bottom:1px solid var(--highlight)}
 .side .nav-sec.collapsed > :not(h4){display:none}
 .nav-searching .side .nav-sec.collapsed > a{display:block}
 .pick{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px 0 0 6px;padding:10px}
-.flash{background:var(--highlight);border:1px solid var(--accent);border-radius:8px;padding:10px 14px;margin-bottom:16px;color:var(--on-accent);font-size:14px}
+.flash{background:var(--highlight);border:1px solid var(--accent);border-left-width:4px;border-radius:6px;padding:10px 14px;margin-bottom:16px;color:var(--text);font-size:14px}
+.flash.error{border-color:var(--danger)}
+.flash.ok{border-color:var(--ok)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .btn[aria-busy='true']{opacity:.7;cursor:progress}
 .panel{overflow-x:auto}
@@ -288,19 +291,92 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .swatch i{position:absolute;bottom:8px;width:26px;height:26px;border-radius:50%;border:1px solid rgba(0,0,0,.2)}
 .swatch i:first-child{left:8px}.swatch i:last-child{left:40px}
 @media (max-width:760px){body{flex-direction:column}.menu-btn{display:block}.side{position:static;width:auto;max-height:0;overflow:hidden;padding:0 14px;border-right:none;border-bottom:1px solid var(--line)}body.menu-open .side{max-height:75vh;overflow-y:auto;padding:18px 14px}.theme-grid{grid-template-columns:repeat(2,1fr)}.main{margin-left:0;width:100%;padding:18px 16px}.stats{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}.head h1{font-size:20px}}
+/* Status pills: a dot plus a word, so the meaning never rests on colour alone */
+.status{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:var(--dark);color:var(--text);white-space:nowrap}
+.status::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status.ok::before,.status[data-state='live']::before{background:var(--ok)}
+.status.warn::before,.status[data-state='paused']::before{background:var(--warn)}
+.status.danger::before,.status[data-state='error']::before{background:var(--danger)}
+/* Table tools: filter, time range, kind, density, row count */
+.tbl-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
+.tbl-q{flex:1 1 220px;max-width:320px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:7px 10px;font:inherit}
+.chips{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.chip{background:transparent;color:var(--muted);border:none;border-right:1px solid var(--line);padding:6px 10px;font:inherit;font-size:12px;cursor:pointer}
+.chip:last-child{border-right:none}
+.chip:hover{color:var(--text)}
+.chip[aria-pressed='true']{background:var(--highlight);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.tbl-count{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+table.data thead th{position:sticky;top:0;background:var(--card);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.th-sort{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.th-sort:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:3px}
+th[aria-sort] .th-sort::after{content:'\\2195';opacity:.45;font-size:11px}
+th[aria-sort='ascending'] .th-sort::after{content:'\\25B2';opacity:1}
+th[aria-sort='descending'] .th-sort::after{content:'\\25BC';opacity:1}
+table.data tbody tr.openable{cursor:pointer}
+table.data tbody tr.openable:hover td{background:var(--highlight)}
+table.data tbody tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tbl-empty td{color:var(--muted);text-align:center;padding:18px}
+body.dense td{padding:4px 8px}
+body.dense th{padding:5px 8px}
+.btn.sm{padding:4px 10px;font-size:12px}
+/* Row detail drawer */
+.drawer-shade{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--card);border-left:1px solid var(--line);z-index:21;padding:20px 22px;overflow-y:auto;box-shadow:-12px 0 32px rgba(0,0,0,.35)}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.drawer-head h2{margin:0;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.kv{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:10px 16px;margin:0}
+.kv dt{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em;padding-top:2px}
+.kv dd{margin:0;word-break:break-word}
+/* Loading bar while a page loads */
+.busy-bar{position:fixed;top:0;left:0;height:2px;width:0;background:var(--accent);z-index:30;opacity:0;transition:opacity .2s}
+html.is-busy .busy-bar{opacity:1;animation:busy 1.2s ease-in-out infinite}
+@keyframes busy{0%{left:0;width:0}50%{left:20%;width:50%}100%{left:100%;width:0}}
+.head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.live{display:inline-flex;align-items:center;gap:8px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}html.is-busy .busy-bar{width:100%}}
 """
 
 
-def _table(headers: list[str], rows: list[list[str]]) -> str:
+def _table(headers: list[str], rows: list[list[str]], times: list[float] | None = None,
+           kinds: list[str] | None = None) -> str:
+    """A data table. The browser script (APP_JS) adds filtering, sorting and a detail drawer to every one.
+    times: a Unix time for each row, which turns on the time-range filter. kinds: a label for each row, which turns
+    on the kind filter. Cells are HTML that the caller has already escaped."""
     numeric_re = re.compile(r"^\W*[+\-\u2212]?[\d,.]+\s*(s|%|x)?\W*$")
     numeric = [bool(rows) and all(numeric_re.match(r[i].strip()) for r in rows if i < len(r) and r[i].strip())
                for i in range(len(headers))]
-    head = "".join(f"<th class='{'num' if numeric[i] else ''}' align='{'right' if numeric[i] else 'left'}'>{h}</th>"
-                   for i, h in enumerate(headers))
-    body = "".join("<tr>" + "".join(f"<td class='{'num' if numeric[i] else ''}'>{c}</td>"
-                                    for i, c in enumerate(row)) + "</tr>" for row in rows)
-    return (f"<table cellpadding='6' style='border-collapse:collapse;width:100%'>"
-            f"<tr style='border-bottom:1px solid var(--line)'>{head}</tr>{body}</table>")
+    head = "".join(f"<th scope='col' class='{'num' if numeric[i] else ''}'>{h}</th>" for i, h in enumerate(headers))
+    body = []
+    for r, row in enumerate(rows):
+        attrs = ""
+        if times is not None and r < len(times) and times[r]:
+            attrs += f" data-ts='{int(times[r])}'"
+        if kinds is not None and r < len(kinds) and kinds[r]:
+            attrs += f" data-kind='{html.escape(kinds[r], quote=True)}'"
+        cells = "".join(f"<td class='{'num' if numeric[i] else ''}'>{c}</td>" for i, c in enumerate(row))
+        body.append(f"<tr{attrs}>{cells}</tr>")
+    return f"<table class='data'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+
+
+def _status(label: str, tone: str = "") -> str:
+    """A status pill: a coloured dot and a word (tone: ok, warn, danger or blank for neutral)."""
+    return f"<span class='status {html.escape(tone, quote=True)}'>{html.escape(label)}</span>"
+
+
+def _audit_kind(text: str) -> tuple[str, str]:
+    """Sort an audit line into a kind for the filter, with a tone for its status pill."""
+    t = text.lower()
+    if any(w in t for w in ("refused", "denied", "failed", "too many", "blocked")):
+        return "Alert", "danger"
+    if any(w in t for w in ("log in", "logged in", "login", "log out", "logged out", "logout", "session")):
+        return "Access", ""
+    if any(w in t for w in ("removed", "reset", "undo", "deleted", "wiped", "cleared")):
+        return "Removal", "warn"
+    if any(w in t for w in ("money", "coins", "bank", "cash", "price", "reward", "rate", "bet")):
+        return "Money", "ok"
+    if "announcement" in t:
+        return "Announcement", ""
+    return "Setting", ""
 
 
 def help_sections(bot) -> dict[str, list[tuple[str, object]]]:
@@ -426,13 +502,27 @@ function markActive() {
   });
 }
 
-function showMessage(text) {
+function showMessage(text, tone) {
   const main = document.querySelector('.main');
   if (!main) return;
   const box = document.createElement('div');
-  box.className = 'flash';
+  box.className = 'flash' + (tone ? ' ' + tone : '');
+  if (tone === 'error') box.setAttribute('role', 'alert');
   box.textContent = text;
   main.prepend(box);
+}
+
+function setBusy(on) {
+  let bar = document.querySelector('.busy-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'busy-bar';
+    bar.setAttribute('aria-hidden', 'true');
+    document.body.prepend(bar);
+  }
+  document.documentElement.classList.toggle('is-busy', on);
+  const main = document.querySelector('.main');
+  if (main) { if (on) main.setAttribute('aria-busy', 'true'); else main.removeAttribute('aria-busy'); }
 }
 
 function swapMain(html, finalUrl, hash, push, keepScroll) {
@@ -445,6 +535,10 @@ function swapMain(html, finalUrl, hash, push, keepScroll) {
   if (push) history.pushState({}, '', finalUrl + (hash || ''));
   applyTheme(savedTheme());
   applyLayout();
+  closeDrawer(false);
+  applyDensity();
+  enhanceTables();
+  applyLive();
   const target = hash ? document.querySelector(hash) : null;
   if (keepScroll) window.scrollTo(0, y);
   else if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
@@ -452,22 +546,29 @@ function swapMain(html, finalUrl, hash, push, keepScroll) {
   markActive();
 }
 
+// Returns true when the page was swapped in. keepScroll marks a background refresh: no loading bar, no messages.
 async function loadPage(url, method, body, push, keepScroll) {
   const u = new URL(url, location.href);
-  const res = await fetch(u.pathname + u.search, { method, body, credentials: 'same-origin' });
-  if (!res.ok) { if (!keepScroll) showMessage(await res.text()); return; }
-  const html = await res.text();
-  const finalUrl = new URL(res.url, location.href);
-  swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push, keepScroll);
+  if (!keepScroll) setBusy(true);
+  try {
+    const res = await fetch(u.pathname + u.search, { method, body, credentials: 'same-origin' });
+    if (!res.ok) {
+      if (!keepScroll) showMessage((await res.text()) || ('The dashboard answered with an error (' + res.status + ').'), 'error');
+      return false;
+    }
+    const html = await res.text();
+    const finalUrl = new URL(res.url, location.href);
+    swapMain(html, finalUrl.pathname + finalUrl.search, u.hash, push, keepScroll);
+    return true;
+  } catch (err) {
+    if (!keepScroll) showMessage("Couldn't reach the dashboard. Check that the bot is running, then try again.", 'error');
+    return false;
+  } finally {
+    if (!keepScroll) setBusy(false);
+  }
 }
 
-// The overview refreshes itself every 30 seconds. It pauses while someone is typing in a box.
-if (location.pathname === '/overview') {
-  setInterval(() => {
-    const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
-    if (!typing && !document.hidden) loadPage(location.pathname + (location.search ? location.search + '&' : '?') + 'poll=1', 'GET', undefined, false, true);
-  }, 30000);
-}
+// The overview's 30-second refresh lives with the live-status controls at the end of this file.
 
 document.addEventListener('input', e => {
   if (e.target.id === 'q') applyFilter();
@@ -652,6 +753,264 @@ function applyCollapsed() {
   document.querySelectorAll('.nav-sec').forEach(sec => sec.classList.toggle('collapsed', saved.includes(sec.dataset.nav)));
 }
 applyCollapsed();
+
+// ---- Data tables: filter, sort, time range, kind, density, and a detail drawer for each row.
+// Filter and sort choices are kept per page and table, so the overview's refresh doesn't reset them.
+const tableState = {};
+const RANGES = [['all', 'All time', 0], ['24h', '24 h', 86400], ['7d', '7 days', 604800], ['30d', '30 days', 2592000]];
+const DENSITY_KEY = 'dash-density';
+const MINUS = String.fromCharCode(8722);
+let drawerReturn = null;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+function numberOf(text) {
+  const n = parseFloat(text.split(MINUS).join('-').replace(/[^0-9.-]/g, ''));
+  return isNaN(n) ? null : n;
+}
+function tableTitle(table) {
+  const panel = table.closest('.panel');
+  const h = panel && panel.querySelector('h2');
+  return h ? h.textContent.trim() : 'Details';
+}
+function dataRows(table) {
+  return [...table.tBodies[0].rows].filter(r => !r.classList.contains('tbl-empty'));
+}
+
+function enhanceTables() {
+  document.querySelectorAll('.main table.data').forEach((table, idx) => {
+    if (table.dataset.enhanced || !table.tHead || !table.tBodies.length) return;
+    table.dataset.enhanced = '1';
+    const key = location.pathname + '#' + idx;
+    table.dataset.key = key;
+    if (!tableState[key]) tableState[key] = { q: '', col: -1, dir: 1, range: 'all', kind: '' };
+    const rows = dataRows(table);
+    const heads = [...table.tHead.rows[0].cells];
+    const title = tableTitle(table);
+    const kinds = [...new Set(rows.map(r => r.dataset.kind).filter(Boolean))].sort();
+    let tools = "<input type='search' class='tbl-q' placeholder='Filter " + esc(title.toLowerCase()) +
+                "' aria-label='Filter " + esc(title) + "'>";
+    if (rows.some(r => r.dataset.ts)) {
+      tools += "<div class='chips' role='group' aria-label='Time range'>" +
+               RANGES.map(([k, l]) => "<button type='button' class='chip' data-range='" + k + "'>" + l + "</button>").join('') +
+               "</div>";
+    }
+    if (kinds.length > 1) {
+      tools += "<div class='chips' role='group' aria-label='Kind'><button type='button' class='chip' data-kind=''>All kinds</button>" +
+               kinds.map(k => "<button type='button' class='chip' data-kind='" + esc(k) + "'>" + esc(k) + "</button>").join('') +
+               "</div>";
+    }
+    tools += "<div class='chips'><button type='button' class='chip' data-density>Compact</button></div>" +
+             "<span class='tbl-count' aria-live='polite'></span>";
+    const bar = document.createElement('div');
+    bar.className = 'tbl-tools';
+    bar.innerHTML = tools;
+    table.before(bar);
+    heads.forEach((th, i) => {
+      if (!th.textContent.trim()) return;
+      th.setAttribute('aria-sort', 'none');
+      th.innerHTML = "<button type='button' class='th-sort' data-col='" + i + "'>" + th.innerHTML + "</button>";
+    });
+    rows.forEach(r => {
+      if (r.querySelector('a, button, input, select, textarea, form')) return;   // rows with their own controls stay as they are
+      r.classList.add('openable');
+      r.tabIndex = 0;
+      r.setAttribute('aria-label', 'Show details: ' + r.textContent.trim().replace(/\\s+/g, ' ').slice(0, 80));
+    });
+    const empty = document.createElement('tr');
+    empty.className = 'tbl-empty';
+    empty.hidden = true;
+    empty.innerHTML = "<td colspan='" + heads.length + "'>No rows match these filters. " +
+                      "<button type='button' class='btn ghost sm' data-clear>Clear filters</button></td>";
+    table.tBodies[0].appendChild(empty);
+    applyTable(table);
+  });
+}
+
+function applyTable(table) {
+  const st = tableState[table.dataset.key];
+  const bar = table.previousElementSibling;
+  const body = table.tBodies[0];
+  const empty = body.querySelector('.tbl-empty');
+  const rows = dataRows(table);
+  if (st.col >= 0) {
+    const numeric = table.tHead.rows[0].cells[st.col].classList.contains('num');
+    const byTime = st.col === 0 && rows.some(r => r.dataset.ts);
+    const value = r => {
+      if (byTime) return Number(r.dataset.ts || 0);
+      const text = (r.cells[st.col] ? r.cells[st.col].textContent : '').trim();
+      if (numeric) { const n = numberOf(text); return n === null ? -Infinity : n; }
+      return text.toLowerCase();
+    };
+    rows.sort((a, b) => { const x = value(a), y = value(b); return (x < y ? -1 : x > y ? 1 : 0) * st.dir; });
+    rows.forEach(r => body.insertBefore(r, empty));
+  }
+  const q = st.q.trim().toLowerCase();
+  const span = (RANGES.find(r => r[0] === st.range) || RANGES[0])[2];
+  const now = Date.now() / 1000;
+  let shown = 0;
+  rows.forEach(r => {
+    const ok = (!q || r.textContent.toLowerCase().includes(q)) &&
+               (!span || (r.dataset.ts && now - Number(r.dataset.ts) <= span)) &&
+               (!st.kind || r.dataset.kind === st.kind);
+    r.hidden = !ok;
+    if (ok) shown++;
+  });
+  empty.hidden = shown > 0 || rows.length === 0;
+  [...table.tHead.rows[0].cells].forEach((th, i) => {
+    if (th.hasAttribute('aria-sort')) th.setAttribute('aria-sort', i === st.col ? (st.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+  if (bar && bar.classList.contains('tbl-tools')) {
+    const input = bar.querySelector('.tbl-q');
+    if (input && input.value !== st.q) input.value = st.q;
+    bar.querySelectorAll('.chip[data-range]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === st.range)));
+    bar.querySelectorAll('.chip[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === st.kind)));
+    bar.querySelectorAll('.chip[data-density]').forEach(b => b.setAttribute('aria-pressed', String(document.body.classList.contains('dense'))));
+    const count = bar.querySelector('.tbl-count');
+    if (count) count.textContent = shown === rows.length ? rows.length + (rows.length === 1 ? ' row' : ' rows')
+                                                        : 'Showing ' + shown + ' of ' + rows.length;
+  }
+}
+
+function applyDensity(dense) {
+  if (dense === undefined) {
+    try { dense = localStorage.getItem(DENSITY_KEY) === '1'; } catch (e) { dense = document.body.classList.contains('dense'); }
+  }
+  document.body.classList.toggle('dense', dense);
+  document.querySelectorAll('.chip[data-density]').forEach(b => b.setAttribute('aria-pressed', String(dense)));
+}
+
+function openDrawer(row) {
+  const table = row.closest('table');
+  closeDrawer(false);
+  const heads = [...table.tHead.rows[0].cells].map(th => th.textContent.trim());
+  let items = [...row.cells].map((td, i) => '<dt>' + esc(heads[i] || 'Detail') + '</dt><dd>' + td.innerHTML + '</dd>').join('');
+  if (row.dataset.ts) items += '<dt>Your time</dt><dd>' + esc(new Date(Number(row.dataset.ts) * 1000).toLocaleString()) + '</dd>';
+  const shade = document.createElement('div');
+  shade.className = 'drawer-shade';
+  shade.dataset.closeDrawer = '1';
+  const box = document.createElement('aside');
+  box.className = 'drawer';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'drawer-title');
+  box.innerHTML = "<div class='drawer-head'><h2 id='drawer-title'>" + esc(tableTitle(table)) + "</h2>" +
+                  "<button type='button' class='btn ghost sm' data-close-drawer='1'>Close</button></div>" +
+                  "<dl class='kv'>" + items + "</dl>";
+  document.body.append(shade, box);
+  drawerReturn = row;
+  box.querySelector('[data-close-drawer]').focus();
+}
+function closeDrawer(restore) {
+  const wasOpen = !!document.querySelector('.drawer');
+  document.querySelectorAll('.drawer, .drawer-shade').forEach(el => el.remove());
+  if (restore === false) return;
+  if (wasOpen && drawerReturn && document.contains(drawerReturn)) drawerReturn.focus();
+  drawerReturn = null;
+}
+
+document.addEventListener('input', e => {
+  if (!e.target.classList || !e.target.classList.contains('tbl-q')) return;
+  const table = e.target.closest('.tbl-tools').nextElementSibling;
+  tableState[table.dataset.key].q = e.target.value;
+  applyTable(table);
+});
+
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-close-drawer]')) { closeDrawer(); return; }
+  if (e.target.closest('#live-toggle')) { setLivePaused(!livePaused()); return; }
+  const bar = e.target.closest('.tbl-tools');
+  if (bar) {
+    const table = bar.nextElementSibling;
+    const st = tableState[table.dataset.key];
+    const range = e.target.closest('.chip[data-range]');
+    const kind = e.target.closest('.chip[data-kind]');
+    if (range) st.range = range.dataset.range;
+    else if (kind) st.kind = kind.dataset.kind;
+    else if (e.target.closest('.chip[data-density]')) {
+      const dense = !document.body.classList.contains('dense');
+      try { localStorage.setItem(DENSITY_KEY, dense ? '1' : '0'); } catch (err) { /* storage blocked: keep it for this visit */ }
+      applyDensity(dense);
+    } else return;
+    applyTable(table);
+    return;
+  }
+  const sort = e.target.closest('.th-sort');
+  if (sort) {
+    const table = sort.closest('table');
+    const st = tableState[table.dataset.key];
+    const col = Number(sort.dataset.col);
+    if (st.col === col) st.dir = -st.dir;
+    else { st.col = col; st.dir = sort.closest('th').classList.contains('num') ? -1 : 1; }   // numbers: biggest first
+    applyTable(table);
+    return;
+  }
+  const clear = e.target.closest('[data-clear]');
+  if (clear) {
+    const table = clear.closest('table');
+    Object.assign(tableState[table.dataset.key], { q: '', range: 'all', kind: '' });
+    applyTable(table);
+    return;
+  }
+  const row = e.target.closest('table.data tbody tr.openable');
+  if (row && !e.target.closest('a, button, input, select, textarea, label')) openDrawer(row);
+});
+
+document.addEventListener('keydown', e => {
+  const drawer = document.querySelector('.drawer');
+  if (drawer) {
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); return; }
+    if (e.key === 'Tab') {                                   // keep focus inside the open drawer
+      const items = [...drawer.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')];
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    return;
+  }
+  const row = e.target.closest && e.target.closest('table.data tbody tr.openable');
+  if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDrawer(row); }
+});
+
+// ---- Overview live status: refresh every 30 seconds unless paused, someone is typing, the tab is hidden
+// or a detail drawer is open. Works however the overview was reached.
+const LIVE_KEY = 'dash-live-paused';
+let pausedForVisit = null;
+let liveNote = '';
+function livePaused() {
+  if (pausedForVisit !== null) return pausedForVisit;
+  try { return localStorage.getItem(LIVE_KEY) === '1'; } catch (e) { return false; }
+}
+function setLivePaused(paused) {
+  pausedForVisit = paused;
+  try { localStorage.setItem(LIVE_KEY, paused ? '1' : '0'); } catch (e) { /* storage blocked: keep it for this visit */ }
+  liveNote = '';
+  applyLive();
+}
+function applyLive() {
+  const status = document.getElementById('live-status');
+  const button = document.getElementById('live-toggle');
+  if (!status || !button) return;
+  const paused = livePaused();
+  button.setAttribute('aria-pressed', String(paused));
+  button.textContent = paused ? 'Resume' : 'Pause';
+  status.dataset.state = paused ? 'paused' : (liveNote.startsWith('Refresh failed') ? 'error' : 'live');
+  status.textContent = paused ? 'Auto-refresh paused' : (liveNote || 'Auto-refresh every 30 s');
+}
+setInterval(async () => {
+  if (location.pathname !== '/overview' || livePaused() || document.hidden || document.querySelector('.drawer')) return;
+  const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+  if (typing) return;
+  const ok = await loadPage(location.pathname + (location.search ? location.search + '&' : '?') + 'poll=1', 'GET', undefined, false, true);
+  liveNote = ok ? 'Updated ' + new Date().toLocaleTimeString() : 'Refresh failed, retrying in 30 s';
+  applyLive();
+}, 30000);
+
+applyDensity();
+enhanceTables();
+applyLive();
 """
 APP_JS = APP_JS_RAW.replace("__THEMES__", json.dumps({k: v["vars"] for k, v in THEMES.items()}))
 
@@ -825,8 +1184,11 @@ async def overview(request: web.Request) -> web.Response:
     default_order = ",".join(sections)
     blocks = "".join(f"<div class='dash-sec' data-sec='{key}'>{content}</div>" for key, content in sections.items())
     body = (
-        f"<div class='head'><h1>{html.escape(guild.name)}</h1>"
+        f"<div class='head'><div class='head-row'><div><h1>{html.escape(guild.name)}</h1>"
         "<p>Read-only overview. Changes are made with bot commands for now.</p></div>"
+        "<div class='live'><span class='status' id='live-status' data-state='live' role='status' aria-live='polite'>"
+        "Auto-refresh every 30 s</span>"
+        "<button class='btn ghost sm' id='live-toggle' type='button' aria-pressed='false'>Pause</button></div></div></div>"
         "<div class='row'><button class='btn ghost edit-only' id='layout-reset' type='button'>Reset layout</button>"
         "<span class='hint edit-only' style='margin:0'>Use Up and Down on a section to move it. Saved in this browser.</span></div>"
         f"<div id='dash-sections' data-default='{default_order}'>{blocks}</div>"
@@ -1383,7 +1745,8 @@ async def invites_page(request: web.Request) -> web.Response:
         + (_table(["#", "Member", "Invites"], board_rows) if board_rows else "<p class='empty'>Nobody has invited anyone yet. Invites count once someone joins with a link.</p>")
         + "</section>"
         "<section class='panel'><h2>Recent joins</h2>"
-        + (_table(["When", "Joined", "Invited by"], log_rows) if log_rows else "<p class='empty'>No joins logged yet.</p>")
+        + (_table(["When", "Joined", "Invited by"], log_rows, times=[at for _m, _i, at in recent])
+           if log_rows else "<p class='empty'>No joins logged yet.</p>")
         + "</section>"
     )
     return _shell("Invites", body, bot)
@@ -1413,11 +1776,16 @@ async def audit_page(request: web.Request) -> web.Response:
     bot = request.app["bot"]
     guild = _guild_or_503(bot)
     rows = await bot.db.staff_log_recent(guild.id, 150)
-    table_rows = [[_when(at), _pretty_mentions(text, guild)] for at, text in rows]
+    kinds = [_audit_kind(text) for _at, text in rows]
+    table_rows = [[_when(at), _status(label, tone), _pretty_mentions(text, guild)]
+                  for (at, text), (label, tone) in zip(rows, kinds)]
     body = ("<div class='head'><h1>Audit log</h1><p>Every staff and dashboard change, newest first. "
-            "Includes admin money changes, cooldowns, prices, invite rewards and announcements.</p></div>"
+            "Includes admin money changes, cooldowns, prices, invite rewards and announcements. "
+            "Filter by time or kind, and select a row to see it in full.</p></div>"
             "<section class='panel'><h2>Changes</h2>"
-            + (_table(["When", "Change"], table_rows) if table_rows else "<p class='empty'>Nothing logged yet.</p>")
+            + (_table(["When", "Kind", "Change"], table_rows, times=[at for at, _t in rows],
+                      kinds=[label for label, _tone in kinds])
+               if table_rows else "<p class='empty'>Nothing logged yet. Staff and dashboard changes appear here.</p>")
             + "</section>")
     return _shell("Audit log", body, bot)
 
