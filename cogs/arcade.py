@@ -59,6 +59,8 @@ class HighLowDiceView(OwnedView):
 
 # ---------- Mines ----------
 
+HIDDEN_TILE = "⬛"   # an unopened tile
+
 class MinesView(OwnedView):
     """4 rows of 5 tiles. Safe tiles raise the multiplier, a mine ends the round."""
     game = "💣 Mines"
@@ -70,7 +72,9 @@ class MinesView(OwnedView):
         self.safe: set[int] = set()
         self.tiles: list[discord.ui.Button] = []
         for i in range(MINES_TILES):
-            btn = discord.ui.Button(label="\u200b", style=discord.ButtonStyle.secondary, row=i // 5)
+            # Every tile shows one emoji and no text, so all 20 are the same size on mobile. A blank label next to
+            # emoji tiles made Discord's mobile app draw the rows at different widths.
+            btn = discord.ui.Button(emoji=HIDDEN_TILE, style=discord.ButtonStyle.secondary, row=i // 5)
             btn.callback = self.tile_callback(i)
             self.tiles.append(btn)
             self.add_item(btn)

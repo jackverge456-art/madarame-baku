@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    158: [
+        "Mines: every tile is the same size, so the board lines up on phones.",
+    ],
     157: [
         "Dashboard: a more formal look, with flatter panels, plainer type and status labels that show a word as well as a colour.",
         "Dashboard tables: filter each table, sort by any column, pick a time range (24 h, 7 days, 30 days) on the audit log and recent joins, filter the audit log by kind, switch to compact rows, and select a row to see it in full.",
