@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    159: [
+        "Fixed: crash with an auto cash-out could lose when the multiplier jumped past your target and the crash point in "
+        "the same step (for example auto 5.00x, crashed at 5.28x). A target below the crash point now always pays.",
+    ],
     158: [
         "Mines: every tile is the same size, so the board lines up on phones.",
     ],
