@@ -192,6 +192,11 @@ class CrashView(OwnedView):
                 return
             tick = int((loop.time() - start) / TICK_SECONDS)
             m = round(GROWTH_PER_TICK ** tick, 2)
+            # The multiplier moves in steps (4.65x -> 5.35x), so one step can pass both the auto target and the crash
+            # point. A target below the crash point was reached first, so it pays out at the target.
+            if self.auto and self.auto < point and m >= self.auto:
+                self.mult = self.auto
+                return await self.cash(None)
             if m >= point:
                 self.done = True
                 self.stop()
@@ -202,9 +207,6 @@ class CrashView(OwnedView):
                 return await self._edit(embed=e, view=None)
             self.mult = m
             self.cashout.disabled = False
-            if self.auto and m >= self.auto:
-                self.mult = self.auto    # still below the crash point, so cash out exactly at the target
-                return await self.cash(None)
             self._push()
 
     async def cash(self, interaction: discord.Interaction | None):
