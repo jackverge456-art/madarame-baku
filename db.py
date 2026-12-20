@@ -648,9 +648,13 @@ class Database:
         self.conn = await aiosqlite.connect(self.path)
         # WAL mode needs lock files that some hosts' volumes don't support. If it fails, use the simple journal mode.
         try:
-            await self.conn.execute("PRAGMA journal_mode=WAL")
+            # Each PRAGMA returns a row: read it so the statement finishes. An unfinished one made the checkpoint
+            # fail with "database table is locked", which dropped every start back to DELETE mode.
+            async with self.conn.execute("PRAGMA journal_mode=WAL") as cur:
+                await cur.fetchall()
             # Fold any changes left in the -wal file into the main database file, so it always holds everything
-            await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            async with self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)") as cur:
+                await cur.fetchall()
             logging.info("Database journal mode: WAL")
         except sqlite3.OperationalError as e:
             logging.warning("WAL mode failed (%s); using DELETE journal mode instead", e)

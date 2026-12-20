@@ -8,8 +8,6 @@ import logging
 
 import discord
 
-from config import fmt
-
 GAMES = ["duel", "pet duel", "rock paper scissors", "diceduel", "carduel", "oddeven", "quickdraw", "nim", "closest"]
 
 _bot = None

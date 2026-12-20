@@ -89,15 +89,13 @@ class Bounties(commands.Cog):
         amount = random.randint(RANDOM_BOUNTY_MIN, RANDOM_BOUNTY_MAX)
         bounty_id = await db.bounty_place(g, self.bot.user.id, target.id, amount, game)
         await db.random_bounty_set(g, now)
-        await self.refresh_board(g)
-        await self._announce(g, f"🎲 A random bounty is up: **#{bounty_id}** · **{fmt(amount, g)}** on {target.mention} "
+        await self._publish(g, f"🎲 A random bounty is up: **#{bounty_id}** · **{fmt(amount, g)}** on {target.mention} "
                                 f"for **{game}**. Beat them to claim it.")
 
     def _base(self, guild_id: int) -> int:
         return self.bot.db.settings(guild_id)["base_rate"]
 
     def _board_embed(self, guild_id: int, day: int) -> discord.Embed:
-        base = self._base(guild_id)
         e = discord.Embed(title="📋 Bounty board",
                           description="Three bounties for today. Finish one to get paid, finish all three for a bonus.\n"
                                       "Use `bounties` to see your progress. The board resets at midnight UTC.",
@@ -129,6 +127,12 @@ class Bounties(commands.Cog):
                                allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             logging.warning("Bounty board: couldn't post in %s", channel_id)
+
+    async def _publish(self, guild_id: int, text: str):
+        """Re-post the board, then announce. Re-posting wipes the channel, so announcing first would delete the
+        announcement straight away."""
+        await self.refresh_board(guild_id)
+        await self._announce(guild_id, text)
 
     async def refresh_board(self, guild_id: int):
         """Re-post the board so the member bounties on it are current (also used by the economy wipe)."""
@@ -246,9 +250,8 @@ class Bounties(commands.Cog):
         where = "any game" if game == "any" else f"**{game}**"
         await ctx.send(f"🎯 Bounty **#{bounty_id}** is up: **{fmt(amount, g)}** on {member.mention} for {where}. "
                        f"Beat them to claim it.", allowed_mentions=discord.AllowedMentions.none())
-        await self._announce(g, f"🎯 {ctx.author.mention} put a bounty of **{fmt(amount, g)}** on {member.mention} "
-                                f"for {where} (#{bounty_id}).")
-        await self.refresh_board(g)
+        await self._publish(g, f"🎯 {ctx.author.mention} put a bounty of **{fmt(amount, g)}** on {member.mention} "
+                               f"for {where} (#{bounty_id}).")
 
     @commands.hybrid_command(name="bountylist", description="Open bounties on members")
     @commands.guild_only()

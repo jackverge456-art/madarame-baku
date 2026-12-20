@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    156: [
+        "Fixed: the announcement for a new member bounty was deleted as soon as it was posted, because the board re-post wiped the channel straight after. It now posts after the board.",
+        "Fixed: the database always fell back to its slower journal mode at start-up because of a locked-table error. It now stays in WAL mode where the host supports it.",
+    ],
     155: [
         "The bot only works in the Kakerou server. In any other server, commands reply with an invite to discord.gg/kakerou.",
     ],
