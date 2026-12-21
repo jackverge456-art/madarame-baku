@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    160: [
+        "Your favourite pet is the one you use: `train` with no name, pet duels and pet races now pick your favourite "
+        "(set with `pet favourite <pet>`) instead of your highest-level pet. With several favourites, the strongest of "
+        "them is used. With none, it's your strongest pet, as before.",
+    ],
     159: [
         "Fixed: crash with an auto cash-out could lose when the multiplier jumped past your target and the crash point in "
         "the same step (for example auto 5.00x, crashed at 5.28x). A target below the crash point now always pays.",

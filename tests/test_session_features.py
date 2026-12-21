@@ -101,6 +101,9 @@ class TrainPetChoiceTests(unittest.IsolatedAsyncioTestCase):
             async def pet_levels(self, guild_id, user_id):
                 return {legendary: (pet_max_level("Legendary"), 0, 0.0), common: (3, 0, 0.0)}
 
+            async def user_favourites(self, guild_id, user_id):
+                return set()
+
         self.assertEqual((await best_pet_level(DB(), 1, 1))[0], legendary)                 # strongest overall
         self.assertEqual((await best_pet_level(DB(), 1, 1, below_max=True))[0], common)    # strongest not maxed
 
@@ -113,7 +116,61 @@ class TrainPetChoiceTests(unittest.IsolatedAsyncioTestCase):
             async def pet_levels(self, guild_id, user_id):
                 return {pid: (pet_max_level(PETS[pid][2]), 0, 0.0)}
 
+            async def user_favourites(self, guild_id, user_id):
+                return set()
+
         self.assertIsNone(await best_pet_level(DB(), 1, 1, below_max=True))
+
+
+class FavouritePetChoiceTests(unittest.IsolatedAsyncioTestCase):
+    """Train, pet duels and races use your favourite pet. With no favourite, your strongest pet."""
+
+    def pets(self):
+        from config import PETS
+        by_rarity = {}
+        for pid, (_name, _emoji, rarity) in PETS.items():
+            by_rarity.setdefault(rarity, []).append(pid)
+        return by_rarity
+
+    def db(self, levels, favourites):
+        class DB:
+            async def pet_levels(self, guild_id, user_id):
+                return dict(levels)
+
+            async def user_favourites(self, guild_id, user_id):
+                return set(favourites)
+        return DB()
+
+    async def test_a_weaker_favourite_beats_a_stronger_pet(self):
+        from utils import best_pet, best_pet_level
+        p = self.pets()
+        legendary, common = p["Legendary"][0], p["Common"][0]
+        db = self.db({legendary: (20, 0, 0.0), common: (1, 0, 0.0)}, {common})
+        self.assertEqual(await best_pet_level(db, 1, 1), (common, 1))
+        self.assertEqual(await best_pet(db, 1, 1, below_max=True), common)
+
+    async def test_strongest_of_several_favourites(self):
+        from utils import best_pet
+        p = self.pets()
+        legendary, epic, common = p["Legendary"][0], p["Epic"][0], p["Common"][0]
+        db = self.db({legendary: (20, 0, 0.0), epic: (5, 0, 0.0), common: (5, 0, 0.0)}, {epic, common})
+        self.assertEqual(await best_pet(db, 1, 1), epic)
+
+    async def test_favourite_you_no_longer_own_is_ignored(self):
+        from utils import best_pet
+        p = self.pets()
+        legendary, common = p["Legendary"][0], p["Common"][0]
+        db = self.db({legendary: (5, 0, 0.0)}, {common})
+        self.assertEqual(await best_pet(db, 1, 1), legendary)
+
+    async def test_maxed_favourites_leave_nothing_to_train(self):
+        from config import pet_max_level
+        from utils import best_pet
+        p = self.pets()
+        legendary, common = p["Legendary"][0], p["Common"][0]
+        db = self.db({legendary: (3, 0, 0.0), common: (pet_max_level("Common"), 0, 0.0)}, {common})
+        self.assertIsNone(await best_pet(db, 1, 1, below_max=True))    # train then says the favourite is maxed
+        self.assertEqual(await best_pet(db, 1, 1), common)              # duels and races still use it
 
 
 if __name__ == "__main__":

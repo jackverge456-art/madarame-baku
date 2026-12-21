@@ -189,7 +189,7 @@ GAMES = {
         payouts="The winner takes the pot. A tie or a timeout returns both bets."),
     "race": dict(
         title="🏁 Pet race", usage="race",
-        about=f"Join the lobby with your best pet (up to 6 players, wild pets fill the open lanes), then everyone bets "
+        about=f"Join the lobby with your favourite pet, or your best if you have no favourite (up to 6 players, wild pets fill the open lanes), then everyone bets "
               f"on the winner. The race starts after {config.RACE_LOBBY_SECONDS}s or when the host presses Start, "
               f"and betting stays open for {config.RACE_BET_SECONDS}s. "
               f"Rarer pets and higher levels are faster. You race with your strongest "
@@ -198,7 +198,7 @@ GAMES = {
         payouts="Each lane has a chance to win, shown on the bet screen. Rarer and higher level pets have better chances. If your pet wins you also earn a bonus."),
     "pet duel": dict(
         title="🐾 Pet duel", usage="pet duel <member> <bet>",
-        about="Your strongest pet (rarity and level) fights theirs, with the same moves as a duel. Stats come from the "
+        about="Your favourite pet (or your strongest, by rarity and level, if you have no favourite) fights theirs, with the same moves as a duel. Stats come from the "
               "pet's rarity and level plus any pet gear from the shop. Both pets earn XP, double for the winner.\n"
               f"Stats at level {config.PET_MAX_LEVEL} (a lower level pet is weaker, and each "
               f"level adds a bit more):\n" + "\n".join(
@@ -425,7 +425,8 @@ GAMES.update({
         payouts="You are paid for every role that is off cooldown at once."),
     "train": dict(
         title="🏋️ Train", usage="train [pet]",
-        about="Train one of your pets to earn coins. Without a name your strongest pet trains.",
+        about="Train one of your pets to earn coins. Without a name your favourite pet trains (or your strongest, "
+              "if you have no favourite).",
         payouts=f"Pets earn a share of work pay, and rarer pets earn more. Cooldown: {_hours(config.TRAIN_COOLDOWN)}."),
     "money": dict(
         title="💰 Money", usage="money [member]",

@@ -416,7 +416,7 @@ class Pets(commands.Cog):
 
     @commands.hybrid_command(description="Train a pet to earn coins. Rarer pets earn more")
     @commands.guild_only()
-    @app_commands.describe(name="The pet to train (your strongest if you leave it out)")
+    @app_commands.describe(name="The pet to train (your favourite, or your strongest, if you leave it out)")
     async def train(self, ctx: commands.Context, *, name: str = ""):
         g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
         if name.strip():
@@ -424,12 +424,13 @@ class Pets(commands.Cog):
             if pid is None or (await db.pet_collection(g, uid)).get(pid, 0) < 1:
                 return await ctx.send(f"You don't have a pet called **{name.strip()}**.", ephemeral=False)
         else:
-            pid = await best_pet(db, g, uid, below_max=True)     # strongest pet that isn't max level yet
+            pid = await best_pet(db, g, uid, below_max=True)     # favourite (else strongest) pet not at max level
             if pid is None:
                 if await best_pet(db, g, uid) is None:
                     return await ctx.send("You don't have a pet to train yet. Find one while exploring or buy one "
                                           "from the merchant.", ephemeral=False)
-                return await ctx.send("All your pets are at max level, so there's nothing to train. "
+                which = "favourite pets are" if await db.user_favourites(g, uid) else "pets are"
+                return await ctx.send(f"All your {which} at max level, so there's nothing to train. "
                                       "Name one to train it anyway.", ephemeral=False)
         emoji, pname, rarity = PETS[pid][1], PETS[pid][0], PETS[pid][2]
         base = db.settings(g)["base_rate"]

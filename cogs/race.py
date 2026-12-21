@@ -40,7 +40,7 @@ class LobbyView(discord.ui.View):
         e.set_footer(text=f"Starts in {RACE_LOBBY_SECONDS}s")
         return e
 
-    @discord.ui.button(label="Join with my best pet", emoji="🐾", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Join with my pet", emoji="🐾", style=discord.ButtonStyle.success)
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in self.joined:

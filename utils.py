@@ -204,9 +204,14 @@ def best_gear(owned: set[str], pet: bool = False) -> dict[str, tuple | None]:
 
 
 async def best_pet_level(db, guild_id: int, user_id: int, below_max: bool = False) -> tuple[str, int] | None:
-    """Your strongest pet as (pet id, level): rarity and level together decide (a random one on a tie).
+    """The pet you use in train, pet duels and races, as (pet id, level). If you've favourited any pets you own, only
+    those count; otherwise all your pets do. The strongest wins: rarity and level together (a random one on a tie).
     below_max=True leaves out pets already at their max level."""
     owned = {p: v for p, v in (await db.pet_levels(guild_id, user_id)).items() if p in PETS}
+    favs = await db.user_favourites(guild_id, user_id)
+    favourites = {p: v for p, v in owned.items() if p in favs}
+    if favourites:
+        owned = favourites
     if below_max:
         owned = {p: v for p, v in owned.items() if v[0] < pet_max_level(PETS[p][2])}
     if not owned:

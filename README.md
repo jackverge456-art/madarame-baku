@@ -131,7 +131,7 @@ The store lists everything cheapest first and has two tabs: **Items** (and roles
 In a duel your best weapon and best armour are used automatically (minimum 1 damage). Items are defined in `config.py` (`SHOP_ITEMS`).
 
 ## Pet duels and the pet merchant
-`,pet duel @user 500` is the same turn based fight, but each side fights with their strongest pet (rarity and level). Stats at level 20 come from rarity (health / attack bonus): Common 60/0, Uncommon 65/1, Rare 70/2, Epic 80/3, Legendary 90/5, plus any pet gear from the shop. Both players need a pet.
+`,pet duel @user 500` is the same turn based fight, but each side fights with their favourite pet (`,pet favourite <pet>`), or their strongest pet (rarity and level) if they have no favourite. With several favourites, the strongest of them fights. `train` with no name and pet races pick the same way. Stats at level 20 come from rarity (health / attack bonus): Common 60/0, Uncommon 65/1, Rare 70/2, Epic 80/3, Legendary 90/5, plus any pet gear from the shop. Both players need a pet.
 
 `,pet merchant` shows 3 random Rare, Epic or Legendary pets for sale (15x, 50x and 75x the base rate). The tier odds are the same as finding a pet while exploring (Rare 10 : Epic 4 : Legendary 1). Each person can open the merchant once every 36 hours. Settings are in `config.py` (`MERCHANT_*`, `PET_DUEL_STATS`).
 
