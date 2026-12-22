@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from db import Database
 
@@ -51,8 +52,11 @@ class JournalModeTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(os.path.join(tmp, "wal.db"))
             try:
-                with self.assertNoLogs(level="WARNING"):
+                # only the "WAL mode failed" warning matters here. Other warnings (asyncio's slow-task notices
+                # on a busy machine) are not about the journal mode, so they must not fail this test.
+                with mock.patch("logging.warning") as wal_warning:
                     await db.connect()
+                wal_warning.assert_not_called()
                 async with db.conn.execute("PRAGMA journal_mode") as cur:
                     mode = (await cur.fetchone())[0]
             finally:
