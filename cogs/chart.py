@@ -1,16 +1,24 @@
 """The chart command: a weekly report of money data. The top three players who gained or lost the most, and the top
 three commands that earn the house the most (and that earn players the most)."""
+import re
 import time
 from collections import defaultdict
-from typing import Literal, Optional
+from typing import Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-
+from db import LEDGER_DAYS
+from game_info import CATEGORIES
 
 WEEK = 7 * 24 * 3600
+DAY = 24 * 3600
+# command stats only count games, PvP and gambling (the sections of the help menu that bet or play)
+GAME_COMMANDS = {c for section in ("Casino", "Cards", "Dice", "Risk", "Against others") for c in CATEGORIES[section]}
+PERIOD = re.compile(r"^(\d{1,3})\s*([hdw])$")
+UNITS = {"h": 3600, "d": DAY, "w": 7 * DAY}
+VIEWS = ("players", "commands")
 BAR = 10            # longest bar, in characters
 TOP = 3
 NAME = 16           # longest name shown, in characters
@@ -32,20 +40,44 @@ class Chart(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @commands.hybrid_command(name="chart", description="Weekly report: the top three gainers, losers and commands by money moved")
+    @commands.hybrid_command(name="chart", description="Top gainers, losers and commands by money moved (default last 7 days)")
     @commands.guild_only()
-    @app_commands.describe(view="Which chart to show (leave empty for both)")
-    async def chart(self, ctx: commands.Context, view: Optional[Literal["players", "commands"]] = None):
+    @app_commands.describe(view="Which chart to show (leave empty for both)",
+                           period="How far back: 24h, 14d, 2w... (default 7d, up to 30d)")
+    @app_commands.choices(view=[app_commands.Choice(name=v, value=v) for v in VIEWS])
+    async def chart(self, ctx: commands.Context, view: Optional[str] = None, period: Optional[str] = None):
+        # "!chart 14d", "!chart players 14d" and "!chart commands" all work, in either order
+        seconds, label, chosen = WEEK, "7 days", None
+        for token in (view, period):
+            if token is None:
+                continue
+            word = token.strip().lower()
+            m = PERIOD.match(word)
+            if m:
+                n, unit = int(m.group(1)), m.group(2)
+                if n < 1:
+                    return await ctx.send("Use a period like `24h`, `14d` or `2w`.")
+                seconds = n * UNITS[unit]
+                if seconds > LEDGER_DAYS * DAY:
+                    return await ctx.send(f"Money changes are kept for {LEDGER_DAYS} days, so the longest chart is "
+                                          f"`{LEDGER_DAYS}d`.")
+                label = f"{n} {dict(h='hour', d='day', w='week')[unit]}{'' if n == 1 else 's'}"
+            elif word in VIEWS:
+                chosen = word
+            else:
+                return await ctx.send("Use `players` or `commands`, and a period like `24h`, `14d` or `2w`.")
+        view = chosen
         g = ctx.guild.id
-        rows = await self.bot.db.ledger_rows(g, time.time() - WEEK)
+        rows = await self.bot.db.ledger_rows(g, time.time() - seconds)
         if not rows:
-            return await ctx.send("No money has moved in the last 7 days. Data starts from the latest build.")
+            return await ctx.send(f"No money has moved in the last {label}. Data starts from the latest build.")
 
         by_player: dict[int, int] = defaultdict(int)
         by_command: dict[str, int] = defaultdict(int)
         for user_id, command, delta in rows:
             by_player[user_id] += delta
-            if command and command != "other":     # untagged money (no command) is not a command
+            # untagged money (no command) is not a command, and only games, PvP and gambling count for command stats
+            if command in GAME_COMMANDS:
                 by_command[command] += delta
 
         def name(uid: int) -> str:
@@ -53,9 +85,10 @@ class Chart(commands.Cog):
             return member.display_name if member else f"left ({uid})"
 
         embed = discord.Embed(title="Chart",
-                              description=f"Period: the last 7 days • {ctx.guild.name}",
+                              description=f"Period: the last {label} • {ctx.guild.name}",
                               color=discord.Color.dark_grey(), timestamp=discord.utils.utcnow())
-        embed.set_footer(text="Figures are net money moved, cash and bank combined. Transfers between players net to zero.")
+        embed.set_footer(text="Figures are net money moved, cash and bank combined. Transfers between players net to zero. "
+                              "Command stats cover games, PvP and gambling only.")
 
         if view in (None, "players"):
             ranked = sorted(by_player.items(), key=lambda kv: kv[1], reverse=True)

@@ -2,6 +2,12 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    164: [
+        "New: `!chart` takes a period. `!chart 14d` covers the last 2 weeks, `!chart 24h` the last day and `!chart 2w` "
+        "the last 2 weeks. It can go before or after `players` / `commands`. The longest is 30d, the limit money changes are kept for.",
+        "Changed: the command stats in `!chart` only count games, PvP and gambling (casino, cards, dice, risk and "
+        "against-others games). Player gains and losses still count all money.",
+    ],
     163: [
         "New: bet a share of your cash with `%`. `15%` bets 15% of your current cash (works for deposits and "
         "withdrawals too, from the right balance). `250k` is 250,000 and `1.5m` is 1,500,000.",
