@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    169: [
+        "New: `pet info <pet>` shows a pet you own: its level, duel stats (health and attack), and the boosts it gives "
+        "you, including its hidden bonus command and share. You can only look at pets in your collection.",
+    ],
     168: [
         "New: `download <link>` works in direct messages with the bot as well as in servers. In a DM, uploads use "
         "Discord's default size limit of 10 MB.",

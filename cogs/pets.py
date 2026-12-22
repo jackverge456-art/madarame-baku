@@ -17,7 +17,7 @@ from cogs.pvp import PetDuelView, start_challenge
 from cogs.shop import price_button
 from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
-                    pet_level_mult, pets_for, pet_max_level)
+                    pet_level_mult, pets_for, pet_max_level, pet_stats_at, pet_hidden_bonus, PET_BONUS, PET_PAY_BOOST)
 from utils import buy_retry_wait, mark_buy_try
 from utils import Bet, best_pet, game_cooldown, hidden_pet_bonus, parse_amount, pet_pay_boost
 
@@ -34,6 +34,27 @@ def custom_pets_of(guild_id: int) -> dict:
 def find_pet(guild_id: int, name: str) -> str | None:
     wanted = name.strip().casefold()
     return next((p for p, v in pets_for(guild_id).items() if v[0].casefold() == wanted), None)
+
+
+def pet_info_lines(pid: str, level: int, count: int, best_rarity: str | None) -> list[str]:
+    """What a pet you own is and does: its level, duel stats and each boost it gives. best_rarity is the rarity of
+    your best pet (it sets the exploration and adventure pay boost). Pure, so it can be tested without Discord."""
+    _, emoji, rarity = PETS[pid]
+    max_level = pet_max_level(rarity)
+    level = max(1, min(level, max_level))
+    hp, atk = pet_stats_at(rarity, level)
+    chance, multiple = PET_BONUS[rarity]
+    command, hidden = pet_hidden_bonus(pid)
+    pay = PET_PAY_BOOST[rarity]
+    best = " (your best pet right now)" if best_rarity == rarity else ""
+    return [
+        f"**Rarity:** {RARITIES[rarity][1]} {rarity} • **Owned:** ×{count}",
+        f"**Level:** {level}/{max_level}",
+        f"**Duel stats:** {hp} HP, +{atk} attack",
+        f"**Pet bonus:** {chance:.0%} chance on each `work` and `daily`, paying 50–100% of up to {multiple:.0%} of the base rate",
+        f"**Pay boost:** +{pay:.0%} exploration and adventure pay while it's your best pet{best}",
+        f"**Hidden bonus:** +{hidden:.0%} of your `{command}` pay",
+    ]
 
 
 def find_custom(guild_id: int, name: str) -> str | None:
@@ -362,6 +383,25 @@ class Pets(commands.Cog):
             await ctx.send(f"⭐ {emoji} **{pname}** is a favourite now. It won't be swapped out, and you'll be pinged when one appears.", ephemeral=False)
         else:
             await ctx.send(f"{emoji} **{pname}** is no longer a favourite.", ephemeral=False)
+
+    @pet.command(name="info", description="See one of your pets: its level, duel stats and boosts")
+    @commands.guild_only()
+    @app_commands.describe(name="The pet's name")
+    async def pet_info(self, ctx: commands.Context, *, name: str):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        pid = find_pet(g, name)
+        if pid is None:
+            return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        owned = await db.pet_collection(g, uid)
+        if owned.get(pid, 0) < 1:
+            return await ctx.send(f"You don't own a **{PETS[pid][0]}**. You can only look at pets you have.", ephemeral=False)
+        levels = await db.pet_levels(g, uid)
+        level = levels[pid][0] if pid in levels else 1
+        _, best_rarity = pet_pay_boost(owned)
+        embed = discord.Embed(title=f"{PETS[pid][1]} {PETS[pid][0]}",
+                              description="\n".join(pet_info_lines(pid, level, owned[pid], best_rarity)),
+                              color=discord.Color.gold())
+        await ctx.send(embed=embed)
 
     @pet.command(name="sell", description="Sell one of your pets for part of the pet merchant's price")
     @commands.guild_only()

@@ -468,6 +468,9 @@ GAMES.update({
         title="🔧 Repair", usage="repair <item>",
         about="Repair a worn item. You need an Anvil, and the more worn the item is the more it costs. A repair can fail, "
               "and every repair makes the next one more likely to fail."),
+    "pet info": dict(
+        title="🔎 Pet info", usage="pet info <pet>",
+        about="See a pet you own: its level, duel stats and the boosts it gives you. You can only look at pets you have."),
     "pet sell": dict(
         title="💸 Sell a pet", usage="pet sell <pet>",
         about="Sell one of your pets to the merchant for part of its price. Favourites and Exotic pets can't be sold."),
@@ -510,7 +513,7 @@ CATEGORIES = {
     "Economy": ["work", "daily", "exploration", "adventure", "crime", "slut", "rob", "dig", "fish", "hunt", "collect", "train", "all"],
     "Bank": ["money", "deposit", "withdraw", "give", "rate", "leaderboard cash", "leaderboard invites", "inventory"],
     "Shop": ["shop", "buy", "item info", "repair"],
-    "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
+    "Pets": ["pets", "petdex", "pet xp", "pet merchant", "pet info", "pet sell", "pet favourite", "transmute", "wish", "unwish", "wishlist"],
     "Trading": ["trade", "market list", "market sell", "market buy", "market cancel"],
     "Other": ["roll", "chart", "bounties", "history", "download"],
     "Casino": ["coinflip", "slot machine", "roulette", "wheel of fortune", "plinko", "keno", "scratch", "limbo"],
