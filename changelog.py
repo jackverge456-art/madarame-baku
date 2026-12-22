@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    162: [
+        "Fixed: odd or even and closest could give away your opponent's pick the same way. Press **Choose your pick** "
+        "and pick on a private panel only you can see.",
+    ],
     161: [
         "Fixed: in rock paper scissors the button your opponent clicked could light up for you, giving away their pick. "
         "Now you press **Choose your move** and pick on a private panel only you can see.",

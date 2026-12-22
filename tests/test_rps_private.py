@@ -103,5 +103,52 @@ class RPSPrivatePickTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already locked in", reopen.response.sent[0][0])
 
 
+class OddEvenAndClosestPrivatePickTests(unittest.IsolatedAsyncioTestCase):
+    """Odd or even and closest use the same private pick panel."""
+
+    def setUp(self):
+        from cogs import pvp_games
+        self.games = pvp_games
+        self.p1, self.p2 = _Member(1, "Ann"), _Member(2, "Bob")
+        self.results = []
+
+        async def fake_result(interaction, message, title, embed, *args, **kwargs):
+            self.results.append(interaction)
+
+        patches = [mock.patch.object(pvp_games, "play_result", fake_result),
+                   mock.patch.object(pvp_games, "pay_pot", mock.AsyncMock()),
+                   mock.patch.object(pvp_games, "refund", mock.AsyncMock())]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def play_round(self, view_cls, labels, pick1, pick2):
+        play = view_cls(None, 9, self.p1, self.p2, 100)
+        self.assertEqual([item.label for item in play.children], ["Choose your pick"])
+        for member, label in ((self.p1, pick1), (self.p2, pick2)):
+            open_click = _Interaction(member)
+            await play.choose.callback(open_click)
+            content, kwargs = open_click.response.sent[0]
+            self.assertTrue(kwargs.get("ephemeral"), "the pick panel must be private")
+            panel = kwargs["view"]
+            self.assertEqual([b.label for b in panel.children], labels)
+            button = next(b for b in panel.children if b.label == label)
+            click = _Interaction(member)
+            await button.callback(click)
+            self.assertIn("locked in", click.response.edited[0]["content"])
+            if member is self.p1:
+                self.assertEqual(self.results, [])      # nothing on the shared message after one pick
+        self.assertEqual(self.results, [None])           # result goes on the match message, once
+        return play
+
+    async def test_odd_or_even(self):
+        play = await self.play_round(self.games.OddEvenPlayView, ["Odd", "Even"], "Odd", "Even")
+        self.assertEqual(play.choices, {1: "odd", 2: "even"})
+
+    async def test_closest(self):
+        play = await self.play_round(self.games.ClosestPlayView, ["1", "2", "3", "4", "5"], "2", "4")
+        self.assertEqual(play.choices, {1: 2, 2: 4})
+
+
 if __name__ == "__main__":
     unittest.main()

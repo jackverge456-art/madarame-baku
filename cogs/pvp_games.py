@@ -83,6 +83,52 @@ class CardDuelView(ChallengeView):
 
 # ---------------------------------------------------------------- odd or even
 
+class PrivatePickView(discord.ui.View):
+    """A player's private pick panel, sent as a message only they can see. Pick buttons on the shared game message
+    would light up for the other player (Discord shows the clicked button), giving the pick away.
+    options: (label, emoji or None, value) for each button. The value goes to play.pick(interaction, value)."""
+
+    def __init__(self, play, options):
+        super().__init__(timeout=MULTI_SECONDS)
+        self.play = play
+        for label, emoji, value in options:
+            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary)
+            button.callback = self._picker(value)
+            self.add_item(button)
+
+    def _picker(self, value):
+        async def callback(interaction: discord.Interaction):
+            await self.play.pick(interaction, value)
+        return callback
+
+
+async def open_pick_panel(play, interaction: discord.Interaction, options):
+    """The shared message's one button: open the player's private panel, unless they already picked."""
+    if interaction.user.id in play.choices:
+        return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+    await interaction.response.send_message("Make your pick. Only you can see this.",
+                                            view=PrivatePickView(play, options), ephemeral=True)
+
+
+async def lock_in(play, interaction: discord.Interaction, choice, shown: str):
+    """Record a pick made on a private panel, answer it there, and settle once both players have picked.
+    The result then goes on the shared game message, not the private panel."""
+    uid = interaction.user.id
+    if play.done:
+        return await interaction.response.edit_message(content="That round is already over.", view=None)
+    if uid in play.choices:
+        return await interaction.response.edit_message(content="You already locked in your pick.", view=None)
+    play.choices[uid] = choice
+    waiting = " Waiting for your opponent..." if len(play.choices) < 2 else ""
+    await interaction.response.edit_message(content=f"You locked in **{shown}**.{waiting}", view=None)
+    if len(play.choices) == 2:
+        await play.settle()
+
+
+ODD_EVEN_OPTIONS = [("Odd", "1️⃣", "odd"), ("Even", "2️⃣", "even")]
+CLOSEST_OPTIONS = [(str(n), None, n) for n in range(1, 6)]
+
+
 class OddEvenPlayView(discord.ui.View):
     """Both players secretly pick odd or even. Then 2d6 is rolled: the player whose pick matches the total wins."""
 
@@ -110,14 +156,7 @@ class OddEvenPlayView(discord.ui.View):
         return True
 
     async def pick(self, interaction: discord.Interaction, choice: str):
-        uid = interaction.user.id
-        if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
-        self.choices[uid] = choice
-        if len(self.choices) < 2:
-            return await interaction.response.send_message(
-                f"You locked in **{choice}**. Waiting for your opponent...", ephemeral=True)
-        await self.settle(interaction)
+        await lock_in(self, interaction, choice, choice)
 
     async def settle(self, interaction: discord.Interaction | None = None, quitter: int | None = None):
         if self.done:
@@ -159,13 +198,9 @@ class OddEvenPlayView(discord.ui.View):
         await self.settle(quitter=quitter)
         return True
 
-    @discord.ui.button(label="Odd", emoji="1️⃣", style=discord.ButtonStyle.secondary)
-    async def odd(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.pick(interaction, "odd")
-
-    @discord.ui.button(label="Even", emoji="2️⃣", style=discord.ButtonStyle.secondary)
-    async def even(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.pick(interaction, "even")
+    @discord.ui.button(label="Choose your pick", emoji="🔢", style=discord.ButtonStyle.primary)
+    async def choose(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await open_pick_panel(self, interaction, ODD_EVEN_OPTIONS)
 
     async def on_timeout(self):
         """Too slow: a random pick is made for whoever hasn't locked one in."""
@@ -422,14 +457,7 @@ class ClosestPlayView(discord.ui.View):
         return True
 
     async def pick(self, interaction, n: int):
-        uid = interaction.user.id
-        if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
-        self.choices[uid] = n
-        if len(self.choices) < 2:
-            return await interaction.response.send_message(f"You locked in **{n}**. Waiting for your opponent...",
-                                                           ephemeral=True)
-        await self.settle(interaction)
+        await lock_in(self, interaction, n, str(n))
 
     async def settle(self, interaction=None, quitter: int | None = None):
         if self.done:
@@ -467,25 +495,9 @@ class ClosestPlayView(discord.ui.View):
         await self.settle(quitter=quitter)
         return True
 
-    @discord.ui.button(label="1", style=discord.ButtonStyle.secondary)
-    async def one(self, interaction, button):
-        await self.pick(interaction, 1)
-
-    @discord.ui.button(label="2", style=discord.ButtonStyle.secondary)
-    async def two(self, interaction, button):
-        await self.pick(interaction, 2)
-
-    @discord.ui.button(label="3", style=discord.ButtonStyle.secondary)
-    async def three(self, interaction, button):
-        await self.pick(interaction, 3)
-
-    @discord.ui.button(label="4", style=discord.ButtonStyle.secondary)
-    async def four(self, interaction, button):
-        await self.pick(interaction, 4)
-
-    @discord.ui.button(label="5", style=discord.ButtonStyle.secondary)
-    async def five(self, interaction, button):
-        await self.pick(interaction, 5)
+    @discord.ui.button(label="Choose your pick", emoji="🎯", style=discord.ButtonStyle.primary)
+    async def choose(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await open_pick_panel(self, interaction, CLOSEST_OPTIONS)
 
     async def on_timeout(self):
         for p in (self.p1, self.p2):
