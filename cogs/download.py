@@ -25,6 +25,7 @@ except ImportError:          # the bot still starts without it; the command then
 MAX_SECONDS = 10 * 60          # longer videos are refused
 COOLDOWN_SECONDS = 60          # per person
 MAX_AT_ONCE = 2                # downloads running across the whole bot
+DM_UPLOAD_LIMIT = 10 * 1024 * 1024   # Discord's default upload limit (10 MiB) when there's no server
 
 
 def site_supported(url: str) -> bool:
@@ -80,7 +81,6 @@ class Download(commands.Cog):
         self.last_used: dict[int, float] = {}
 
     @commands.hybrid_command(name="download", description="Download a video from a link and post it here")
-    @commands.guild_only()
     @app_commands.describe(url="A link to a video from a supported site")
     async def download(self, ctx: commands.Context, url: str):
         if yt_dlp is None:
@@ -94,7 +94,8 @@ class Download(commands.Cog):
         self.last_used[ctx.author.id] = time.monotonic()
 
         await ctx.defer()
-        limit = ctx.guild.filesize_limit
+        # In a server the limit depends on its boost level; in a DM it's the default upload limit
+        limit = ctx.guild.filesize_limit if ctx.guild else DM_UPLOAD_LIMIT
         async with self.slots:
             with tempfile.TemporaryDirectory() as workdir:
                 try:

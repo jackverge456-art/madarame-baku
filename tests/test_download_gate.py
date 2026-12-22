@@ -1,6 +1,22 @@
 import unittest
 
+import config
 from cogs.download import site_supported
+
+
+class DirectMessageTests(unittest.TestCase):
+    def test_download_works_in_dms_with_the_prefix(self):
+        self.assertTrue(config.dm_command_allowed(f"{config.PREFIX}download https://youtu.be/dQw4w9WgXcQ"))
+        self.assertTrue(config.dm_command_allowed(f"{config.PREFIX}Download https://youtu.be/dQw4w9WgXcQ"))
+
+    def test_other_commands_still_need_a_server(self):
+        self.assertFalse(config.dm_command_allowed(f"{config.PREFIX}work"))
+        self.assertFalse(config.dm_command_allowed(f"{config.PREFIX}slots 100"))
+
+    def test_no_prefix_or_empty_is_refused(self):
+        self.assertFalse(config.dm_command_allowed("download https://youtu.be/dQw4w9WgXcQ"))
+        self.assertFalse(config.dm_command_allowed(config.PREFIX))
+        self.assertFalse(config.dm_command_allowed(""))
 
 
 class DownloadGateTests(unittest.TestCase):

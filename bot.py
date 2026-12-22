@@ -282,7 +282,12 @@ class CurrencyBot(commands.Bot):
         await self.db.set_build_seen(guild.id, BUILD)
 
     async def on_message(self, message: discord.Message):
-        if message.author.bot or message.guild is None:
+        if message.author.bot:
+            return
+        if message.guild is None:
+            # Direct messages: only the commands in config.DM_COMMANDS (such as download) work here
+            if config.dm_command_allowed(message.content):
+                await self.process_commands(message)
             return
         prefix = self.db.prefix(message.guild.id)
         # Only real chat starts the general chat cooldown. A ,work typed in that channel is a command, not chat,

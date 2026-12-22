@@ -146,6 +146,17 @@ PREFIX_ONLY_ADMIN = {
 # Free commands that still get a / version (everything else free is text-only, see bot.prune_free_slash_commands)
 FREE_SLASH = {"download"}
 
+# Commands that also work in a direct message with the bot, typed with the prefix. Everything else is server-only.
+DM_COMMANDS = {"download"}
+
+
+def dm_command_allowed(content: str) -> bool:
+    """True when a direct message is a command that works in DMs (typed with PREFIX)."""
+    if not content.startswith(PREFIX):
+        return False
+    words = content[len(PREFIX):].split()
+    return bool(words) and words[0].lower() in DM_COMMANDS
+
 
 def slash_allowed(command_name: str) -> bool:
     """False for commands (or groups) that are prefix only."""

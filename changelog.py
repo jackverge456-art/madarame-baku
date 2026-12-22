@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    168: [
+        "New: `download <link>` works in direct messages with the bot as well as in servers. In a DM, uploads use "
+        "Discord's default size limit of 10 MB.",
+    ],
     167: [
         "Changed: the game lobby (Join, Leave, Start, Start solo) uses the same card layout as the shop and merchant. "
         "The buttons sit in two rows of two, so they are narrower on phones.",
