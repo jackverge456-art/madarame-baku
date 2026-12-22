@@ -560,16 +560,18 @@ class RPSPlayView(discord.ui.View):
         return True
 
     async def pick(self, interaction: discord.Interaction, choice: str):
+        """A pick from a player's private panel. The panel is answered there; the result goes on the match message."""
         uid = interaction.user.id
+        if self.done:
+            return await interaction.response.edit_message(content="That round is already over.", view=None)
         if uid in self.choices:
-            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+            return await interaction.response.edit_message(content="You already locked in your pick.", view=None)
         self.choices[uid] = choice
-        if len(self.choices) < 2:
-            return await interaction.response.send_message(
-                f"You locked in {EMOJI[choice]} **{choice}**. Waiting for your opponent...", ephemeral=True
-            )
-
-        await self.settle(interaction)
+        waiting = " Waiting for your opponent..." if len(self.choices) < 2 else ""
+        await interaction.response.edit_message(content=f"You locked in {EMOJI[choice]} **{choice}**.{waiting}",
+                                                view=None)
+        if len(self.choices) == 2:
+            await self.settle()
 
     async def settle(self, interaction: discord.Interaction | None = None, quitter: int | None = None):
         if self.done:
@@ -610,23 +612,40 @@ class RPSPlayView(discord.ui.View):
         await self.settle(quitter=quitter)
         return True
 
-    @discord.ui.button(label="Rock", emoji="🪨", style=discord.ButtonStyle.secondary)
-    async def rock(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.pick(interaction, "rock")
-
-    @discord.ui.button(label="Paper", emoji="📄", style=discord.ButtonStyle.secondary)
-    async def paper(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.pick(interaction, "paper")
-
-    @discord.ui.button(label="Scissors", emoji="✂️", style=discord.ButtonStyle.secondary)
-    async def scissors(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.pick(interaction, "scissors")
+    # The pick buttons live on a private panel, not on this shared message. Discord shows the button you clicked on a
+    # shared message, so Rock/Paper/Scissors buttons here let the other player see what you chose.
+    @discord.ui.button(label="Choose your move", emoji="✊", style=discord.ButtonStyle.primary)
+    async def choose(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id in self.choices:
+            return await interaction.response.send_message("You already locked in your pick.", ephemeral=True)
+        await interaction.response.send_message("Pick your move. Only you can see this.", view=RPSPickView(self),
+                                                ephemeral=True)
 
     async def on_timeout(self):
         """Too slow: a random pick is made for whoever hasn't locked one in."""
         for p in (self.p1, self.p2):
             self.choices.setdefault(p.id, random.choice(list(EMOJI)))
         await self.settle()
+
+
+class RPSPickView(discord.ui.View):
+    """One player's private Rock / Paper / Scissors panel, sent as a message only they can see."""
+
+    def __init__(self, play: RPSPlayView):
+        super().__init__(timeout=MULTI_SECONDS)
+        self.play = play
+
+    @discord.ui.button(label="Rock", emoji="🪨", style=discord.ButtonStyle.secondary)
+    async def rock(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.play.pick(interaction, "rock")
+
+    @discord.ui.button(label="Paper", emoji="📄", style=discord.ButtonStyle.secondary)
+    async def paper(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.play.pick(interaction, "paper")
+
+    @discord.ui.button(label="Scissors", emoji="✂️", style=discord.ButtonStyle.secondary)
+    async def scissors(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.play.pick(interaction, "scissors")
 
 
 class RPSChallengeView(ChallengeView):

@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    161: [
+        "Fixed: in rock paper scissors the button your opponent clicked could light up for you, giving away their pick. "
+        "Now you press **Choose your move** and pick on a private panel only you can see.",
+    ],
     160: [
         "Your favourite pet is the one you use: `train` with no name, pet duels and pet races now pick your favourite "
         "(set with `pet favourite <pet>`) instead of your highest-level pet. With several favourites, the strongest of "
