@@ -21,8 +21,12 @@ from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_FLIP_
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
+PVP_KINDS = ("weapon", "armour", "pet_weapon", "pet_armour")   # duel gear: never on the market, except the exotics
+
+
 def roll_exclusive(g: int) -> tuple[str, str]:
-    """('pet', id) or ('item', id). Exotic 1% of the time. Otherwise a pet, picked by rarity odds, or a normal shop item."""
+    """('pet', id) or ('item', id). Exotic 1% of the time (exotic pets and exotic PvP gear). Otherwise a pet, picked
+    by rarity odds, or a normal shop item that isn't PvP gear."""
     exotic = [("pet", p) for p, v in pets_for(g).items() if v[2] == "Exotic"] + [("item", i) for i in EXOTIC_ITEMS]
     if random.random() < EXCLUSIVE_EXOTIC_CHANCE:
         return random.choice(exotic)
@@ -31,7 +35,8 @@ def roll_exclusive(g: int) -> tuple[str, str]:
         tiers = sorted({v[2] for v in pool.values()})
         rarity = random.choices(tiers, weights=[RARITIES[t][0] for t in tiers])[0]
         return "pet", random.choice([p for p, v in pool.items() if v[2] == rarity])
-    return "item", random.choice([i for i in SHOP_ITEMS if i not in EXOTIC_ITEMS])
+    items = [i for i, v in SHOP_ITEMS.items() if i not in EXOTIC_ITEMS and v[2] not in PVP_KINDS]
+    return "item", random.choice(items)
 
 
 def full_price(db, g: int, kind: str, iid: str) -> int:

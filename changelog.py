@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    165: [
+        "Changed: the market no longer sells PvP duel gear (weapons, armour, pet weapons and pet armour). The exotic "
+        "PvP items (Excalibur, Titanium Armour, Aegis Barding, Celestial Talons) can still show up, as before.",
+    ],
     164: [
         "New: `!chart` takes a period. `!chart 14d` covers the last 2 weeks, `!chart 24h` the last day and `!chart 2w` "
         "the last 2 weeks. It can go before or after `players` / `commands`. The longest is 30d, the limit money changes are kept for.",
