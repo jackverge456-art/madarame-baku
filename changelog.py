@@ -2,6 +2,12 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    163: [
+        "New: bet a share of your cash with `%`. `15%` bets 15% of your current cash (works for deposits and "
+        "withdrawals too, from the right balance). `250k` is 250,000 and `1.5m` is 1,500,000.",
+        "Fixed: `solo` now works anywhere after a game's name, like `slots 100 solo` or `cf 50 heads solo`. "
+        "Before, slots and other games ignored it there and opened the lobby anyway.",
+    ],
     162: [
         "Fixed: odd or even and closest could give away your opponent's pick the same way. Press **Choose your pick** "
         "and pick on a private panel only you can see.",

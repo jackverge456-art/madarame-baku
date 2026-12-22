@@ -305,12 +305,17 @@ class CurrencyBot(commands.Bot):
         await self.process_commands(message)
 
     def strip_solo(self, message: discord.Message, prefix: str):
-        """'blackjack solo 100' skips the game lobby: drop the word "solo" and remember the message."""
+        """'blackjack solo 100' or 'slots 100 solo' skips the game lobby: drop the word "solo" and remember the message.
+        It can sit anywhere after the game's name. Games that ignore extra words (slots, coin flip...) would
+        otherwise never see it."""
         words = message.content[len(prefix):].split()
         for n in range(1, min(len(words), 5)):
             cmd = self.get_command(" ".join(words[:n]))
-            if cmd and words[n].lower() == "solo" and getattr(cmd.callback, "has_lobby", False):
-                del words[n]
+            if cmd is None or isinstance(cmd, commands.Group) or not getattr(cmd.callback, "has_lobby", False):
+                continue
+            rest = [w for w in words[n:] if w.lower() != "solo"]
+            if len(rest) < len(words) - n:
+                words = words[:n] + rest
                 message.content = prefix + " ".join(words)
                 if len(self.solo_ids) > 500:
                     self.solo_ids.clear()

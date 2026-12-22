@@ -49,10 +49,21 @@ def parse_amount(text: str) -> tuple[bool, int | None]:
 
 async def resolve_amount(db, guild_id: int, user_id: int, text: str, source: str = "cash") -> tuple[bool, int | None]:
     """parse_amount, plus 'half': half of the member's cash (or of their bank, when source is "bank").
-    'all' still returns None, which callers take to mean everything."""
-    if text.strip().lower() == "half":
+    '15%': that share of the member's cash (or bank). 'all' still returns None, which callers take to mean everything."""
+    word = text.strip().lower().replace(" ", "")
+    share = None
+    if word == "half":
+        share = 50.0
+    elif word.endswith("%"):
+        try:
+            share = float(word[:-1])
+        except ValueError:
+            return False, None
+        if not 0 < share <= 100:
+            return False, None
+    if share is not None:
         cash, bank = await db.accounts(guild_id, user_id)
-        n = (cash if source == "cash" else bank) // 2
+        n = int((cash if source == "cash" else bank) * share / 100)
         return (True, n) if n >= 1 else (False, None)
     return parse_amount(text)
 
@@ -138,12 +149,12 @@ async def group_help(ctx: commands.Context):
 
 
 class BetConverter(commands.Converter):
-    """A bet like 500, 2k or 'all' (your whole cash balance)."""
+    """A bet like 500, 250k, 15% (of your cash), 'half' or 'all' (your whole cash balance)."""
 
     async def convert(self, ctx: commands.Context, argument: str) -> int:
         ok, value = await resolve_amount(ctx.bot.db, ctx.guild.id, ctx.author.id, argument)
         if not ok:
-            raise commands.BadArgument("Enter a bet like `500`, `2k`, `half` or `all`.")
+            raise commands.BadArgument("Enter a bet like `500`, `250k`, `1.5m`, `15%` (of your cash), `half` or `all`.")
         if value is None:
             value = await ctx.bot.db.balance(ctx.guild.id, ctx.author.id)
             if value < 1:
