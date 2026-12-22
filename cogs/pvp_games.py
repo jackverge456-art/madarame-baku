@@ -15,7 +15,7 @@ import bounty_market
 from animation import play_result
 from gamefmt import LIVE, LOSS, PUSH, WIN, card
 from gauntlet import run_gauntlet
-from lobby import NO_MENTIONS, GameLobby
+from lobby import NO_MENTIONS, GameLobby, closing_view
 from utils import NO_FUNDS, Bet, game_cooldown
 
 QUICK_DRAW_MIN, QUICK_DRAW_MAX = 3, 8    # seconds of waiting before DRAW appears
@@ -571,21 +571,21 @@ class PvPGames(commands.Cog):
             ctx.bot.cooldowns.reset(ctx)
             return await ctx.send(NO_FUNDS, ephemeral=True)
         view = GameLobby(ctx, "PvP gauntlet", bet, min_players=3, solo_ok=False)
-        view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
+        view.message = await ctx.send(view=view, allowed_mentions=NO_MENTIONS)
         await view.wait()
         view.release()
         if view.mode == "cancel":
             for p in view.players:
                 self.bot.cooldowns.give_back(ctx.guild.id, p.id, ctx.command)
             try:
-                await view.message.edit(embed=card(ctx.author, "👑 PvP gauntlet", "❌ Cancelled.", color=LOSS), view=None)
+                await view.message.edit(view=closing_view("## 👑 PvP gauntlet\n❌ Cancelled.", LOSS))
             except discord.HTTPException:
                 pass
             return
         players = view.players
         try:
-            await view.message.edit(embed=card(ctx.author, "👑 PvP gauntlet", f"▶️ Starting with {len(players)} players.",
-                                               color=LIVE), view=None, allowed_mentions=NO_MENTIONS)
+            await view.message.edit(view=closing_view(f"## 👑 PvP gauntlet\n▶️ Starting with {len(players)} players.", LIVE),
+                                    allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             pass
         await run_gauntlet(self.bot, ctx, bet, players)

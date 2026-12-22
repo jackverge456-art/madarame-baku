@@ -36,13 +36,23 @@ async def deny(interaction: discord.Interaction, text: str | None = None, view=N
     if view is not None:
         kwargs["view"] = view
     return await interaction.response.send_message(ephemeral=True, **kwargs)
-from gamefmt import INFO, LIVE, LOSS, card
+from gamefmt import INFO, LIVE, LOSS
 from reminders import cooldown_card
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
-class GameLobby(discord.ui.View):
+def closing_view(text: str, color: discord.Color) -> discord.ui.LayoutView:
+    """The lobby's last message: the same card, with no buttons left on it."""
+    view = discord.ui.LayoutView()
+    view.add_item(discord.ui.Container(discord.ui.TextDisplay(text), accent_colour=color))
+    return view
+
+
+class GameLobby(discord.ui.LayoutView):
+    """The lobby card. The buttons sit in two rows of two, so they are half the width of a phone screen each,
+    not one wide row of four."""
+
     def __init__(self, ctx, game: str, bet: int | None, min_players: int = 2, solo_ok: bool = True):
         super().__init__(timeout=config.GAME_LOBBY_SECONDS)
         self.min_players, self.solo_ok = min_players, solo_ok
@@ -50,22 +60,44 @@ class GameLobby(discord.ui.View):
         self.players: list[discord.Member] = [ctx.author]
         self.mode = "start"        # "solo" if the host chose Start solo; a timeout starts with whoever has joined
         self.message: discord.Message | None = None
+        self.join_btn = discord.ui.Button(label="Join", style=discord.ButtonStyle.success)
+        self.leave_btn = discord.ui.Button(label="Leave", style=discord.ButtonStyle.secondary)
+        self.start_button = discord.ui.Button(label="Start", style=discord.ButtonStyle.primary, disabled=True)
+        self.solo_button = discord.ui.Button(label="Start solo", style=discord.ButtonStyle.secondary)
+        self.join_btn.callback = self.join_button
+        self.leave_btn.callback = self.leave_button
+        self.start_button.callback = self.start_pressed
+        self.solo_button.callback = self.solo_pressed
         track(ctx.guild.id, ctx.author.id, self)
-        self.refresh()
+        self.build()
 
-    def embed(self) -> discord.Embed:
+    def text(self) -> str:
         g = self.ctx.guild.id
-        fields = ([("Bet", fmt(self.bet, g))] if self.bet is not None else []) + [
-            (f"Players ({len(self.players)}/{config.GAME_LOBBY_MAX})", ", ".join(p.display_name for p in self.players))]
-        return card(self.host, f"🎮 {self.game}", None, fields, f"Starts in {config.GAME_LOBBY_SECONDS}s", INFO)
+        lines = [f"## 🎮 {self.game}"]
+        if self.bet is not None:
+            lines.append(f"**Bet:** {fmt(self.bet, g)}")
+        names = ", ".join(p.display_name for p in self.players)
+        lines.append(f"**Players ({len(self.players)}/{config.GAME_LOBBY_MAX}):** {names}")
+        lines.append(f"-# Starts in {config.GAME_LOBBY_SECONDS}s")
+        return "\n".join(lines)
 
     def refresh(self):
         self.start_button.disabled = len(self.players) < self.min_players
         self.solo_button.disabled = not self.solo_ok
 
-    async def update(self, interaction: discord.Interaction):
+    def build(self):
+        """Rebuild the card from the current state: the text, then the buttons in two rows of two."""
         self.refresh()
-        await interaction.response.edit_message(embed=self.embed(), view=self, allowed_mentions=NO_MENTIONS)
+        self.clear_items()
+        self.add_item(discord.ui.Container(
+            discord.ui.TextDisplay(self.text()),
+            discord.ui.ActionRow(self.join_btn, self.leave_btn),
+            discord.ui.ActionRow(self.start_button, self.solo_button),
+            accent_colour=INFO))
+
+    async def update(self, interaction: discord.Interaction):
+        self.build()
+        await interaction.response.edit_message(view=self, allowed_mentions=NO_MENTIONS)
 
     def release(self):
         for p in self.players:
@@ -87,7 +119,8 @@ class GameLobby(discord.ui.View):
         self.refresh()
         if self.message:
             try:
-                await self.message.edit(embed=self.embed(), view=self, allowed_mentions=NO_MENTIONS)
+                self.build()
+                await self.message.edit(view=self, allowed_mentions=NO_MENTIONS)
             except discord.HTTPException:
                 pass
         return True
@@ -98,8 +131,7 @@ class GameLobby(discord.ui.View):
         await deny(interaction, "Only the host can start the game.")
         return False
 
-    @discord.ui.button(label="Join", style=discord.ButtonStyle.success)
-    async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def join_button(self, interaction: discord.Interaction, button=None):
         user, bot, g = interaction.user, self.ctx.bot, self.ctx.guild.id
         if any(p.id == user.id for p in self.players):
             return await deny(interaction, "You're already in.")
@@ -116,8 +148,7 @@ class GameLobby(discord.ui.View):
         track(self.ctx.guild.id, user.id, self)
         await self.update(interaction)
 
-    @discord.ui.button(label="Leave", style=discord.ButtonStyle.secondary)
-    async def leave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def leave_button(self, interaction: discord.Interaction, button=None):
         if interaction.user.id == self.host.id or not any(p.id == interaction.user.id for p in self.players):
             return await deny(interaction, "You can't leave this one.")
         self.players = [p for p in self.players if p.id != interaction.user.id]
@@ -125,15 +156,13 @@ class GameLobby(discord.ui.View):
         self.ctx.bot.cooldowns.give_back(self.ctx.guild.id, interaction.user.id, self.ctx.command)
         await self.update(interaction)
 
-    @discord.ui.button(label="Start", style=discord.ButtonStyle.primary, disabled=True)
-    async def start_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def start_pressed(self, interaction: discord.Interaction):
         if await self.host_only(interaction):
             await interaction.response.defer()
             self.mode = "start"
             self.stop()
 
-    @discord.ui.button(label="Start solo", style=discord.ButtonStyle.secondary)
-    async def solo_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def solo_pressed(self, interaction: discord.Interaction):
         if await self.host_only(interaction):
             await interaction.response.defer()
             self.mode = "solo"
@@ -187,14 +216,14 @@ def lobby(shared: bool = False):
                 return await func(self, ctx, *args, **kwargs)
             bet = sig.bind(self, ctx, *args, **kwargs).arguments.get("bet")
             view = GameLobby(ctx, ctx.command.qualified_name.title(), bet)
-            view.message = await ctx.send(embed=view.embed(), view=view, allowed_mentions=NO_MENTIONS)
+            view.message = await ctx.send(view=view, allowed_mentions=NO_MENTIONS)
             await view.wait()
             view.release()
             if view.mode == "cancel":
                 for p in view.players:
                     ctx.bot.cooldowns.give_back(ctx.guild.id, p.id, ctx.command)
                 try:
-                    await view.message.edit(embed=card(ctx.author, f"🎮 {view.game}", "❌ Cancelled.", color=LOSS), view=None)
+                    await view.message.edit(view=closing_view(f"## 🎮 {view.game}\n❌ Cancelled.", LOSS))
                 except discord.HTTPException:
                     pass
                 return
@@ -206,7 +235,7 @@ def lobby(shared: bool = False):
             try:
                 note = "▶️ Starting solo." if not joiners else \
                     "▶️ Starting with " + ", ".join(p.display_name for p in view.players) + "."
-                await view.message.edit(embed=card(ctx.author, f"🎮 {view.game}", note, color=LIVE), view=None,
+                await view.message.edit(view=closing_view(f"## 🎮 {view.game}\n{note}", LIVE),
                                         allowed_mentions=NO_MENTIONS)
             except discord.HTTPException:
                 pass

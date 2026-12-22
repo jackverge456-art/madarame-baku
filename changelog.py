@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    167: [
+        "Changed: the game lobby (Join, Leave, Start, Start solo) uses the same card layout as the shop and merchant. "
+        "The buttons sit in two rows of two, so they are narrower on phones.",
+    ],
     166: [
         "Changed: wild pets are harder to beat. A level 5 Uncommon now has 70 health, the same as a player's base duel "
         "health, and the other rarities are stronger too.",
