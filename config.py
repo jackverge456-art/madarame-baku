@@ -220,7 +220,8 @@ EXPLORE_PET_CHANCE = 0.20
 # of Epic and Legendary pets when exploring and at the pet merchant.
 PET_BOOST_MAX_PERCENT = 10
 # Wild pets are this much stronger (health and attack) than the same rarity in a pet duel.
-WILD_PET_BOOST = 1.25
+# 1.723 makes an Uncommon at level 5 have START_HP (70), the same health as a player's base duel stats.
+WILD_PET_BOOST = 1.723
 
 
 # Pet levels. The stats in PET_DUEL_STATS and RACE_POWER are those of a pet at PET_REFERENCE_LEVEL, the max level of

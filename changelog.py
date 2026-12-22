@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    166: [
+        "Changed: wild pets are harder to beat. A level 5 Uncommon now has 70 health, the same as a player's base duel "
+        "health, and the other rarities are stronger too.",
+    ],
     165: [
         "Changed: the market no longer sells PvP duel gear (weapons, armour, pet weapons and pet armour). The exotic "
         "PvP items (Excalibur, Titanium Armour, Aegis Barding, Celestial Talons) can still show up, as before.",

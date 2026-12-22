@@ -428,7 +428,7 @@ class WildFoe:
 
 class WildEncounterView(DuelFightView):
     """You fight a wild pet with your own gear. Win and it joins your collection. Lose or draw and it gets away.
-    It fights at its max level stats plus 25% (config.wild_pet_stats). A pet you tame starts at a random level from 1 to 5."""
+    It fights at its max level stats times WILD_PET_BOOST (config.wild_pet_stats). A pet you tame starts at a random level from 1 to 5."""
 
     def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str,
                  helper: tuple[str, int] | None = None):
