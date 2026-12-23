@@ -14,8 +14,9 @@ from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import dice_frames, intro, swap
 from gamefmt import LIVE, LOSS, WIN, card, shade
 from lobby import lobby
+from lobby_pot import play_shared_pot
 
-DIE = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+DIE =["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
 
 
 # ---------- High-low dice ----------
@@ -463,8 +464,14 @@ class Arcade(commands.Cog):
     @commands.hybrid_command(description="Draw a card against the dealer. Ties go to war")
     @commands.guild_only()
     @game_cooldown()
-    @lobby()
+    @lobby(shared=True)
     async def war(self, ctx: commands.Context, bet: Bet, solo: bool = False):
+        players = getattr(ctx, "lobby_players", None)
+        if players and len(players) > 1:       # a lobby: everyone draws one card, the highest takes the pot (ties split)
+            deck = make_deck()
+            drawn = {p: deck.pop() for p in players}
+            return await play_shared_pot(ctx, self.bot, players, bet, "⚔️ War (shared pot)", drawn,
+                                         {p: c[0] for p, c in drawn.items()}, card_text, ["⚔️ Drawing…"])
         if not await take_bet(self.bot, ctx, bet):
             return
         g, u = ctx.guild.id, ctx.author.id

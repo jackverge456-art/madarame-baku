@@ -102,8 +102,9 @@ GAMES = {
     "poker dice": dict(
         title="🎲 Poker dice", usage="poker dice <bet> <hand>",
         about="Five dice are rolled. Bet on the exact poker hand you will get: " + ", ".join(POKER_HANDS) + ". "
-              "Only that exact hand wins, so rarer hands pay more.",
-        payouts="Rarer hands pay more. Only the exact hand wins."),
+              "Only that exact hand wins, so rarer hands pay more. In a lobby everyone rolls, and the best hand takes "
+              "the pot (ties split it), so the hand you pick doesn't matter there.",
+        payouts="Rarer hands pay more. Only the exact hand wins. In a lobby the best hand wins the pot."),
     "sic bo": dict(
         title="🎲 Sic bo", usage="sic bo <bet> <big|small|total|single|double|triple|any-triple> [number]",
         about="Three dice are rolled. Big is a total of 11-17 and small is 4-10 (both lose to any triple). Total bets "
@@ -165,7 +166,8 @@ GAMES = {
         payouts="Some symbols pay more and are rarer."),
     "war": dict(
         title="⚔️ Casino war", usage="war <bet>",
-        about="You and the dealer each draw a card and the higher card wins. On a tie you can go to war or surrender.",
+        about="You and the dealer each draw a card and the higher card wins. On a tie you can go to war or surrender. "
+              "In a lobby everyone draws a card and the highest takes the pot (ties split it).",
         payouts="Win: a win. Go to war on a tie to keep your bet in play. Surrender on a tie: part of your bet back."),
     "red dog": dict(
         title="🐕 Red dog", usage="red dog <bet>   (shortcut: rd)",

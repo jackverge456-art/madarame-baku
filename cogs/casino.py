@@ -17,9 +17,12 @@ from gamefmt import LIVE, card, shade
 from utils import Bet, game_cooldown, group_help
 from animation import dice_frames, intro, reveal, swap
 from lobby import lobby
+from lobby_pot import play_shared_pot
 
 
 ANTE_BONUS = {3: 1, 4: 4, 5: 5}   # straight 1:1, three of a kind 4:1, straight flush 5:1 (paid whenever you play)
+# Poker dice hands, weakest first. A lobby of players ranks their rolls by this.
+POKER_HAND_ORDER = ["nothing", "pair", "two-pair", "three-kind", "straight", "full-house", "four-kind", "five-kind"]
 
 
 class ThreeCardView(OwnedView):
@@ -126,11 +129,18 @@ class Casino(commands.Cog):
     @poker.command(name="dice", description="Roll five dice and bet on the exact poker hand you get")
     @commands.guild_only()
     @game_cooldown()
-    @app_commands.describe(hand="The exact hand to bet on. Rarer hands pay more")
-    @lobby()
+    @app_commands.describe(hand="The exact hand to bet on. Rarer hands pay more. In a lobby the best roll wins instead")
+    @lobby(shared=True)
     async def poker_dice(self, ctx: commands.Context, bet: Bet,
                          hand: Literal["pair", "two-pair", "three-kind", "straight", "full-house", "four-kind",
                                        "five-kind"], solo: bool = False):
+        players = getattr(ctx, "lobby_players", None)
+        if players and len(players) > 1:       # a lobby: everyone rolls, and the best hand takes the pot
+            rolls = {p: [random.randint(1, 6) for _ in range(5)] for p in players}
+            return await play_shared_pot(
+                ctx, self.bot, players, bet, "🎲 Poker dice (shared pot)", rolls,
+                {p: POKER_HAND_ORDER.index(classify_dice(d)) for p, d in rolls.items()},
+                lambda d: f"{dice_text(d)}\n**{classify_dice(d).replace('-', ' ')}**", dice_frames(5))
         mult = poker_dice_multiplier(hand)
         if not await take_bet(self.bot, ctx, bet):
             return
@@ -186,9 +196,18 @@ class Casino(commands.Cog):
     @three_card.command(name="poker", description="Three card poker: beat the dealer or bet on your hand")
     @commands.guild_only()
     @game_cooldown()
-    @app_commands.describe(mode="dealer: ante and play against the dealer. pair-plus: paid on your hand alone")
-    @lobby()
+    @app_commands.describe(mode="dealer: ante and play against the dealer. pair-plus: paid on your hand alone. "
+                                "In a lobby everyone plays one pot and the best hand takes it")
+    @lobby(shared=True)
     async def three_card_poker(self, ctx: commands.Context, bet: Bet, mode: Literal["dealer", "pair-plus"], solo: bool = False):
+        players = getattr(ctx, "lobby_players", None)
+        if players and len(players) > 1:       # a lobby: one deck, everyone gets three cards, the best hand takes the pot
+            deck = make_deck()
+            hands = {p: sorted(deck[3 * i:3 * i + 3], key=lambda c: -c[0]) for i, p in enumerate(players)}
+            return await play_shared_pot(
+                ctx, self.bot, players, bet, "🃏 Three card poker (shared pot)", hands,
+                {p: tcp_rank(h) for p, h in hands.items()},
+                lambda h: f"{cards_text(h)}\n**{TCP_NAMES[tcp_rank(h)[0]]}**", ["🃏 Dealing…"])
         if not await take_bet(self.bot, ctx, bet):
             return
         deck = make_deck()

@@ -2,6 +2,12 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    170: [
+        "Changed: three card poker, poker dice and casino war are now shared games when people join the lobby. Everyone "
+        "in the lobby antes or bets the same, one deck or set of dice is used, and the best hand (or highest card) takes "
+        "the pot. Ties split it. Playing alone still works as before, against the dealer.",
+        "Changed: in a lobby, poker dice ignores the hand you pick, because the best roll wins the pot.",
+    ],
     169: [
         "New: `pet info <pet>` shows a pet you own: its level, duel stats (health and attack), and the boosts it gives "
         "you, including its hidden bonus command and share. You can only look at pets in your collection.",
