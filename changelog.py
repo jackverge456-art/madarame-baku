@@ -2,6 +2,13 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    171: [
+        "Changed: gear lasts longer. Each item has at least 10 free uses before it can break. The cheapest gear gets 10 "
+        "free uses, the second best tier gets 35, and the tiers in between go up evenly. Exotic gear's minimum uses went "
+        "up by 30%.",
+        "Changed: a full repair at the Anvil costs 60% of the shop price (it was 50%), so it is 40% cheaper than "
+        "buying the item again. The anvil itself never wears out.",
+    ],
     170: [
         "Changed: three card poker, poker dice and casino war are now shared games when people join the lobby. Everyone "
         "in the lobby antes or bets the same, one deck or set of dice is used, and the best hand (or highest card) takes "

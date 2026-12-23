@@ -86,13 +86,17 @@ LURE_RARITIES = ("Epic", "Legendary")
 # strike, armour each time its owner takes one, and the lure each time you explore. Once an item has had its guaranteed uses the
 # player is told (once) that it is worn, and every further use has a growing random chance to break it. It always breaks by
 # the last use. A broken item is gone and has to be bought again.
+# Tiers go by item value (the number in SHOP_ITEMS): the lowest tier (2) gets 10 free uses, the second highest (6) gets 35,
+# and the tiers in between step up evenly. The highest tier (7) continues the same step. Each item's max is twice its
+# minimum. "lo" is the first use that can break it, so an item with F free uses has lo = F + 1.
 DURABILITY = {
-    "iron_sword": (2, 5), "spear": (3, 7), "steel_axe": (4, 10), "war_hammer": (12, 24), "dragon_blade": (18, 36),
-    "leather_armour": (2, 5), "scale_mail": (3, 7), "chainmail": (4, 10), "mithril_armour": (12, 24), "plate_armour": (18, 36),
-    "sharp_claws": (2, 5), "steel_fangs": (4, 10), "dragon_talons": (12, 24),
-    "padded_collar": (2, 5), "chain_barding": (4, 10), "plate_barding": (12, 24),
-    "excalibur": (36, 72), "titanium_armour": (36, 72), "aegis_barding": (36, 72), "celestial_talons": (36, 72),   # exotic: 200% more than the top tier (12, 24)
-    "mythic_lure": (3, 5),
+    "iron_sword": (11, 22), "spear": (17, 34), "steel_axe": (23, 46), "war_hammer": (30, 60), "dragon_blade": (42, 84),
+    "leather_armour": (11, 22), "scale_mail": (17, 34), "chainmail": (23, 46), "mithril_armour": (30, 60), "plate_armour": (36, 72),
+    "sharp_claws": (11, 22), "steel_fangs": (23, 46), "dragon_talons": (42, 84),
+    "padded_collar": (11, 22), "chain_barding": (23, 46), "plate_barding": (36, 72),
+    # exotic: minimum uses 30% more than before (36 -> 47); the max is unchanged
+    "excalibur": (47, 72), "titanium_armour": (47, 72), "aegis_barding": (47, 72), "celestial_talons": (47, 72),
+    "mythic_lure": (17, 34),
 }
 
 
@@ -364,7 +368,8 @@ PET_SELL_LOW_MULT = {"Common": 1, "Uncommon": 3}
 EXOTIC_ITEMS = {"excalibur", "titanium_armour", "aegis_barding", "celestial_talons"}
 
 # Repairing with an Anvil: the full price is this share of the item's price, paid in proportion to how worn it is.
-REPAIR_COST_SHARE = 0.5
+# 0.6 means a full repair costs 60% of the shop price, 40% cheaper than buying the item again.
+REPAIR_COST_SHARE = 0.6
 
 # Repair failure: a failed repair breaks the item (the cost is still paid). The chance grows with each repair
 # the item has had: a fresh repair has REPAIR_FAIL_BASE, and it adds REPAIR_FAIL_STEP for every earlier repair.
