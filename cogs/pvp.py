@@ -15,7 +15,7 @@ from config import (PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, WILD_PET_SPAWN_MIN_LEV
 from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
 from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
-from favourites import SwapView, swap_candidates
+from favourites import MakeRoomView, sell_candidates, sell_value
 from utils import NO_FUNDS, Bet, award_pet_xp, best_gear_ids, best_pet_level, game_cooldown, group_help
 
 ROUND_SECONDS = MULTI_SECONDS        # against another member: a random move is played for whoever is too slow
@@ -494,10 +494,12 @@ class WildEncounterView(DuelFightView):
         held, limit = await self.db.pet_slots(self.g, self.player.id)
         offer = None
         if winner is self.player and held >= limit:
-            if await swap_candidates(self.db, self.g, self.player.id, self.pet_id):
+            cands = await sell_candidates(self.db, self.g, self.player.id)
+            if cands:    # offer to sell the worst pet to make room (favourites and exotics are never offered)
                 caught = random.randint(1, WILD_PET_MAX_LEVEL)
+                value = await sell_value(self.db, self.g, cands[0][0], cands[0][2])
                 note = f"🏆 You beat the wild {name}, but your pets are full ({held}/{limit})."
-                offer = SwapView(self.db, self.g, self.player, self.pet_id, caught, held, limit)
+                offer = MakeRoomView(self.db, self.g, self.player, self.pet_id, caught, held, limit, cands[0], value)
             else:
                 note = f"🏆 You beat the wild {name}, but your pets are full ({held}/{limit}), so it wandered off."
         elif winner is self.player:

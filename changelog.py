@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    172: [
+        "Changed: when you beat a wild pet and your pets are full, you are asked to sell your worst pet (lowest rarity, "
+        "then lowest level) to make room. Nothing is sold until you press the button. Favourited and exotic pets are "
+        "never offered, and if you have nothing that can be sold, the wild pet wanders off as before.",
+    ],
     171: [
         "Changed: gear lasts longer. Each item has at least 10 free uses before it can break. The cheapest gear gets 10 "
         "free uses, the second best tier gets 35, and the tiers in between go up evenly. Exotic gear's minimum uses went "

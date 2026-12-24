@@ -367,7 +367,7 @@ class Pets(commands.Cog):
         view = MerchantView(db, g, ctx.author, roll_offers(g, pet_boost=boost_pct), db.settings(g)["base_rate"])
         view.message = await ctx.send(view=view)
 
-    @pet.command(name="favourite", description="Favourite a pet you own. It can't be swapped out, and you're pinged when it appears")
+    @pet.command(name="favourite", description="Favourite a pet you own. It can't be sold to make room, and you're pinged when it appears")
     @commands.guild_only()
     @app_commands.describe(name="The pet's name")
     async def pet_favourite(self, ctx: commands.Context, *, name: str):
@@ -380,7 +380,7 @@ class Pets(commands.Cog):
         on = await db.pet_favourite_toggle(g, uid, pid)
         emoji, pname = PETS[pid][1], PETS[pid][0]
         if on:
-            await ctx.send(f"⭐ {emoji} **{pname}** is a favourite now. It won't be swapped out, and you'll be pinged when one appears.", ephemeral=False)
+            await ctx.send(f"⭐ {emoji} **{pname}** is a favourite now. It won't be sold to make room, and you'll be pinged when one appears.", ephemeral=False)
         else:
             await ctx.send(f"{emoji} **{pname}** is no longer a favourite.", ephemeral=False)
 

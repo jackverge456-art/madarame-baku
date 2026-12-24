@@ -1,48 +1,57 @@
-"""Pet favourites and the swap prompt.
+"""Pet favourites and the make-room prompt.
 
-- A favourited pet can never be swapped out, and whoever favourited it is pinged when it appears in the wild.
-- When a member at their pet limit tames a wild pet of a higher rarity than their lowest pet, they're offered a swap.
-  Only pets found in the wild offer a swap (not admin gives or the merchant)."""
+- A favourited pet can never be sold, and whoever favourited it is pinged when it appears in the wild.
+- When a full member wins a wild pet fight, they're offered to sell their worst pet to make room for the new one.
+  Nothing is sold until they press the button. Only pets found in the wild offer this (not admin gives or the merchant).
+  Exotic pets can't be sold, so they are never offered."""
 import discord
 
 import activity
-from config import PETS, RARITIES, pets_for
+from config import PETS, RARITIES, fmt, is_unsellable_pet, pet_sell_value, pets_for
 
 
 def tier(rarity: str) -> int:
     return list(RARITIES).index(rarity)
 
 
-async def swap_candidates(db, guild_id: int, user_id: int, new_pet_id: str) -> list[tuple[str, int, int]]:
-    """Pets the member could give up for new_pet_id: (pet id, count, level), lowest tier and level first.
-    Favourites are never included, and the pet must be a lower rarity than the new one."""
+async def sell_candidates(db, guild_id: int, user_id: int) -> list[tuple[str, int, int]]:
+    """Pets the member could sell to make room: (pet id, count, level), worst first (lowest rarity, then lowest level).
+    Favourites and exotic pets are never included."""
     favourites = await db.user_favourites(guild_id, user_id)
-    new_tier = tier(PETS[new_pet_id][2])
     known = pets_for(guild_id)
     rows = [r for r in await db.pet_list(guild_id, user_id)
-            if r[0] in known and r[0] not in favourites and tier(known[r[0]][2]) < new_tier]
+            if r[0] in known and r[0] not in favourites and not is_unsellable_pet(r[0])]
     rows.sort(key=lambda r: (tier(known[r[0]][2]), r[2]))
     return rows
 
 
-class SwapView(discord.ui.LayoutView):
-    """Asked when a full member tames a higher-rarity pet. Nothing changes until they press Swap."""
+async def sell_value(db, guild_id: int, pet_id: str, level: int) -> int:
+    return pet_sell_value(db.settings(guild_id)["base_rate"], pet_id, level, db.merchant_price(guild_id, pet_id))
 
-    def __init__(self, db, guild_id: int, user: discord.Member, new_pet_id: str, new_level: int, held: int, limit: int):
+
+class MakeRoomView(discord.ui.LayoutView):
+    """Asked when a full member wins a wild pet. Nothing changes until they press the button."""
+
+    def __init__(self, db, guild_id: int, user: discord.Member, new_pet_id: str, new_level: int, held: int, limit: int,
+                 worst: tuple[str, int, int], value: int):
         super().__init__(timeout=60)
         self.db, self.g, self.user = db, guild_id, user
         self.new_pet_id, self.new_level = new_pet_id, new_level
+        self.worst_id, self.worst_level, self.value = worst[0], worst[2], value
         self.done = False
         self.message: discord.Message | None = None
         new_name, new_emoji, new_rarity = PETS[new_pet_id]
+        out_name, out_emoji, out_rarity = PETS[self.worst_id]
         text = (f"## 🐾 Your pets are full ({held}/{limit})\n"
                 f"You caught {new_emoji} **{new_name}** ({RARITIES[new_rarity][1]} {new_rarity}). "
-                f"Swap out your lowest pet for it?")
-        swap = discord.ui.Button(label=f"Swap for {new_name}", emoji=new_emoji, style=discord.ButtonStyle.success)
+                f"Sell your worst pet, {out_emoji} **{out_name}** (level {self.worst_level}, "
+                f"{RARITIES[out_rarity][1]} {out_rarity}), for **{fmt(value, guild_id)}** to make room?\n"
+                f"This can't be undone.")
+        sell = discord.ui.Button(label=f"Sell for {value:,} and keep {new_name}", style=discord.ButtonStyle.danger)
         keep = discord.ui.Button(label="Let it go", style=discord.ButtonStyle.secondary)
-        swap.callback = self._swap
+        sell.callback = self._sell
         keep.callback = self._keep
-        self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), discord.ui.ActionRow(swap, keep),
+        self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), discord.ui.ActionRow(sell, keep),
                                            accent_colour=discord.Colour.gold()))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -57,20 +66,25 @@ class SwapView(discord.ui.LayoutView):
         await interaction.response.edit_message(view=None)
         await interaction.followup.send(text, ephemeral=False)
 
-    async def _swap(self, interaction: discord.Interaction):
+    async def _sell(self, interaction: discord.Interaction):
         if self.done:
             return await interaction.response.send_message("This offer is over.", ephemeral=False)
-        cands = await swap_candidates(self.db, self.g, self.user.id, self.new_pet_id)   # re-check: things may have changed
-        if not cands:
-            return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} wandered off: you have no lower "
-                                                   f"pet left to swap out.")
-        out_id = cands[0][0]
-        await self.db.pet_remove_one(self.g, self.user.id, out_id)
+        await interaction.response.defer()
+        # check again: the pet may have been favourited, sold or given away since the prompt
+        cands = await sell_candidates(self.db, self.g, self.user.id)
+        if not cands or cands[0][0] != self.worst_id:
+            return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} wandered off: your pets changed "
+                                                   f"before you chose.")
+        value = await sell_value(self.db, self.g, self.worst_id, cands[0][2])
+        await self.db.pet_remove_one(self.g, self.user.id, self.worst_id)
+        await self.db.add(self.g, self.user.id, value)
         await self.db.pet_add(self.g, self.user.id, self.new_pet_id, level=self.new_level)
-        new_name = PETS[self.new_pet_id][0]
-        out_name, out_emoji, _ = PETS[out_id]
-        activity.other(self.g, f"🔁 {self.user.mention} swapped {out_name} for a wild {new_name} (level {self.new_level})")
-        await self._finish(interaction, f"✅ Swapped **{out_name}** for **{new_name}** (level {self.new_level}).")
+        new_name, new_emoji, _ = PETS[self.new_pet_id]
+        out_name, out_emoji, _ = PETS[self.worst_id]
+        activity.other(self.g, f"💰 {self.user.mention} sold a level {cands[0][2]} {out_name} for {fmt(value, self.g)} "
+                               f"to make room for a wild {new_name} (level {self.new_level})")
+        await self._finish(interaction, f"💰 Sold {out_emoji} **{out_name}** for **{fmt(value, self.g)}** and kept "
+                                        f"{new_emoji} **{new_name}** (level {self.new_level}).")
 
     async def _keep(self, interaction: discord.Interaction):
         if self.done:

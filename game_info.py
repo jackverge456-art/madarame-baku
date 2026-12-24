@@ -478,7 +478,7 @@ GAMES.update({
         about="Sell one of your pets to the merchant for part of its price. Favourites and Exotic pets can't be sold."),
     "pet favourite": dict(
         title="⭐ Favourite", usage="pet favourite <pet>",
-        about="Favourite a pet you own. It can't be swapped out when you tame a rarer one, and you are pinged when it appears."),
+        about="Favourite a pet you own. It can't be sold to make room when you win a wild pet, and you are pinged when it appears."),
     "wish": dict(
         title="🌠 Wish", usage="wish <pet>",
         about="Add a pet to your wishlist. You are tagged when it goes on sale in the market channel."),
