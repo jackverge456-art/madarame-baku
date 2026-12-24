@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import EXOTIC_ITEMS, SHOP_ITEMS, fmt, pets_for, symbol
+from qol_rules import parse_quantity
 from utils import group_help, parse_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -62,9 +63,10 @@ class StoreView(discord.ui.LayoutView):
 
     TABS = {"weapons": "Weapons", "armour": "Armour", "pet": "Pet gear", "other": "Roles & more"}
 
-    def __init__(self, cog, guild: discord.Guild, entries: list[dict]):
+    def __init__(self, cog, guild: discord.Guild, entries: list[dict], balance: int | None = None):
         super().__init__(timeout=None)
         self.cog, self.guild, self.entries, self.page, self.tab = cog, guild, entries, 0, "weapons"
+        self.balance = balance   # cash when the shop was opened, shown in the header
         self.build()
 
     def build(self):
@@ -72,8 +74,9 @@ class StoreView(discord.ui.LayoutView):
         g = self.guild.id
         shown = sorted((e for e in self.entries if e["cat"] == self.tab), key=lambda e: (e["price"], e["name"]))
         pages = max(1, -(-len(shown) // PAGE_SIZE))
+        cash = f"Your cash: **{fmt(self.balance, g)}**\n" if self.balance is not None else ""
         parts = [discord.ui.TextDisplay(
-            "## Store\nClick a button below to instantly buy an item.\n"
+            f"## Store\n{cash}Click a button below to instantly buy an item.\n"
             "For more details before purchasing, use the prefix with `item info <name>`.")]
         for entry in shown[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]:
             button = discord.ui.Button(style=discord.ButtonStyle.success, **price_button(g, entry["price"]))
@@ -212,7 +215,8 @@ class Shop(commands.Cog):
     @commands.hybrid_group(name="shop", description="Open the store", fallback="view")
     @commands.guild_only()
     async def shop(self, ctx: commands.Context):
-        await ctx.send(view=StoreView(self, ctx.guild, await self.entries(ctx.guild)))
+        cash = await self.bot.db.balance(ctx.guild.id, ctx.author.id)
+        await ctx.send(view=StoreView(self, ctx.guild, await self.entries(ctx.guild), balance=cash))
 
     @commands.hybrid_command(name="inventory", aliases=["inv"], description="See the items and pets you own")
     @commands.guild_only()
@@ -260,11 +264,25 @@ class Shop(commands.Cog):
         await self.do_buy(ctx, item)
 
     async def do_buy(self, ctx: commands.Context, text: str):
-        key = await self.resolve(ctx.guild, text)
+        # "Pet Pouch x5" buys five, stopping at the first purchase that fails (no quantity means one)
+        name, quantity = parse_quantity(text)
+        key = await self.resolve(ctx.guild, name)
         if key is None:
             return await ctx.send("That isn't in the shop. Check the shop command for what's for sale.", ephemeral=False)
-        ok, msg = await self.purchase(ctx.guild, ctx.author, key)
-        await ctx.send(msg, ephemeral=not ok, allowed_mentions=NO_MENTIONS)
+        if quantity == 1:
+            ok, msg = await self.purchase(ctx.guild, ctx.author, key)
+            return await ctx.send(msg, ephemeral=not ok, allowed_mentions=NO_MENTIONS)
+        bought, reason = 0, ""
+        for _ in range(quantity):
+            ok, msg = await self.purchase(ctx.guild, ctx.author, key)
+            if not ok:
+                reason = msg
+                break
+            bought += 1
+        if not bought:
+            return await ctx.send(reason, ephemeral=True, allowed_mentions=NO_MENTIONS)
+        summary = f"Bought **{bought}** of {quantity}." + (f" {reason}" if reason else "")
+        await ctx.send(summary, ephemeral=False, allowed_mentions=NO_MENTIONS)
 
     buy.autocomplete("item")(autocomplete)
 

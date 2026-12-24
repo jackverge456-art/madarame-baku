@@ -3,6 +3,7 @@ from discord.ext import commands
 
 import config
 from config import required_permission
+from qol_rules import help_matches
 from utils import has_perm
 
 
@@ -61,10 +62,12 @@ class Help(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @commands.hybrid_group(name="help", description="List all commands", fallback="view")
+    @commands.hybrid_group(name="help", description="List all commands, or search them: ,help poker", fallback="view")
     @commands.guild_only()
-    async def show_help(self, ctx: commands.Context):
+    async def show_help(self, ctx: commands.Context, *, query: str = ""):
         p = self.bot.db.prefix(ctx.guild.id)
+        if query.strip():
+            return await self.send_search(ctx, p, query.strip())
         sections: dict[str, list[str]] = {}
         for name, cog in self.bot.cogs.items():
             # leaf commands and groups that can be used on their own (e.g. "shop"), with their full spaced name
@@ -96,6 +99,25 @@ class Help(commands.Cog):
         if any(has_perm(ctx.author, perm) for perm in STAFF_PERMS):
             footer += f" • Staff commands: {p}referee help"
         embed.set_footer(text=footer)
+        await ctx.send(embed=embed)
+
+    async def send_search(self, ctx: commands.Context, p: str, query: str):
+        """,help <words>: every command whose name or description has all those words. Staff commands stay hidden."""
+        found = []
+        for c in self.bot.walk_commands():
+            if c.hidden or required_permission(c.qualified_name) is not None or c.qualified_name.startswith("referee"):
+                continue
+            if isinstance(c, commands.Group) and not getattr(c, "fallback", None):
+                continue
+            if help_matches(query, c.qualified_name, c.description or c.short_doc or ""):
+                found.append(c)
+        if not found:
+            return await ctx.send(f"No command matches **{query}**. Try `{p}help` for the full list.", ephemeral=False)
+        found.sort(key=lambda c: c.qualified_name)
+        lines = [f"`{p}{c.qualified_name}`: {c.description or c.short_doc or ''}" for c in found[:20]]
+        more = f"\n-# {len(found) - 20} more matches. Try more words." if len(found) > 20 else ""
+        embed = discord.Embed(title=f"Commands matching “{query}”", colour=discord.Colour.dark_gold(),
+                              description="\n".join(lines) + more)
         await ctx.send(embed=embed)
 
     @commands.hybrid_group(name="referee", description="Commands that need special permissions")

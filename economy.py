@@ -190,6 +190,8 @@ class Economy(commands.Cog):
             msg += "\n🎣 Your **Mythic Lure** snapped. You'll need a new one."
         elif wear == "worn":
             msg += "\n⚠️ Your **Mythic Lure** is badly worn. It could snap at any time now."
+        elif wear == "low":
+            msg += "\n🔧 Your **Mythic Lure** has only a few uses left."
         if wear == "broke":
             activity.other(g, f"🎣 {ctx.author.mention}'s Mythic Lure snapped")
         await ctx.send(msg)

@@ -547,6 +547,49 @@ SCHEMA = [
         created_at  REAL NOT NULL DEFAULT 0
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS pet_nicknames (
+        guild_id  INTEGER NOT NULL,
+        user_id   INTEGER NOT NULL,
+        pet_id    TEXT    NOT NULL,
+        nickname  TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, user_id, pet_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pet_sales (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id INTEGER NOT NULL,
+        pet_id   TEXT    NOT NULL,
+        level    INTEGER NOT NULL,
+        price    INTEGER NOT NULL,
+        at       REAL    NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS pet_sales_by_pet ON pet_sales (guild_id, pet_id, id)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS bet_presets (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        name     TEXT    NOT NULL,
+        amount   TEXT    NOT NULL,
+        PRIMARY KEY (guild_id, user_id, name)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS lobby_ping (
+        guild_id INTEGER PRIMARY KEY,
+        role_id  INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS digest_state (
+        guild_id INTEGER PRIMARY KEY,
+        day      TEXT    NOT NULL
+    )
+    """,
 ]
 
 COOLDOWN_COLUMNS = ("last_daily", "last_work", "last_rob", "last_crime", "last_slut", "last_adventure", "last_merchant",
@@ -2367,6 +2410,110 @@ class Database:
                                     (guild_id, user_id, pet_id))
             await self.conn.commit()
 
+    # ----- pet nicknames -----
+
+    async def nickname_map(self, guild_id: int, user_id: int) -> dict[str, str]:
+        """pet id -> the member's nickname for it."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT pet_id, nickname FROM pet_nicknames WHERE guild_id=? AND user_id=?",
+                                          (guild_id, user_id))
+            return {pid: nick for pid, nick in await cur.fetchall()}
+
+    async def nickname_set(self, guild_id: int, user_id: int, pet_id: str, nickname: str | None):
+        """Set a nickname, or remove it when nickname is None."""
+        async with self.lock:
+            if nickname is None:
+                await self.conn.execute("DELETE FROM pet_nicknames WHERE guild_id=? AND user_id=? AND pet_id=?",
+                                        (guild_id, user_id, pet_id))
+            else:
+                await self.conn.execute("INSERT OR REPLACE INTO pet_nicknames (guild_id, user_id, pet_id, nickname) "
+                                        "VALUES (?, ?, ?, ?)", (guild_id, user_id, pet_id, nickname))
+            await self.conn.commit()
+
+    # ----- pet sales (market) -----
+
+    async def sale_record(self, guild_id: int, pet_id: str, level: int, price: int):
+        async with self.lock:
+            await self.conn.execute("INSERT INTO pet_sales (guild_id, pet_id, level, price, at) VALUES (?, ?, ?, ?, ?)",
+                                    (guild_id, pet_id, level, price, time.time()))
+            await self.conn.commit()
+
+    async def sales_recent(self, guild_id: int, pet_id: str, limit: int = 5) -> list[tuple[int, int, float]]:
+        """The latest market sales of one pet: (level, price, time), newest first."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT level, price, at FROM pet_sales WHERE guild_id=? AND pet_id=? "
+                                          "ORDER BY id DESC LIMIT ?", (guild_id, pet_id, limit))
+            return await cur.fetchall()
+
+    # ----- bet presets -----
+
+    async def preset_get(self, guild_id: int, user_id: int, name: str) -> str | None:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT amount FROM bet_presets WHERE guild_id=? AND user_id=? AND name=?",
+                                          (guild_id, user_id, name))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def preset_set(self, guild_id: int, user_id: int, name: str, amount: str):
+        async with self.lock:
+            await self.conn.execute("INSERT OR REPLACE INTO bet_presets (guild_id, user_id, name, amount) VALUES (?, ?, ?, ?)",
+                                    (guild_id, user_id, name, amount))
+            await self.conn.commit()
+
+    async def preset_delete(self, guild_id: int, user_id: int, name: str) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute("DELETE FROM bet_presets WHERE guild_id=? AND user_id=? AND name=?",
+                                          (guild_id, user_id, name))
+            await self.conn.commit()
+            return cur.rowcount > 0
+
+    async def preset_list(self, guild_id: int, user_id: int) -> list[tuple[str, str]]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT name, amount FROM bet_presets WHERE guild_id=? AND user_id=? ORDER BY name",
+                                          (guild_id, user_id))
+            return await cur.fetchall()
+
+    # ----- lobby ping role -----
+
+    async def lobby_ping_get(self, guild_id: int) -> int | None:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT role_id FROM lobby_ping WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def lobby_ping_set(self, guild_id: int, role_id: int | None):
+        async with self.lock:
+            if role_id is None:
+                await self.conn.execute("DELETE FROM lobby_ping WHERE guild_id=?", (guild_id,))
+            else:
+                await self.conn.execute("INSERT OR REPLACE INTO lobby_ping (guild_id, role_id) VALUES (?, ?)", (guild_id, role_id))
+            await self.conn.commit()
+
+    # ----- daily digest -----
+
+    async def digest_last(self, guild_id: int) -> str | None:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT day FROM digest_state WHERE guild_id=?", (guild_id,))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def digest_mark(self, guild_id: int, day: str):
+        async with self.lock:
+            await self.conn.execute("INSERT OR REPLACE INTO digest_state (guild_id, day) VALUES (?, ?)", (guild_id, day))
+            await self.conn.commit()
+
+    async def digest_stats(self, guild_id: int, since: float) -> tuple[int, int, int, int, int]:
+        """(games played, total bet, net to the house-side players, players who played, money earned) since a time."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT COUNT(*), COALESCE(SUM(bet), 0), COALESCE(SUM(net), 0), "
+                                          "COUNT(DISTINCT user_id) FROM game_history WHERE guild_id=? AND at>=?",
+                                          (guild_id, since))
+            games, wagered, net, players = await cur.fetchone()
+            cur = await self.conn.execute("SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE guild_id=? AND ts>=? AND delta>0",
+                                          (guild_id, since))
+            earned = (await cur.fetchone())[0]
+            return games, wagered, net, players, earned
+
     async def pet_favourite_toggle(self, guild_id: int, user_id: int, pet_id: str) -> bool:
         """Favourite or unfavourite a pet. Returns True if it's now a favourite."""
         async with self.lock:
@@ -2707,7 +2854,12 @@ class Database:
                 await self.conn.execute("INSERT OR REPLACE INTO item_wear (guild_id, user_id, item_id, uses) VALUES (?, ?, ?, ?)",
                                         (guild_id, user_id, item_id, uses))
             await self.conn.commit()
-        return "broke" if broke else "worn" if uses == lo else None
+        if broke:
+            return "broke"
+        if uses == lo:
+            return "worn"
+        # three uses from the last guaranteed use: tell the player once, so a few uses left isn't a surprise
+        return "low" if uses == hi - 3 else None
 
     # ----- shop -----
 

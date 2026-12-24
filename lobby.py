@@ -55,6 +55,7 @@ class GameLobby(discord.ui.LayoutView):
 
     def __init__(self, ctx, game: str, bet: int | None, min_players: int = 2, solo_ok: bool = True):
         super().__init__(timeout=config.GAME_LOBBY_SECONDS)
+        self.deadline = time.monotonic() + config.GAME_LOBBY_SECONDS   # the "Starts in" countdown counts down to this
         self.min_players, self.solo_ok = min_players, solo_ok
         self.ctx, self.game, self.bet, self.host = ctx, game, bet, ctx.author
         self.players: list[discord.Member] = [ctx.author]
@@ -78,7 +79,8 @@ class GameLobby(discord.ui.LayoutView):
             lines.append(f"**Bet:** {fmt(self.bet, g)}")
         names = ", ".join(p.display_name for p in self.players)
         lines.append(f"**Players ({len(self.players)}/{config.GAME_LOBBY_MAX}):** {names}")
-        lines.append(f"-# Starts in {config.GAME_LOBBY_SECONDS}s")
+        left = max(0, int(self.deadline - time.monotonic() + 0.999))
+        lines.append(f"-# Starts in {left}s")
         return "\n".join(lines)
 
     def refresh(self):
@@ -194,6 +196,19 @@ def shared_dealer_deck() -> list[int]:
     return deck
 
 
+async def _tick(view: "GameLobby"):
+    """Redraw the lobby every few seconds so its "Starts in" countdown keeps going down. Stops when the lobby closes."""
+    while not view.is_finished():
+        await asyncio.sleep(5)
+        if view.is_finished() or view.message is None:
+            return
+        try:
+            view.build()
+            await view.message.edit(view=view, allowed_mentions=NO_MENTIONS)
+        except discord.HTTPException:
+            return
+
+
 def lobby(shared: bool = False):
     """Put this on a bet game's callback: the command opens a lobby before the game runs.
     shared=True: one game for the whole lobby (ctx.lobby_players lists everyone). Otherwise every player gets their own game."""
@@ -216,8 +231,14 @@ def lobby(shared: bool = False):
                 return await func(self, ctx, *args, **kwargs)
             bet = sig.bind(self, ctx, *args, **kwargs).arguments.get("bet")
             view = GameLobby(ctx, ctx.command.qualified_name.title(), bet)
+            ping = await ctx.bot.db.lobby_ping_get(ctx.guild.id)
+            if ping:   # the server's chosen role hears about every lobby (,lobby pingrole)
+                await ctx.send(f"<@&{ping}> {ctx.author.display_name} opened a **{view.game}** lobby. Join with the button below.",
+                               allowed_mentions=discord.AllowedMentions(roles=[discord.Object(id=ping)]))
             view.message = await ctx.send(view=view, allowed_mentions=NO_MENTIONS)
+            ticker = asyncio.create_task(_tick(view))
             await view.wait()
+            ticker.cancel()
             view.release()
             if view.mode == "cancel":
                 for p in view.players:

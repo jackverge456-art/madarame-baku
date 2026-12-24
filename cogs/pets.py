@@ -19,6 +19,7 @@ from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAI
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
                     pet_level_mult, pets_for, pet_max_level, pet_stats_at, pet_hidden_bonus, PET_BONUS, PET_PAY_BOOST)
 from utils import buy_retry_wait, mark_buy_try
+from qol_rules import spare_plan, valid_nickname
 from utils import Bet, best_pet, game_cooldown, hidden_pet_bonus, parse_amount, pet_pay_boost
 
 CUSTOM_EMOJI_RE = re.compile(r"^<a?:[A-Za-z0-9_]{2,32}:(\d{15,25})>$")
@@ -311,6 +312,103 @@ class GiftView(discord.ui.View):
                 pass
 
 
+class SpareSellView(discord.ui.LayoutView):
+    """Asked before ,pet sellspares. Nothing is sold until the button is pressed. The plan is worked out again on
+    the press, so a pet that changed in the meantime isn't sold by mistake."""
+
+    def __init__(self, cog, guild_id: int, user: discord.Member, plan: list[tuple[str, int, int]], total: int):
+        super().__init__(timeout=60)
+        self.cog, self.g, self.user = cog, guild_id, user
+        self.done = False
+        self.message: discord.Message | None = None
+        rows = "\n".join(f"{PETS[pid][1]} **{PETS[pid][0]}** ×{copies}" for pid, copies, _ in plan)
+        text = (f"## Sell your spare pets?\n{rows}\n"
+                f"You'll get **{fmt(total, guild_id)}**. One copy of each pet is kept. This can't be undone.")
+        sell = discord.ui.Button(label=f"Sell for {total:,}", style=discord.ButtonStyle.danger)
+        keep = discord.ui.Button(label="Keep them", style=discord.ButtonStyle.secondary)
+        sell.callback = self._sell
+        keep.callback = self._keep
+        self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), discord.ui.ActionRow(sell, keep),
+                                           accent_colour=discord.Colour.red()))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("This sale is for someone else.", ephemeral=False)
+            return False
+        return True
+
+    async def _finish(self, interaction: discord.Interaction, text: str):
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(view=None)
+        await interaction.followup.send(text, ephemeral=False)
+
+    async def _sell(self, interaction: discord.Interaction):
+        if self.done:
+            return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        await interaction.response.defer()
+        db = self.cog.bot.db
+        plan = spare_plan(await db.pet_list(self.g, self.user.id), await db.user_favourites(self.g, self.user.id),
+                          pets_for(self.g), is_unsellable_pet)
+        if not plan:
+            return await self._finish(interaction, "There are no spare pets left to sell.")
+        total, sold = 0, 0
+        base = db.settings(self.g)["base_rate"]
+        for pid, copies, level in plan:
+            value = pet_sell_value(base, pid, level, db.merchant_price(self.g, pid))
+            for _ in range(copies):
+                await db.pet_remove_one(self.g, self.user.id, pid)
+                total += value
+                sold += 1
+        await db.add(self.g, self.user.id, total)
+        activity.other(self.g, f"💰 {self.user.mention} sold {sold} spare pet{'s' if sold != 1 else ''} for {fmt(total, self.g)}")
+        await self._finish(interaction, f"💰 Sold **{sold}** spare pet{'s' if sold != 1 else ''} for **{fmt(total, self.g)}**.")
+
+    async def _keep(self, interaction: discord.Interaction):
+        if self.done:
+            return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        await self._finish(interaction, "👋 Kept them all.")
+
+    async def on_timeout(self):
+        self.done = True
+        if self.message:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+
+class UndoGrantView(discord.ui.View):
+    """Shown under an admin's ,pet grant for 60 seconds: one press takes the pet back."""
+
+    def __init__(self, db, guild_id: int, admin: discord.Member, member: discord.Member, pet_id: str):
+        super().__init__(timeout=60)
+        self.db, self.g, self.admin, self.member, self.pet_id = db, guild_id, admin, member, pet_id
+        self.message: discord.Message | None = None
+
+    @discord.ui.button(label="Undo this gift", emoji="↩️", style=discord.ButtonStyle.secondary)
+    async def undo(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.admin.id:
+            return await interaction.response.send_message("Only the admin who gave it can undo it.", ephemeral=True)
+        self.stop()
+        button.disabled = True
+        if (await self.db.pet_collection(self.g, self.member.id)).get(self.pet_id, 0) < 1:
+            return await interaction.response.edit_message(content="That pet is no longer with the member.", view=None)
+        await self.db.pet_remove_one(self.g, self.member.id, self.pet_id)
+        name, emoji, _ = PETS[self.pet_id]
+        await interaction.response.edit_message(content=f"↩️ Took back the {emoji} **{name}** from {self.member.display_name}.",
+                                                view=None)
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+
 class Pets(commands.Cog):
     """Pets are found at random while exploring (/exploration)."""
 
@@ -319,22 +417,50 @@ class Pets(commands.Cog):
 
     @commands.hybrid_command(description="See your pet collection (or someone else's)")
     @commands.guild_only()
-    async def pets(self, ctx: commands.Context, user: Optional[discord.Member] = None):
+    async def pets(self, ctx: commands.Context, user: Optional[discord.Member] = None, *, options: str = ""):
+        """Options, in any order: level or name to sort; favourites or duplicates to filter. E.g. ,pets level dupes"""
         user = user or ctx.author
-        owned = {pid: n for pid, n in (await self.bot.db.pet_collection(ctx.guild.id, user.id)).items() if pid in pets_for(ctx.guild.id)}
-        if not owned:
+        g, db = ctx.guild.id, self.bot.db
+        collection = {pid: n for pid, n in (await db.pet_collection(g, user.id)).items() if pid in pets_for(g)}
+        if not collection:
             who = "You don't" if user == ctx.author else f"**{user.display_name}** doesn't"
             return await ctx.send(f"{who} have any pets yet. Keep exploring, you might find one!")
 
-        levels = await self.bot.db.pet_levels(ctx.guild.id, user.id)
+        words = {w.lower() for w in options.split()}
+        owned = dict(collection)
+        if words & {"favourites", "favorites"}:
+            favourites = await db.user_favourites(g, user.id)
+            owned = {pid: n for pid, n in owned.items() if pid in favourites}
+        if words & {"duplicates", "dupes"}:
+            owned = {pid: n for pid, n in owned.items() if n > 1}
+
+        levels = await db.pet_levels(g, user.id)
+        nicknames = await db.nickname_map(g, user.id)
+
+        def label(pid: str) -> str:
+            return f"{nicknames[pid]} ({PETS[pid][0]})" if pid in nicknames else PETS[pid][0]
+
+        def level_of(pid: str) -> int:
+            return min(levels[pid][0], pet_max_level(PETS[pid][2]))
+
+        def line(pid: str) -> str:
+            return f"{PETS[pid][1]} {label(pid)} ×{owned[pid]} • Lv {level_of(pid)}"
+
         embed = discord.Embed(title=f"🐾 {user.display_name}'s pets", color=discord.Color.gold())
-        for rarity in reversed(list(RARITIES)):
-            lines = [f"{PETS[pid][1]} {PETS[pid][0]} ×{n} • Lv {min(levels[pid][0], pet_max_level(rarity))}"
-                     for pid, n in owned.items() if PETS[pid][2] == rarity]
-            if lines:
-                embed.add_field(name=f"{RARITIES[rarity][1]} {rarity}", value="\n".join(sorted(lines)), inline=False)
-        held, limit = await self.bot.db.pet_slots(ctx.guild.id, user.id)
-        embed.set_footer(text=f"{len(owned)}/{len(pets_for(ctx.guild.id))} different pets • {held}/{limit} held")
+        if not owned:
+            embed.description = "No pets match those filters."
+        elif words & {"level", "name"}:
+            by_level = "level" in words
+            order = sorted(owned, key=(lambda p: -level_of(p)) if by_level else (lambda p: label(p).lower()))
+            embed.add_field(name=f"Sorted by {'level' if by_level else 'name'}",
+                            value="\n".join(line(p) for p in order)[:1024], inline=False)
+        else:
+            for rarity in reversed(list(RARITIES)):
+                lines = [line(pid) for pid in owned if PETS[pid][2] == rarity]
+                if lines:
+                    embed.add_field(name=f"{RARITIES[rarity][1]} {rarity}", value="\n".join(sorted(lines)), inline=False)
+        held, limit = await db.pet_slots(g, user.id)
+        embed.set_footer(text=f"{len(collection)}/{len(pets_for(g))} different pets • {held}/{limit} held")
         await ctx.send(embed=embed)
 
     @commands.hybrid_group(name="pet", description="Pet duels and the pet merchant")
@@ -342,6 +468,41 @@ class Pets(commands.Cog):
     async def pet(self, ctx: commands.Context):
         # ,pet on its own shows your collection; subcommands (,pet add, ,pet duel...) are handled by discord.py
         await ctx.invoke(self.pets)
+
+    @pet.command(name="nickname", description="Name one of your pets, e.g. Fox = Sly. Write 'clear' to remove the name")
+    @commands.guild_only()
+    async def pet_nickname(self, ctx: commands.Context, *, text: str):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        pet_part, sep, nick = text.partition("=")
+        if not sep:
+            return await ctx.send(f"Write it as `{db.prefix(g)}pet nickname Fox = Sly`, or `= clear` to remove the name.",
+                                  ephemeral=False)
+        pid = find_pet(g, pet_part.strip())
+        if pid is None:
+            return await ctx.send(f"No pet called **{pet_part.strip()}**.", ephemeral=False)
+        if (await db.pet_collection(g, uid)).get(pid, 0) < 1:
+            return await ctx.send(f"You don't own a **{PETS[pid][0]}**.", ephemeral=False)
+        nick = nick.strip()
+        if not nick or nick.lower() == "clear":
+            await db.nickname_set(g, uid, pid, None)
+            return await ctx.send(f"{PETS[pid][1]} **{PETS[pid][0]}** has no nickname now.", ephemeral=False)
+        if not valid_nickname(nick):
+            return await ctx.send("Nicknames can be up to 16 characters, and can't contain @, < or >.", ephemeral=False)
+        await db.nickname_set(g, uid, pid, nick)
+        await ctx.send(f"{PETS[pid][1]} **{PETS[pid][0]}** is now called **{nick}**.", ephemeral=False)
+
+    @pet.command(name="sellspares", description="Sell every spare copy of your pets, keeping one of each. Favourites and exotics are kept")
+    @commands.guild_only()
+    async def pet_sellspares(self, ctx: commands.Context):
+        g, uid, db = ctx.guild.id, ctx.author.id, self.bot.db
+        plan = spare_plan(await db.pet_list(g, uid), await db.user_favourites(g, uid), pets_for(g), is_unsellable_pet)
+        if not plan:
+            return await ctx.send("You have no spare pets to sell. Favourites and exotics are always kept, and one copy "
+                                  "of each pet stays with you.", ephemeral=False)
+        base = db.settings(g)["base_rate"]
+        total = sum(pet_sell_value(base, pid, level, db.merchant_price(g, pid)) * copies for pid, copies, level in plan)
+        view = SpareSellView(self, g, ctx.author, plan, total)
+        view.message = await ctx.send(view=view, ephemeral=False)
 
     @pet.command(name="duel", description="Challenge a member to a duel between your pets for coins")
     @commands.guild_only()
@@ -607,7 +768,9 @@ class Pets(commands.Cog):
         if pid is None or user.bot:
             return await ctx.send("I couldn't find that pet, or that member is a bot.", ephemeral=False)
         await self.bot.db.pet_add(g, user.id, pid)   # admins can give past the limit
-        await ctx.send(f"Gave {user.display_name} a {PETS[pid][1]} **{PETS[pid][0]}**.", ephemeral=False)
+        view = UndoGrantView(self.bot.db, g, ctx.author, user, pid)
+        view.message = await ctx.send(f"Gave {user.display_name} a {PETS[pid][1]} **{PETS[pid][0]}**.", view=view,
+                                      ephemeral=False)
 
     @pet.command(name="give", description="Give one of your pets to another player. They have to accept")
     @commands.guild_only()

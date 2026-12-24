@@ -152,6 +152,10 @@ class BetConverter(commands.Converter):
     """A bet like 500, 250k, 15% (of your cash), 'half' or 'all' (your whole cash balance)."""
 
     async def convert(self, ctx: commands.Context, argument: str) -> int:
+        # a saved preset name (made with ,preset save) stands in for its amount
+        saved = await ctx.bot.db.preset_get(ctx.guild.id, ctx.author.id, argument.strip().lower())
+        if saved is not None:
+            argument = saved
         ok, value = await resolve_amount(ctx.bot.db, ctx.guild.id, ctx.author.id, argument)
         if not ok:
             raise commands.BadArgument("Enter a bet like `500`, `250k`, `1.5m`, `15%` (of your cash), `half` or `all`.")

@@ -2,6 +2,24 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    173: [
+        "Added: `,help <words>` searches commands by name or description, e.g. `,help poker`.",
+        "Added: `,pets` takes options: `level` or `name` to sort, `favourites` or `dupes` to filter. E.g. `,pets level dupes`.",
+        "Added: `,pet nickname Fox = Sly` names one of your pets (`= clear` removes it). Nicknames show in `,pets`.",
+        "Added: `,pet sellspares` sells every spare copy of your pets after a confirm, keeping one of each. Favourites and exotics are kept.",
+        "Added: `,pi <pet>` is a shortcut for `,pet info`.",
+        "Added: `,repairall` repairs everything you own that is worn, for one total, after a confirm. Needs an Anvil.",
+        "Added: `,buy <item> x5` buys several at once, stopping at the first purchase that fails.",
+        "Added: the shop shows your cash, and so does the market list.",
+        "Added: `,market history <pet>` shows the latest market sales of a pet.",
+        "Added: `,preset save big 50k` saves a bet amount. Then bet with the name, e.g. `,blackjack big`. `,preset list` and `,preset delete` manage them.",
+        "Added: `,lobby pingrole @Role` pings a role whenever a game lobby opens. `,lobby pingoff` stops it. Administrators only.",
+        "Added: the \"Starts in\" countdown on game lobbies now counts down.",
+        "Added: a warning when gear or the Mythic Lure has only a few uses left.",
+        "Added: the market stall has First and Last page buttons.",
+        "Added: an admin's `,pet grant` shows an Undo button for 60 seconds.",
+        "Added: a daily digest in the log channel: games played, money bet, the players' overall result, and money earned in the last 24 hours.",
+    ],
     172: [
         "Changed: when you beat a wild pet and your pets are full, you are asked to sell your worst pet (lowest rarity, "
         "then lowest level) to make room. Nothing is sold until you press the button. Favourited and exotic pets are "

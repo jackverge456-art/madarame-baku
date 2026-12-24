@@ -126,6 +126,7 @@ class DuelFightView(discord.ui.View):
         if m2 in attacks:
             used += [(p2, "weapon"), (p1, "armour")]
         broken, worn = [], []
+        self.low_gear = []          # (player, item) for gear that is down to its last few uses this round
         for player, slot in used:
             st = self.stats[player.id]
             item = st["gear"][slot]
@@ -140,6 +141,8 @@ class DuelFightView(discord.ui.View):
                 broken.append((player, slot, item, nxt))
             elif result == "worn":
                 worn.append((player, slot, item))
+            elif result == "low":
+                self.low_gear.append((player, item))
         return broken, worn
 
     async def break_animation(self, interaction: discord.Interaction | None, broken: list[tuple]):
@@ -288,6 +291,8 @@ class DuelFightView(discord.ui.View):
         broken, worn = await self.wear(m1, m2)
         for player, slot, item in worn:
             self.log += f"\n⚠️ {player.display_name}'s {SHOP_ITEMS[item][1]} {SHOP_ITEMS[item][0]} is badly worn and could break at any time."
+        for player, item in self.low_gear:
+            self.log += f"\n🔧 {player.display_name}'s {SHOP_ITEMS[item][1]} {SHOP_ITEMS[item][0]} has only a few uses left."
         if broken:
             self.refresh_gear()
             for player, slot, item, nxt in broken:

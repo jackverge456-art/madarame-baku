@@ -304,6 +304,7 @@ class ExclusiveMarket(commands.Cog):
             return f"That costs **{fmt(price, g)}** and you don't have enough."
         await db.add(g, seller, price)
         await db.pet_give(g, user.id, pid, level)
+        await db.sale_record(g, pid, level, price)
         activity.other(g, f"🏪 {user.mention} bought a level {level} {PETS[pid][0]} from <@{seller}> for {fmt(price, g)}")
         channel = self.bot.get_channel((await db.exclusive_state_get(g) or {}).get("channel_id") or 0)
         if channel is not None:

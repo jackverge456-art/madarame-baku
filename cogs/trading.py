@@ -54,6 +54,8 @@ class StallView(discord.ui.View):
     def _sync_buttons(self):
         self.prev_page.disabled = self.page == 0
         self.next_page.disabled = self.page >= self.pages - 1
+        self.first_page.disabled = self.page == 0
+        self.last_page.disabled = self.page >= self.pages - 1
         self.buy_exclusive.disabled = not self.exclusive.get("kind") or bool(self.exclusive.get("sold_to"))
 
     def embed(self) -> discord.Embed:
@@ -81,8 +83,11 @@ class StallView(discord.ui.View):
         return emb
 
     async def _turn(self, interaction: discord.Interaction, step: int):
+        await self._jump(interaction, self.page + step)
+
+    async def _jump(self, interaction: discord.Interaction, page: int):
         self.message = interaction.message
-        self.page = min(max(self.page + step, 0), self.pages - 1)
+        self.page = min(max(page, 0), self.pages - 1)
         self._sync_buttons()
         self.restart_timer()
         await interaction.response.edit_message(embed=self.embed(), view=self)
@@ -94,6 +99,14 @@ class StallView(discord.ui.View):
     @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
     async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._turn(interaction, 1)
+
+    @discord.ui.button(label="First", style=discord.ButtonStyle.secondary)
+    async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._jump(interaction, 0)
+
+    @discord.ui.button(label="Last", style=discord.ButtonStyle.secondary)
+    async def last_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._jump(interaction, self.pages - 1)
 
     @discord.ui.button(label="Buy exclusive", emoji="🛒", style=discord.ButtonStyle.success)
     async def buy_exclusive(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -319,7 +332,8 @@ class Trading(commands.Cog):
                          f"**{fmt(price, g)}** • sold by <@{seller}>")
         pages = max(1, math.ceil(total / PET_MARKET_PAGE))
         embed = discord.Embed(title="🏪 Pet market", description="\n".join(lines))
-        embed.set_footer(text=f"Page {page}/{pages} • buy with {db.prefix(g)}market buy <number>")
+        cash = await db.balance(g, ctx.author.id)
+        embed.set_footer(text=f"Page {page}/{pages} • your cash {fmt(cash, g)} • buy with {db.prefix(g)}market buy <number>")
         await ctx.send(embed=embed, allowed_mentions=NO_MENTIONS)
 
     @commands.hybrid_command(name="stall", description="Browse the market: the exclusive item first, then listings 5 to a page")
@@ -382,9 +396,25 @@ class Trading(commands.Cog):
             return await ctx.send(f"That costs **{fmt(price, g)}** and you don't have enough.", ephemeral=False)
         await db.add(g, seller, price)
         await db.pet_give(g, me.id, pid, level)
+        await db.sale_record(g, pid, level, price)
         activity.other(g, f"🏪 {me.mention} bought a level {level} {PETS[pid][0]} from <@{seller}> for {fmt(price, g)}")
         await ctx.send(f"🏪 You bought {PETS[pid][1]} **{PETS[pid][0]}** (level {level}) for **{fmt(price, g)}**.",
                        ephemeral=False)
+
+    @market.command(name="history", description="The latest market sales of a pet: level and price")
+    @app_commands.describe(name="The pet's name")
+    async def market_history(self, ctx: commands.Context, *, name: str):
+        g, db = ctx.guild.id, self.bot.db
+        pid = find_pet(g, name)
+        if pid is None:
+            return await ctx.send(f"No pet called **{name}**.", ephemeral=False)
+        rows = await db.sales_recent(g, pid)
+        if not rows:
+            return await ctx.send(f"No **{PETS[pid][0]}** has sold on the market yet.", ephemeral=False)
+        lines = [f"Lv {level} • **{fmt(price, g)}** • <t:{int(at)}:R>" for level, price, at in rows]
+        embed = discord.Embed(title=f"{PETS[pid][1]} {PETS[pid][0]}: latest market sales",
+                              description="\n".join(lines), colour=discord.Colour.gold())
+        await ctx.send(embed=embed, allowed_mentions=NO_MENTIONS)
 
     @market.command(name="cancel", description="Take one of your listed pets back off the market")
     @app_commands.describe(listing="The listing number, shown when you listed it")
