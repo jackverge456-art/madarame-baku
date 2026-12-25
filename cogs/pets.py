@@ -14,6 +14,7 @@ from discord.ext import commands
 
 from cogs.economy import human_time
 from cogs.pvp import PetDuelView, start_challenge
+from favourites import offer_make_room
 from cogs.shop import price_button
 from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
@@ -140,6 +141,20 @@ class MerchantView(discord.ui.LayoutView):
                 return await interaction.response.send_message("That one is already sold.", ephemeral=False)
             held, limit = await self.db.pet_slots(self.g, self.user.id)
             if held >= limit:
+                def claim() -> bool:
+                    if pet_id in self.sold:
+                        return False
+                    self.sold.add(pet_id)
+                    return True
+
+                async def bought():
+                    activity.other(self.g, f"🛒 {self.user.mention} bought a {RARITIES[rarity][1]} **{name}** "
+                                           f"from the pet merchant")
+                    self.build()
+
+                if await offer_make_room(interaction, self.db, self.g, self.user, pet_id, held, limit, price,
+                                         claim, lambda: self.sold.discard(pet_id), bought, deferred=False):
+                    return
                 return await interaction.response.send_message(
                     f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more.",
                     ephemeral=False)

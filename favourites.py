@@ -33,21 +33,27 @@ class MakeRoomView(discord.ui.LayoutView):
     """Asked when a full member wins a wild pet. Nothing changes until they press the button."""
 
     def __init__(self, db, guild_id: int, user: discord.Member, new_pet_id: str, new_level: int, held: int, limit: int,
-                 worst: tuple[str, int, int], value: int):
+                 worst: tuple[str, int, int], value: int, verb: str = "caught", price: int = 0,
+                 claim=None, release=None, on_buy=None):
+        """price, claim, release and on_buy are for merchant purchases: the pet is only bought, and its price only
+        taken, once the member presses sell. claim() must return True to take the pet off sale; release() undoes it."""
         super().__init__(timeout=60)
         self.db, self.g, self.user = db, guild_id, user
         self.new_pet_id, self.new_level = new_pet_id, new_level
         self.worst_id, self.worst_level, self.value = worst[0], worst[2], value
+        self.price, self.claim, self.release, self.on_buy = price, claim, release, on_buy
         self.done = False
         self.message: discord.Message | None = None
         new_name, new_emoji, new_rarity = PETS[new_pet_id]
         out_name, out_emoji, out_rarity = PETS[self.worst_id]
         text = (f"## 🐾 Your pets are full ({held}/{limit})\n"
-                f"You caught {new_emoji} **{new_name}** ({RARITIES[new_rarity][1]} {new_rarity}). "
+                f"You {verb} {new_emoji} **{new_name}** ({RARITIES[new_rarity][1]} {new_rarity}). "
                 f"Sell your worst pet, {out_emoji} **{out_name}** (level {self.worst_level}, "
                 f"{RARITIES[out_rarity][1]} {out_rarity}), for **{fmt(value, guild_id)}** to make room?\n"
                 f"This can't be undone.")
-        sell = discord.ui.Button(label=f"Sell for {value:,} and keep {new_name}", style=discord.ButtonStyle.danger)
+        label = (f"Sell for {value:,} and buy {new_name} for {price:,}" if price
+                 else f"Sell for {value:,} and keep {new_name}")
+        sell = discord.ui.Button(label=label[:80], style=discord.ButtonStyle.danger)
         keep = discord.ui.Button(label="Let it go", style=discord.ButtonStyle.secondary)
         sell.callback = self._sell
         keep.callback = self._keep
@@ -75,10 +81,19 @@ class MakeRoomView(discord.ui.LayoutView):
         if not cands or cands[0][0] != self.worst_id:
             return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} wandered off: your pets changed "
                                                    f"before you chose.")
+        if self.claim and not self.claim():
+            return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} has just been sold.")
+        if self.price and not await self.db.remove(self.g, self.user.id, self.price):
+            if self.release:
+                self.release()
+            return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} costs {fmt(self.price, self.g)} "
+                                                   f"and you don't have enough.")
         value = await sell_value(self.db, self.g, self.worst_id, cands[0][2])
         await self.db.pet_remove_one(self.g, self.user.id, self.worst_id)
         await self.db.add(self.g, self.user.id, value)
         await self.db.pet_add(self.g, self.user.id, self.new_pet_id, level=self.new_level)
+        if self.on_buy:
+            await self.on_buy()
         new_name, new_emoji, _ = PETS[self.new_pet_id]
         out_name, out_emoji, _ = PETS[self.worst_id]
         activity.other(self.g, f"💰 {self.user.mention} sold a level {cands[0][2]} {out_name} for {fmt(value, self.g)} "
@@ -98,6 +113,24 @@ class MakeRoomView(discord.ui.LayoutView):
                 await self.message.edit(view=None)
             except discord.HTTPException:
                 pass
+
+
+async def offer_make_room(interaction, db, guild_id: int, user, pet_id: str, held: int, limit: int, price: int,
+                          claim, release, on_buy, deferred: bool) -> bool:
+    """A merchant's buyer has a full inventory: offer to sell their worst pet and buy this one. Returns False, and
+    sends nothing, when there is no pet they could sell. deferred says the interaction was already answered."""
+    cands = await sell_candidates(db, guild_id, user.id)
+    if not cands:
+        return False
+    value = await sell_value(db, guild_id, cands[0][0], cands[0][2])
+    offer = MakeRoomView(db, guild_id, user, pet_id, 1, held, limit, cands[0], value, verb="can buy", price=price,
+                         claim=claim, release=release, on_buy=on_buy)
+    if deferred:
+        offer.message = await interaction.followup.send(view=offer, wait=True)
+    else:
+        await interaction.response.send_message(view=offer)
+        offer.message = await interaction.original_response()
+    return True
 
 
 async def ping_favourites(channel, db, guild_id: int, pet_id: str):

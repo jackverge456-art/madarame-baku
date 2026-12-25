@@ -13,6 +13,7 @@ import config
 from utils import buy_retry_wait, mark_buy_try
 from config import MERCHANT_PRICE_MULT, PET_DUEL_STATS, PET_MAX_LEVEL, PETS, RARITIES, fmt
 from cogs.pets import roll_offers
+from favourites import offer_make_room
 from cogs.shop import price_button
 
 
@@ -64,6 +65,25 @@ class EternalMerchantView(discord.ui.LayoutView):
             price, uid = self.prices[pet_id], interaction.user.id
             held, limit = await self.db.pet_slots(self.g, uid)
             if held >= limit:
+                def claim() -> bool:
+                    if pet_id in self.sold:
+                        return False
+                    self.sold.add(pet_id)
+                    return True
+
+                async def bought():
+                    await self.db.eternal_mark_sold(self.g, pet_id)
+                    activity.other(self.g, f"🛒 <@{uid}> bought a {RARITIES[rarity][1]} **{name}** from the pet merchant")
+                    self.build()
+                    if getattr(self, "message", None):
+                        try:
+                            await self.message.edit(view=self)
+                        except discord.HTTPException:
+                            pass
+
+                if await offer_make_room(interaction, self.db, self.g, interaction.user, pet_id, held, limit, price,
+                                         claim, lambda: self.sold.discard(pet_id), bought, deferred=True):
+                    return
                 return await interaction.followup.send(f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** "
                                                        f"from the shop to hold more.", ephemeral=False)
             if pet_id in self.sold:          # someone may have bought it while we were checking

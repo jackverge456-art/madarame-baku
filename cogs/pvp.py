@@ -372,6 +372,65 @@ class DuelFightView(discord.ui.View):
             else:
                 for p in self.players:
                     await self.db.add(self.g, p.id, self.bet)
+        if getattr(self, "rematch", None) and self.message is not None:
+            # offer the same game again with the same bet: either player can ask, and the other one must accept
+            try:
+                offer = RematchView(self)
+                offer.message = await self.message.channel.send(
+                    f"Want a rematch? Same bet: {fmt(self.bet, self.g)}.", view=offer,
+                    allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
+
+
+REMATCH_SECONDS = 60
+
+
+class RematchView(discord.ui.View):
+    """Shown after a duel. Either player can ask for a rematch with the same bet, and the other player still has to
+    accept it. Asking for one uses the same game cooldown as starting a duel."""
+
+    def __init__(self, fight):
+        super().__init__(timeout=REMATCH_SECONDS)
+        self.fight = fight
+        self.players = (fight.players[0], fight.players[1])
+        self.used = False
+        self.message: discord.Message | None = None
+
+    @discord.ui.button(label="Rematch", emoji="🔁", style=discord.ButtonStyle.primary)
+    async def rematch(self, interaction: discord.Interaction, button: discord.ui.Button):
+        me = interaction.user
+        if me.id not in {p.id for p in self.players}:
+            return await interaction.response.send_message("Only the two players can ask for a rematch.", ephemeral=True)
+        if self.used:
+            return await interaction.response.send_message("That rematch has already been asked for.", ephemeral=True)
+        view_cls, command_name = self.fight.rematch
+        command = interaction.client.get_command(command_name)
+        if command is not None:
+            wait = interaction.client.cooldowns.take(self.fight.g, me.id, command)
+            if wait:
+                from cooldowns import retry_text
+                return await interaction.response.send_message(
+                    f"You can ask for a rematch in **{retry_text(wait)}**.", ephemeral=True)
+        self.used = True
+        self.stop()
+        button.disabled = True
+        await interaction.response.edit_message(view=self)
+        opponent = self.players[1] if me.id == self.players[0].id else self.players[0]
+        challenge = view_cls(self.fight.db, self.fight.g, me, opponent, self.fight.bet)
+        challenge.message = await interaction.channel.send(
+            content=opponent.mention, view=challenge,
+            embed=card(me, "Rematch", f"{opponent.mention}, accept the rematch?",
+                       [("Bet each", fmt(self.fight.bet, self.fight.g))], color=INFO))
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
 
 def gear_text(weapon, armour, sign_w="+", sign_a="-") -> str:
@@ -387,6 +446,7 @@ class DuelView(ChallengeView):
             stats[p.id] = {"name": p.display_name, "max_hp": START_HP, "owned": owned, "pet": False,
                            "gear": best_gear_ids(owned), "base_bonus": 0, "prefix": "", "kit": ""}
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats)
+        fight.rematch = (DuelView, "duel")
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
             embeds=fight.all_embeds(), view=fight,
@@ -411,6 +471,7 @@ class PetDuelView(ChallengeView):
                            "gear": best_gear_ids(owned, pet=True), "base_bonus": atk,
                            "prefix": f"{rarity} Lv {level} | ⚔️ +{atk}\n", "kit": ""}
         fight = DuelFightView(self.db, self.guild_id, self.challenger, self.opponent, self.bet, stats, "🐾 Pet Duel")
+        fight.rematch = (PetDuelView, "pet duel")
         await interaction.response.edit_message(
             content=f"{self.challenger.mention} vs {self.opponent.mention}",
             embeds=fight.all_embeds(), view=fight,

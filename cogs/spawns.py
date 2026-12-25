@@ -1,4 +1,4 @@
-from favourites import ping_favourites
+from favourites import offer_make_room, ping_favourites
 """Wild pets that wander into active channels. Anyone can take the fight, and it's the usual wild pet duel."""
 import logging
 import random
@@ -82,6 +82,24 @@ class RoamingMerchantView(discord.ui.LayoutView):
             price, uid = self.prices[pet_id], interaction.user.id
             held, limit = await self.db.pet_slots(self.g, uid)
             if held >= limit:
+                def claim() -> bool:
+                    if pet_id in self.sold:
+                        return False
+                    self.sold.add(pet_id)
+                    return True
+
+                async def bought():
+                    activity.other(self.g, f"🛒 <@{uid}> bought a {RARITIES[rarity][1]} **{name}** from the roaming merchant")
+                    self.build()
+                    if self.message:
+                        try:
+                            await self.message.edit(view=self)
+                        except discord.HTTPException:
+                            pass
+
+                if await offer_make_room(interaction, self.db, self.g, interaction.user, pet_id, held, limit, price,
+                                         claim, lambda: self.sold.discard(pet_id), bought, deferred=True):
+                    return
                 return await interaction.followup.send(f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** "
                                                        f"from the shop to hold more.", ephemeral=False)
             if pet_id in self.sold:          # someone else may have bought it while we were checking

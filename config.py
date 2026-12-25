@@ -482,7 +482,7 @@ ROB_MIN_VICTIM = 100                         # can't rob people with less than t
 # Members with the rob immunity role (set with robimmunity) can't be robbed.
 
 # Commands whose cooldown is stored in the database (so it survives restarts and pays out safely). Command name -> default seconds.
-NO_COOLDOWN = {"quit", "forcequit"}      # leaving a game is never rate limited (admins can still set one)
+NO_COOLDOWN = {"quit", "forcequit", "download"}      # leaving a game and downloading are never rate limited (admins can still set one)
 
 COMMAND_COOLDOWNS = {
     "daily": DAILY_COOLDOWN, "work": WORK_COOLDOWN, "crime": CRIME_COOLDOWN, "slut": SLUT_COOLDOWN, "rob": ROB_COOLDOWN,

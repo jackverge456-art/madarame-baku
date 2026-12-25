@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    174: [
+        "Added: after a duel or pet duel, either player can press Rematch to play again with the same bet. The other player still has to accept.",
+        "Added: when a full inventory buys from the pet, roaming or eternal merchant, it offers to sell the worst pet and buy the new one in one step. Nothing is charged unless you press sell.",
+        "Changed: `,download` has no cooldown now.",
+    ],
     173: [
         "Added: `,help <words>` searches commands by name or description, e.g. `,help poker`.",
         "Added: `,pets` takes options: `level` or `name` to sort, `favourites` or `dupes` to filter. E.g. `,pets level dupes`.",
