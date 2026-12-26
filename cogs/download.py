@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 import tempfile
-import time
 from urllib.parse import urlparse
 
 import discord
@@ -23,7 +22,6 @@ except ImportError:          # the bot still starts without it; the command then
     gen_extractor_classes = None
 
 MAX_SECONDS = 10 * 60          # longer videos are refused
-COOLDOWN_SECONDS = 60          # per person
 MAX_AT_ONCE = 2                # downloads running across the whole bot
 DM_UPLOAD_LIMIT = 10 * 1024 * 1024   # Discord's default upload limit (10 MiB) when there's no server
 
@@ -78,7 +76,6 @@ class Download(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.slots = asyncio.Semaphore(MAX_AT_ONCE)
-        self.last_used: dict[int, float] = {}
 
     @commands.hybrid_command(name="download", description="Download a video from a link and post it here")
     @app_commands.describe(url="A link to a video from a supported site")
@@ -88,10 +85,6 @@ class Download(commands.Cog):
         url = url.strip()
         if not site_supported(url):
             return await ctx.send("That link isn't from a site I can download from. Send a direct link to a video page.")
-        waited = time.monotonic() - self.last_used.get(ctx.author.id, -COOLDOWN_SECONDS)
-        if waited < COOLDOWN_SECONDS:
-            return await ctx.send(f"Wait {int(COOLDOWN_SECONDS - waited)}s before the next download.")
-        self.last_used[ctx.author.id] = time.monotonic()
 
         await ctx.defer()
         # In a server the limit depends on its boost level; in a DM it's the default upload limit
