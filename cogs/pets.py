@@ -13,8 +13,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.economy import human_time
-from cogs.pvp import PetDuelView, start_challenge
-from favourites import offer_make_room
+from cogs.pvp import PetDuelView, start_challenge, start_wild_encounter
+from favourites import offer_make_room, ping_favourites
+from utils import roll_pet
 from cogs.shop import price_button
 from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
                     PET_DUEL_STATS, PET_LEVEL_STAT_STEP, PET_MAX_LEVEL, PET_XP_LIMITS, PETS, RARITIES, custom_guild, fmt,
@@ -717,7 +718,28 @@ class Pets(commands.Cog):
         if boost_rarity and boost_pay > base_pay:
             petgain.add(boost_pay - base_pay)
         extra = f"\n🐾 Your {boost_rarity} pet added **{fmt(boost_pay - base_pay, g)}**." if boost_rarity and boost_pay > base_pay else ""
-        await ctx.send(f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!{extra}")
+        text = f"🗺️ **Adventure!** You explored {place} and came back with **{fmt(pay, g)}**!{extra}"
+        # same wild pet roll as exploration, so an adventure can turn one up too
+        owned_items = await db.items_owned(g, uid)
+        lure = "mythic_lure" in owned_items
+        pet_id = roll_pet(g, lure, db.best_pet_boost(g, [r.id for r in ctx.author.roles]))
+        wear = await db.item_use(g, uid, "mythic_lure") if lure else None
+        if wear == "broke":
+            text += "\n🎣 Your **Mythic Lure** snapped. You'll need a new one."
+            activity.other(g, f"🎣 {ctx.author.mention}'s Mythic Lure snapped")
+        elif wear == "worn":
+            text += "\n⚠️ Your **Mythic Lure** is badly worn. It could snap at any time now."
+        if pet_id:
+            name, emoji, _ = PETS[pet_id]
+            activity.other(g, f"🗺️ {ctx.author.mention} found a wild {emoji} **{name}** on an adventure")
+            await ping_favourites(ctx.channel, db, g, pet_id)
+            held, limit = await db.pet_slots(g, uid)
+            if held >= limit:
+                text += f"\n🐾 You spot a wild {emoji} **{name}**, but your pets are full ({held}/{limit}). It wanders off."
+                pet_id = None
+        await ctx.send(text)
+        if pet_id:
+            await start_wild_encounter(ctx, db, pet_id, owned_items)
 
     @pet.command(name="add", description="Admin: create a custom pet and place it in a rarity")
     @commands.guild_only()

@@ -387,7 +387,7 @@ class Economy(commands.Cog):
                 "Can't be used in this channel."
         return str(e) or "Blocked by a rule for this channel."
 
-    async def _run_for_all(self, ctx: commands.Context, cmd: commands.Command) -> dict:
+    async def _run_for_all(self, ctx: commands.Context, cmd: commands.Command, fights: list) -> dict:
         """Run one income command as if the member typed it. Returns its status ('ok', 'cooldown' or 'error'), what it
         said, the cash it gained or lost, how long it's on cooldown for, and the coins its pets added."""
         said: list[str] = []
@@ -406,9 +406,10 @@ class Economy(commands.Cog):
                 cooling["left"] = view.seconds
                 return _Sent()
             if view is not None:
-                # an interactive message (a wild pet to fight): post it on its own so its buttons work
+                # an interactive message (a wild pet to fight): held back and posted below the !all card, so its buttons work
                 keep = {k: kwargs[k] for k in ("embed", "embeds", "view", "allowed_mentions") if k in kwargs}
-                return await ctx.channel.send(content, **keep)
+                fights.append((content, keep, view))
+                return _Sent()
             said.append(_describe(content, kwargs.get("embed"), kwargs.get("embeds")))
             return _Sent()
 
@@ -457,11 +458,12 @@ class Economy(commands.Cog):
             return await ctx.send("You need to be boosting kakerou to use this", ephemeral=False)
         await ctx.defer()                        # the commands take a moment between them
         results = []
+        fights: list = []                        # wild pets to fight, posted below the summary card
         for name in self.DOALL_COMMANDS:
             cmd = self.bot.get_command(name)
             if cmd is None:
                 continue
-            results.append((name.title(), await self._run_for_all(ctx, cmd)))
+            results.append((name.title(), await self._run_for_all(ctx, cmd, fights)))
         ran = [(name, r) for name, r in results if r["status"] == "ok"]
         cooling = [(name, r["left"]) for name, r in results if r["status"] == "cooldown"]
         net = sum(r["gain"] for _, r in results)
@@ -491,6 +493,8 @@ class Economy(commands.Cog):
         fields.append(("Total bios", f"{net:,}", False))
         embed = card(ctx.author, "🧰 All", "Every income command, in one go.", fields, None, WIN if ran else LIVE)
         await ctx.send(embed=embed)
+        for content, keep, view in fights:       # each wild pet fight sits below the !all card, with working buttons
+            view.message = await ctx.channel.send(content, **keep)
         reminded = [left for name, left in cooling if name not in ("Daily", "Collect")]   # daily and collect don't set the reminder
         if reminded:
             longest = max(reminded)
