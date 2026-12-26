@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    176: [
+        "Changed: players sitting in a game lobby can't be robbed until the game starts or they leave.",
+        "Changed: when a member leaves the server, their cash is set to 0. Their bank and items are kept.",
+    ],
     175: [
         "Changed: `download <link>` has no one-per-minute limit any more, in servers or in DMs. Two downloads still run at once across the bot.",
     ],

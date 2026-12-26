@@ -14,6 +14,8 @@ from discord.ext.commands.view import StringView
 
 from discord import app_commands
 
+from activegames import in_lobby
+
 from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCESS_CHANCE, CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
                     DIG_MULT, FISH_MULT, HUNT_MULT, PET_BONUS, PETS, RARITIES,
                     ROB_MIN_VICTIM, ROB_STEAL_MAX, ROB_STEAL_MIN, ROB_SUCCESS_CHANCE,
@@ -319,6 +321,16 @@ class Economy(commands.Cog):
                        f"Daily: {fmt(daily_amount(amount), g)} | Work: {fmt(low, g)} to {fmt(high, g)}")
         await self.bot.audit(g, f"⚙️ {ctx.author.mention} set the economy base rate to {fmt(amount, g)}")
 
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        """Someone who leaves the server loses their cash (their bank and items stay)."""
+        if member.bot:
+            return
+        db, g = self.bot.db, member.guild.id
+        cash = await db.balance(g, member.id)
+        if cash > 0:
+            await db.remove(g, member.id, cash)
+
     @commands.hybrid_command(description="Try to steal coins from another member (risky!)")
     @commands.guild_only()
     async def rob(self, ctx: commands.Context, user: discord.Member):
@@ -328,6 +340,9 @@ class Economy(commands.Cog):
         immune = db.settings(g).get("rob_immune_role")
         if immune and user.get_role(immune) is not None:
             return await ctx.send(f"{user.display_name} has rob immunity and can't be robbed.", ephemeral=False)
+        if in_lobby(g, user.id):
+            return await ctx.send(f"{user.display_name} is in a game lobby, so they can't be robbed right now.",
+                                  ephemeral=False)
 
         victim_bal = await db.balance(g, user.id)
         if victim_bal < ROB_MIN_VICTIM:

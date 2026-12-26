@@ -50,6 +50,7 @@ def closing_view(text: str, color: discord.Color) -> discord.ui.LayoutView:
 
 
 class GameLobby(discord.ui.LayoutView):
+    is_lobby = True     # activegames.in_lobby uses this: players in a lobby can't be robbed
     """The lobby card. The buttons sit in two rows of two, so they are half the width of a phone screen each,
     not one wide row of four."""
 

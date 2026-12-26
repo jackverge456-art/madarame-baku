@@ -17,6 +17,11 @@ def track(guild_id: int, user_id: int, view):
         views.append(view)
 
 
+def in_lobby(guild_id: int, user_id: int) -> bool:
+    """True while this member is sitting in an open game lobby (waiting to start)."""
+    return any(getattr(v, "is_lobby", False) for v in ACTIVE.get((guild_id, user_id), []))
+
+
 def untrack(guild_id: int, user_id: int, view):
     views = ACTIVE.get((guild_id, user_id))
     if views and view in views:
