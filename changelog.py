@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    178: [
+        "Changed: when your pets are full, the offer lets you pick any of your pets (not favourites or exotics). Sell it for its price, or swap it for the new pet. Swapping pays nothing.",
+    ],
     177: [
         "Changed: `adventure` can now turn up a wild pet, the same way `exploration` does. A full inventory sees it wander off.",
         "Changed: in `all`, a wild pet fight is posted below the all card, so you can fight it with its buttons. Each fight is a second embed.",

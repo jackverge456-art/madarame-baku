@@ -565,7 +565,8 @@ class WildEncounterView(DuelFightView):
                 caught = random.randint(1, WILD_PET_MAX_LEVEL)
                 value = await sell_value(self.db, self.g, cands[0][0], cands[0][2])
                 note = f"🏆 You beat the wild {name}, but your pets are full ({held}/{limit})."
-                offer = MakeRoomView(self.db, self.g, self.player, self.pet_id, caught, held, limit, cands[0], value)
+                offer = MakeRoomView(self.db, self.g, self.player, self.pet_id, caught, held, limit, cands[0], value,
+                                     options=cands)
             else:
                 note = f"🏆 You beat the wild {name}, but your pets are full ({held}/{limit}), so it wandered off."
         elif winner is self.player:
