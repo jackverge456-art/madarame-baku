@@ -331,11 +331,16 @@ class CurrencyBot(commands.Bot):
         return await super().get_context(origin, cls=cls)
 
     def _home_server_check(self, ctx: commands.Context) -> bool:
+        if ctx.command is not None and ctx.command.qualified_name in config.ANY_SERVER_COMMANDS:
+            return True
         if _away_from_home(ctx.guild):
             raise WrongServer()
         return True
 
     async def _tree_home_gate(self, interaction: discord.Interaction) -> bool:
+        command = getattr(interaction, "command", None)
+        if command is not None and command.qualified_name in config.ANY_SERVER_COMMANDS:
+            return True
         if not _away_from_home(interaction.guild):
             return True
         await interaction.response.send_message(WRONG_SERVER_TEXT, ephemeral=True)

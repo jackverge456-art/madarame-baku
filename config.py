@@ -153,6 +153,9 @@ FREE_SLASH = {"download"}
 # Commands that also work in a direct message with the bot, typed with the prefix. Everything else is server-only.
 DM_COMMANDS = {"download"}
 
+# Commands that work in any server the bot is in, not only the home server (GUILD_ID)
+ANY_SERVER_COMMANDS = {"download"}
+
 
 def dm_command_allowed(content: str) -> bool:
     """True when a direct message is a command that works in DMs (typed with PREFIX)."""
