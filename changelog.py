@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    179: [
+        "Changed: `download <link>` works in any server the bot is in, not only the home server.",
+    ],
     178: [
         "Changed: when your pets are full, the offer lets you pick any of your pets (not favourites or exotics). Sell it for its price, or swap it for the new pet. Swapping pays nothing.",
     ],
