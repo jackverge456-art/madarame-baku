@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    180: [
+        "Fixed: `roulette <bet> <number>` works again with the number alone, e.g. `roulette 100 17` is the same as `roulette 100 number 17`.",
+    ],
     179: [
         "Changed: `download <link>` works in any server the bot is in, not only the home server.",
     ],

@@ -8,7 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import EXTRA_HOUSE_EDGE, house_edge, fmt
-from casino_logic import payout
+from casino_logic import payout, roulette_pick
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import intro, reveal, swap
 from casino_utils import OwnedView, outcome
@@ -484,6 +484,8 @@ ROULETTE_BETS = {
     "column2": (lambda n, _: n != 0 and n % 3 == 2, 3),
     "column3": (lambda n, _: n != 0 and n % 3 == 0, 3),
 }
+ROULETTE_WORDS = ["red", "black", "even", "odd", "low", "high", "1-12", "12-24", "24-36",
+                  "column1", "column2", "column3", "green", "number"]
 
 DICE_RE = re.compile(r"^\s*(\d*)d(\d+)\s*([+-]\s*\d+)?\s*$", re.I)
 
@@ -607,12 +609,16 @@ class Games(commands.Cog):
         bet_on="red, black, even, odd, low, high, a range, a column, green (0) or a number",
         number="Only needed when betting on a number (0-36)",
     )
+    @app_commands.choices(bet_on=[app_commands.Choice(name=w, value=w) for w in ROULETTE_WORDS])
     @lobby()
-    async def roulette(self, ctx: commands.Context, bet: Bet,
-                       bet_on: Literal["red", "black", "even", "odd", "low", "high", "1-12", "12-24", "24-36",
-                                       "column1", "column2", "column3", "green", "number"],
+    async def roulette(self, ctx: commands.Context, bet: Bet, bet_on: str,
                        number: Optional[commands.Range[int, 0, 36]] = None, solo: bool = False):
-        if bet_on == "number" and number is None:
+        # bet_on is a plain string so a bare number ("roulette 100 17") can reach roulette_pick
+        bet_on, number = roulette_pick(bet_on, number)
+        if bet_on not in ROULETTE_BETS:
+            return await ctx.send(f"Pick a bet: {', '.join(ROULETTE_WORDS)}, or a number 0-36, "
+                                  f"e.g. `roulette 100 number 17`.", ephemeral=False)
+        if bet_on == "number" and (number is None or not 0 <= number <= 36):
             return await ctx.send("Add the number (0-36) you're betting on, e.g. `roulette 100 number 17`.",
                                   ephemeral=False)
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id

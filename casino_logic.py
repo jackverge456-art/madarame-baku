@@ -7,6 +7,7 @@ import math
 import random
 from collections import Counter
 from itertools import product
+from typing import Optional
 
 from config import EXTRA_HOUSE_EDGE, house_edge
 
@@ -18,6 +19,14 @@ def payout(bet: int, mult: float) -> int:
     keep = 1 - EXTRA_HOUSE_EDGE
     back = bet + (mult - 1) * bet * keep if mult >= 1 else mult * bet * keep
     return int(back + 1e-9)
+
+def roulette_pick(bet_on: str, number: Optional[int]) -> tuple[str, Optional[int]]:
+    """`roulette 100 17` means `roulette 100 number 17`: a bare number in the bet slot is a number bet.
+    Anything else is returned lower-cased with the number as given."""
+    bet_on = str(bet_on).lower()
+    if bet_on.isdigit():
+        return "number", int(bet_on)
+    return bet_on, number
 
 
 # ---------------------------------------------------------------- cards
