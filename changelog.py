@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    182: [
+        "Changed: a solo casino game that times out (you stop moving for too long) refunds your bet. Quitting still loses it.",
+    ],
     181: [
         "Added: `repair all` repairs everything you own that is worn, straight away, with no confirm. Needs an Anvil. `repairall` still asks first.",
     ],

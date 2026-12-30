@@ -71,7 +71,7 @@ class OwnedView(discord.ui.View):
             if self.multi:
                 await self.auto_move()
             else:
-                await self.abort("Timed out.")
+                await self.abort("Timed out.", refund=True)
         except asyncio.CancelledError:
             pass
         except Exception:
@@ -88,7 +88,7 @@ class OwnedView(discord.ui.View):
                 if not self.done:
                     self.touch()
                 return
-        await self.abort("Timed out.")
+        await self.abort("Timed out.", refund=True)
 
     def stop(self):
         finished = not self.done and not self.aborted
@@ -105,14 +105,20 @@ class OwnedView(discord.ui.View):
         """Everything the player has put into this game (lost when it is aborted)."""
         return self.bet
 
-    async def abort(self, reason: str = "Game aborted.", quitter: int | None = None) -> bool:
-        """End the game early: the bet is lost. Used by the idle timer, quit and forcequit."""
+    async def abort(self, reason: str = "Game aborted.", quitter: int | None = None, refund: bool = False) -> bool:
+        """End the game early. Quit and forcequit lose the bet. A timeout (refund=True) gives the stake back."""
         if self.done:
             return False
         self.aborted = True
         self.stop()
+        stake = self.staked()
+        if refund and stake > 0:
+            await pay(self.db, self._gid, self.user.id, stake)
+            text, color = f"⏰ {reason} Your bet of **{fmt(stake, self._gid)}** was refunded.", None
+        else:
+            text, color = f"❌ {reason} You lost **{fmt(stake, self._gid)}**.", LOSS
         if self._message:
-            e = card(self.user, self.game, f"❌ {reason} You lost **{fmt(self.staked(), self._gid)}**.", color=LOSS)
+            e = card(self.user, self.game, text, color=color)
             try:
                 await self._message.edit(embed=e, view=None)
             except discord.HTTPException:
