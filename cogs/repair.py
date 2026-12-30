@@ -19,6 +19,8 @@ class Repair(commands.Cog):
     @app_commands.describe(item="The item to repair")
     async def repair(self, ctx: commands.Context, *, item: str):
         g, db, me = ctx.guild.id, self.bot.db, ctx.author
+        if item.strip().lower() == "all":
+            return await self.repair_everything(ctx)
         iid = find_item(item)
         if iid is None or iid not in DURABILITY:
             return await ctx.send("That item can't be repaired.", ephemeral=True)
@@ -44,6 +46,14 @@ class Repair(commands.Cog):
         await ctx.send(f"🔨 Repaired your **{SHOP_ITEMS[iid][0]}** for **{fmt(cost, g)}**. It's back to full durability.",
                        ephemeral=True)
 
+    async def repair_everything(self, ctx: commands.Context):
+        """`repair all`: repairs everything worn straight away, no confirm. Same rules as `repair <item>`."""
+        g, me = ctx.guild.id, ctx.author
+        owned = await self.bot.db.items_owned(g, me.id)
+        if "anvil" not in owned:
+            return await ctx.send("You need an **Anvil** from the shop to repair items.", ephemeral=True)
+        lines = await repair_worn_items(self.bot.db, g, me.id)
+        await ctx.send("\n".join(lines) or "Everything you own is in perfect condition.", ephemeral=True)
 
     @commands.hybrid_command(name="repairall", description="Repair every worn item you own in one go. Needs an Anvil")
     @commands.guild_only()
@@ -64,6 +74,32 @@ class Repair(commands.Cog):
             return await ctx.send("Everything you own is in perfect condition.", ephemeral=True)
         view = RepairAllView(self, g, me, plan, sum(cost for _, cost in plan))
         view.message = await ctx.send(view=view, ephemeral=True)
+
+
+async def repair_worn_items(db, guild_id: int, uid: int) -> list[str]:
+    """Repairs every worn item the user owns, most of them in one pass. Costs are worked out per item at the time
+    of the repair. Stops when the user runs out of money. Returns one line per item."""
+    owned = await db.items_owned(guild_id, uid)
+    lines = []
+    for iid in sorted(owned):
+        if iid not in DURABILITY:
+            continue
+        hi = DURABILITY[iid][1]
+        uses = min(await db.item_wear_uses(guild_id, uid, iid), hi)
+        if not uses:
+            continue
+        cost = repair_cost(db.item_shop_price(guild_id, iid), REPAIR_COST_SHARE, uses, hi)
+        if not await db.remove(guild_id, uid, cost):
+            lines.append(f"Ran out of money before **{SHOP_ITEMS[iid][0]}**.")
+            break
+        repairs, restored = await db.item_repair_record(guild_id, uid, iid)
+        if random.random() < repair_failure_chance(iid, repairs, restored):
+            await db.item_break(guild_id, uid, iid)
+            lines.append(f"💥 The repair of your **{SHOP_ITEMS[iid][0]}** failed and it broke.")
+        else:
+            await db.item_repair(guild_id, uid, iid, uses)
+            lines.append(f"🔨 Repaired your **{SHOP_ITEMS[iid][0]}** for {fmt(cost, guild_id)}.")
+    return lines
 
 
 class RepairAllView(discord.ui.LayoutView):
@@ -96,27 +132,7 @@ class RepairAllView(discord.ui.LayoutView):
         self.done = True
         self.stop()
         await interaction.response.edit_message(view=None)
-        db, g, uid = self.cog.bot.db, self.g, self.user.id
-        owned = await db.items_owned(g, uid)
-        lines = []
-        for iid in sorted(owned):
-            if iid not in DURABILITY:
-                continue
-            hi = DURABILITY[iid][1]
-            uses = min(await db.item_wear_uses(g, uid, iid), hi)
-            if not uses:
-                continue
-            cost = repair_cost(db.item_shop_price(g, iid), REPAIR_COST_SHARE, uses, hi)
-            if not await db.remove(g, uid, cost):
-                lines.append(f"Ran out of money before **{SHOP_ITEMS[iid][0]}**.")
-                break
-            repairs, restored = await db.item_repair_record(g, uid, iid)
-            if random.random() < repair_failure_chance(iid, repairs, restored):
-                await db.item_break(g, uid, iid)
-                lines.append(f"💥 The repair of your **{SHOP_ITEMS[iid][0]}** failed and it broke.")
-            else:
-                await db.item_repair(g, uid, iid, uses)
-                lines.append(f"🔨 Repaired your **{SHOP_ITEMS[iid][0]}** for {fmt(cost, g)}.")
+        lines = await repair_worn_items(self.cog.bot.db, self.g, self.user.id)
         await interaction.followup.send("\n".join(lines) or "Nothing needed repairing any more.", ephemeral=True)
 
     async def _later(self, interaction: discord.Interaction):

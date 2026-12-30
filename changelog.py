@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    181: [
+        "Added: `repair all` repairs everything you own that is worn, straight away, with no confirm. Needs an Anvil. `repairall` still asks first.",
+    ],
     180: [
         "Fixed: `roulette <bet> <number>` works again with the number alone, e.g. `roulette 100 17` is the same as `roulette 100 number 17`.",
     ],
