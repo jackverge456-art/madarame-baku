@@ -221,7 +221,8 @@ class Cooldown(commands.Cog):
         for (guild_id, user_id, name), used in bot.cooldowns._last.items():
             if guild_id == g and user_id == uid:
                 try:
-                    note(name, used + bot.cooldowns.seconds(g, name) - now)
+                    # these are kept on the monotonic clock, not the time of day
+                    note(name, used + bot.cooldowns.seconds(g, name) - time.monotonic())
                 except AttributeError:
                     pass
 

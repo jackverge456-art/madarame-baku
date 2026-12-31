@@ -24,7 +24,7 @@ def roulette_pick(bet_on: str, number: Optional[int]) -> tuple[str, Optional[int
     """`roulette 100 17` means `roulette 100 number 17`: a bare number in the bet slot is a number bet.
     Anything else is returned lower-cased with the number as given."""
     bet_on = str(bet_on).lower()
-    if bet_on.isdigit():
+    if bet_on.isdecimal():
         return "number", int(bet_on)
     return bet_on, number
 
@@ -238,11 +238,11 @@ def parse_keno_picks(text: str) -> tuple[list[int] | None, str | None]:
     if not parts:
         return None, "Pick 1-10 numbers between 1 and 80, e.g. `keno 100 5 12 33`, or `keno 100 random 5`."
     if parts[0] in ("random", "r", "quick"):
-        n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 5
+        n = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 5
         if not 1 <= n <= KENO_MAX_PICKS:
             return None, "You can pick between 1 and 10 numbers."
         return sorted(random.sample(range(1, KENO_POOL + 1), n)), None
-    if not all(p.isdigit() for p in parts):
+    if not all(p.isdecimal() for p in parts):
         return None, "Picks must be numbers, e.g. `keno 100 5 12 33`."
     nums = [int(p) for p in parts]
     if not 1 <= len(nums) <= KENO_MAX_PICKS:

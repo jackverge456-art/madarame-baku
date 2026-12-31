@@ -400,6 +400,11 @@ GAMES.update({
         about="Challenge a member. Once they accept, you each secretly pick a number from 1 to 5. Then a hidden target from "
               "1 to 5 is rolled and the pick closest to it wins the pot. Equal distance returns both bets. After 30s a random "
               "pick is made for whoever is too slow."),
+    "sevens": dict(
+        title="🃏 Sevens", usage="sevens",
+        about="A card game for up to 4 players, with bots in the empty seats. No bets. Join from the lobby, then play from "
+              "your private hand on your turn. Each suit starts at its 7 and is built outwards one card at a time. Turns "
+              "time out after 60 seconds."),
     "quickdraw": dict(
         title="🔫 Quick draw", usage="quickdraw <member> <bet>",
         about="Challenge a member. Once they accept, the button says Wait. After a few seconds it changes to DRAW. Press it "
@@ -522,5 +527,5 @@ CATEGORIES = {
     "Cards": ["blackjack", "higher lower", "three card poker", "baccarat", "war", "red dog"],
     "Dice": ["dice over under", "poker dice", "sic bo", "high low dice", "guess number"],
     "Risk": ["russian roulette", "mines", "crash"],
-    "Against others": ["resend", "duel", "rock paper scissors", "race", "pet duel", "diceduel", "carduel", "oddeven", "quickdraw", "gauntlet", "nim", "closest", "quit"],
+    "Against others": ["resend", "duel", "rock paper scissors", "race", "pet duel", "diceduel", "carduel", "oddeven", "quickdraw", "gauntlet", "nim", "closest", "sevens", "quit"],
 }

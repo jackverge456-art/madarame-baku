@@ -40,6 +40,7 @@ def show(hand: list[int]) -> str:
 class BlackjackView(OwnedView):
     """Hit, stand, double down, split a pair, or surrender on your first move."""
     game = "🃏 Blackjack"
+    one_at_a_time = True        # a double click must not take a double or split bet twice
 
     def draw_dealer(self) -> int:
         card = self.dealer_deck[self.dealer_next]
@@ -169,6 +170,8 @@ class BlackjackView(OwnedView):
         h = self.hand
         if not await self.db.remove(self.guild_id, self.user.id, h["bet"]):
             return await interaction.response.send_message("You can't afford to double down.", ephemeral=False)
+        if self.done:       # quit or timed out while the bet was being taken
+            return await self.db.add(self.guild_id, self.user.id, h["bet"])
         h["bet"] *= 2
         h["doubled"] = True
         h["cards"].append(self.deck.pop())
@@ -180,6 +183,8 @@ class BlackjackView(OwnedView):
         h = self.hand
         if not await self.db.remove(self.guild_id, self.user.id, h["bet"]):
             return await interaction.response.send_message("You can't afford to split.", ephemeral=False)
+        if self.done:       # quit or timed out while the bet was being taken
+            return await self.db.add(self.guild_id, self.user.id, h["bet"])
         a, b = h["cards"]
         self.hands = [{"cards": [a, self.deck.pop()], "bet": h["bet"], "state": "play"},
                       {"cards": [b, self.deck.pop()], "bet": h["bet"], "state": "play"}]
@@ -394,14 +399,16 @@ class SharedRouletteView(discord.ui.View):
     async def _idle(self, token: int):
         await asyncio.sleep(MULTI_SECONDS)
         if token == self.token and not self.done:
-            self.log.append(f"⏱️ {self.current().display_name} was too slow.")
-            await self.take_pull()
+            await self.take_pull(self.current(), slow=True)
 
-    async def take_pull(self):
+    async def take_pull(self, player: discord.Member, slow: bool = False):
+        """Pull for this player. Does nothing if it's no longer their turn, so a double click can't pull for the next one."""
         async with self.lock:
-            if self.done:
-                return
             shooter = self.current()
+            if self.done or shooter.id != player.id:
+                return
+            if slow:
+                self.log.append(f"⏱️ {shooter.display_name} was too slow.")
             self.pulls += 1
             index = self.turn % len(self.alive)
             if self.pulls in self.loaded:
@@ -438,7 +445,7 @@ class SharedRouletteView(discord.ui.View):
         if interaction.user.id != current.id:
             return await interaction.response.send_message(f"It's {current.display_name}'s turn.", ephemeral=True)
         await interaction.response.defer()
-        await self.take_pull()
+        await self.take_pull(current)
 
 
 async def start_shared_roulette(bot, ctx, players: list[discord.Member], bet: int, bullets: int):
@@ -590,7 +597,7 @@ class Games(commands.Cog):
     @lobby(shared=True)
     async def russian_roulette(self, ctx: commands.Context, bet: Bet, bullets: str = "1"):
         # "solo" is taken out by the lobby before this runs, so here `bullets` is only the number
-        if not bullets.isdigit() or not 1 <= int(bullets) <= 5:
+        if not bullets.isdecimal() or not 1 <= int(bullets) <= 5:
             return await ctx.send("Bullets must be a number from 1 to 5, e.g. `russian roulette 100 3`.", ephemeral=False)
         bullets = int(bullets)
         lobby_players = getattr(ctx, "lobby_players", None)

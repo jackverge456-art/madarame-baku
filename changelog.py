@@ -2,6 +2,17 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    185: [
+        "Fixed: pressing a button twice quickly no longer sells, trades, buys or bets twice.",
+        "Fixed: `duel`, `pet duel`, wild pet fights and `quickdraw` no longer freeze or keep the bets when nobody moves, and `nim` carries on after a slow turn.",
+        "Fixed: trading a pet for another player's pet works again with `trade`.",
+        "Fixed: `pet give` is open to every player again. `pet grant` is still for admins.",
+        "Fixed: the double pay `event` now really doubles `work` and `daily`.",
+        "Fixed: a tie in `three card poker` gives both bets back in full, and a `crash` auto cash out of 100 can win.",
+        "Fixed: `resend`, `inventory`, `cooldowns`, the market's buy menu and the pet sale prompts, which showed errors or the wrong thing on some servers.",
+        "Changed: a command refused by its cooldown no longer counts towards the daily bounties.",
+        "Fixed: deleting a custom pet no longer breaks the market, wishlists or the pet merchant.",
+    ],
     184: [
         "Fixed: `sevens` now opens the table when the host presses Start. Before, the lobby closed and nothing happened.",
         "Fixed: in `sevens`, your private hand closes after you play, and other people's clicks no longer give a slow player more time.",

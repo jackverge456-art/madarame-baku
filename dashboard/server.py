@@ -1170,7 +1170,7 @@ async def overview(request: web.Request) -> web.Response:
         ),
         "income": (
             "<section class='panel searchable' id='income'><h2>Role income</h2>"
-            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else "<p class='empty'>No role pays income yet. Set one with <code>{html.escape(str(cfg.get('prefix', ',')))}income set</code>.</p>") + "</section>"
+            + (_table(["Role", "Amount", "Cooldown"], income_rows) if income_rows else f"<p class='empty'>No role pays income yet. Set one with <code>{html.escape(str(cfg.get('prefix', ',')))}income set</code>.</p>") + "</section>"
         ),
         "roles": (
             "<section class='panel searchable' id='roles'><h2>Roles, house edges &amp; pet boosts</h2>"
@@ -1580,7 +1580,7 @@ async def pets_page(request: web.Request) -> web.Response:
         qpid = quote(pid, safe="")
         cards.append(
             "<div class='card searchable' style='margin-bottom:10px'>"
-            f"<h3>{emoji} {html.escape(name)}</h3><p>{html.escape(rarity)} · price {price:,}</p>"
+            f"<h3>{currency_html(emoji)} {html.escape(name)}</h3><p>{html.escape(rarity)} · price {price:,}</p>"
             f"<form method='post' action='/pets/{qpid}/price' class='row'>"
             f"<input type='hidden' name='csrf' value='{token}'>{_money_field('price', None, str(price))}"
             "<button class='btn' type='submit'>Save price</button></form>"
@@ -1614,13 +1614,14 @@ async def pets_add(request: web.Request) -> web.Response:
     g = int(os.environ["GUILD_ID"])
     from cogs.pets import custom_pets_of, find_pet, new_pet_id
     from config import MAX_CUSTOM_PETS, PETS, RARITIES
+    from gamefmt import safe_emoji
     name, emoji, rarity = (form.get("name") or "").strip(), (form.get("emoji") or "").strip(), form.get("rarity")
     guild = bot.get_guild(g)
-    custom = CUSTOM_EMOJI.match(emoji)
+    custom = CUSTOM_EMOJI.fullmatch(emoji)
     if custom:
         if guild is None or guild.get_emoji(int(custom.group(1))) is None:
             raise web.HTTPBadRequest(text="That server emoji isn't on this server. Use one from this server or a normal emoji.")
-    elif not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
+    elif safe_emoji(emoji) is None or len(emoji) > 16:
         raise web.HTTPBadRequest(text="The emoji must be a normal emoji or a server emoji.")
     if not 1 <= len(name) <= 32:
         raise web.HTTPBadRequest(text="The name must be 1-32 characters.")
@@ -2080,7 +2081,7 @@ async def start(bot) -> web.AppRunner:
     app.router.add_post("/announcements/{aid:\\d+}/delete", announcements_delete)
     app.router.add_post("/store/item/{item_id}/price", store_item_price)
     app.router.add_post("/store/role/add", store_role_add)
-    app.router.add_post("/store/role/{role_id}/remove", store_role_remove)
+    app.router.add_post("/store/role/{role_id:\\d+}/remove", store_role_remove)
     app.router.add_get("/pets", pets_page)
     app.router.add_post("/pets/add", pets_add)
     app.router.add_post("/pets/{pid:.+}/price", pets_price)

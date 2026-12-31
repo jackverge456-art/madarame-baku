@@ -2319,6 +2319,8 @@ class Database:
             await self.conn.execute("DELETE FROM pets WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
             await self.conn.execute("DELETE FROM pet_favourites WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
             await self.conn.execute("DELETE FROM pet_prices WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
+            for table in ("pet_market", "pet_wishes", "pet_nicknames"):
+                await self.conn.execute(f"DELETE FROM {table} WHERE guild_id=? AND pet_id=?", (guild_id, pet_id))
             await self.conn.commit()
 
     # ----- pets -----
@@ -2571,12 +2573,13 @@ class Database:
             await self._pet_give_locked(guild_id, user_id, pet_id, level)
             await self.conn.commit()
 
-    async def pet_swap(self, guild_id: int, a: int, pet_a: str, b: int, pet_b: str) -> bool:
-        """a gives pet_a and b gives pet_b, both or neither. Each keeps the level of the pet they gave."""
+    async def pet_swap(self, guild_id: int, a: int, pet_a: str, b: int, pet_b: str, expected: tuple[int, int] | None = None) -> bool:
+        """a gives pet_a and b gives pet_b, both or neither. Each keeps the level of the pet they gave. With expected
+        set to (level of pet_a, level of pet_b), nothing moves if either level is no longer the one that was offered."""
         async with self.lock:
             level_a = await self._pet_take_locked(guild_id, a, pet_a)
             level_b = await self._pet_take_locked(guild_id, b, pet_b) if level_a is not None else None
-            if level_a is None or level_b is None:
+            if level_a is None or level_b is None or (expected is not None and (level_a, level_b) != tuple(expected)):
                 await self.conn.rollback()
                 return False
             await self._pet_give_locked(guild_id, a, pet_b, level_b)
@@ -2599,20 +2602,17 @@ class Database:
 
     async def market_page(self, guild_id: int, page: int) -> tuple[list[tuple], int]:
         """(listings on this page, total listings). Cheapest first."""
-        async with self.lock:
-            cur = await self.conn.execute("SELECT COUNT(*) FROM pet_market WHERE guild_id=?", (guild_id,))
-            total = (await cur.fetchone())[0]
-            cur = await self.conn.execute(
-                "SELECT id, seller_id, pet_id, level, price FROM pet_market WHERE guild_id=? "
-                "ORDER BY price, id LIMIT ? OFFSET ?", (guild_id, config.PET_MARKET_PAGE, page * config.PET_MARKET_PAGE))
-            return await cur.fetchall(), total
+        rows = await self.market_all(guild_id)
+        start = page * config.PET_MARKET_PAGE
+        return rows[start:start + config.PET_MARKET_PAGE], len(rows)
 
     async def market_all(self, guild_id: int) -> list[tuple]:
-        """Every listing in the server, cheapest first: (id, seller, pet, level, price)."""
+        """Every listing in the server, cheapest first: (id, seller, pet, level, price). Listings of a custom pet that
+        has since been deleted are left out."""
         async with self.lock:
             cur = await self.conn.execute(
                 "SELECT id, seller_id, pet_id, level, price FROM pet_market WHERE guild_id=? ORDER BY price, id", (guild_id,))
-            return await cur.fetchall()
+            return [row for row in await cur.fetchall() if row[2] in config.PETS]
 
     async def market_take(self, guild_id: int, listing_id: int, seller: int | None = None) -> tuple | None:
         """Remove a listing and return (seller, pet, level, price). Only one caller can get a given listing.
@@ -2625,7 +2625,7 @@ class Database:
                 args.append(seller)
             cur = await self.conn.execute(sql, args)
             row = await cur.fetchone()
-            if row is None:
+            if row is None or row[1] not in config.PETS:
                 return None
             await self.conn.execute("DELETE FROM pet_market WHERE guild_id=? AND id=?", (guild_id, listing_id))
             await self.conn.commit()
@@ -2654,7 +2654,10 @@ class Database:
         async with self.lock:
             cur = await self.conn.execute("SELECT data FROM exclusive_state WHERE guild_id=?", (guild_id,))
             row = await cur.fetchone()
-            return json.loads(row[0]) if row else None
+            state = json.loads(row[0]) if row else None
+            if state and state.get("kind") == "pet" and state.get("id") not in config.PETS:
+                state["kind"] = None        # a custom pet that has since been deleted: nothing is on sale
+            return state
 
     async def exclusive_state_set(self, guild_id: int, data: dict):
         async with self.lock:
@@ -2688,7 +2691,7 @@ class Database:
         async with self.lock:
             cur = await self.conn.execute("SELECT pet_id FROM pet_wishes WHERE guild_id=? AND user_id=? ORDER BY pet_id",
                                           (guild_id, user_id))
-            return [row[0] for row in await cur.fetchall()]
+            return [row[0] for row in await cur.fetchall() if row[0] in config.PETS]
 
     async def wishers(self, guild_id: int, pet_id: str) -> list[int]:
         """Everyone in the guild who wishlisted this pet."""

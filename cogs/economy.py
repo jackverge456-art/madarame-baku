@@ -49,6 +49,8 @@ HUNT_LINES = [
     "A quick hunt in the hills brought in {}",
     "You bagged a boar worth {}",
 ]
+DOUBLE_PAY_TEXT = " 🎉 Double pay!"
+
 WORK_LINES = [
     "You fixed a leaky pipe and got paid {}",
     "You delivered parcels across town and earned {}",
@@ -153,10 +155,12 @@ class Economy(commands.Cog):
         base = self.bot.db.settings(g)["base_rate"]
         amount = daily_amount(base)
         amount += await hidden_pet_bonus(self.bot.db, g, ctx.author.id, "daily", amount)
+        event = await self.bot.db.event_multiplier(g, "daily")      # an admin's double pay event
+        amount *= event
         left = await self.bot.db.claim(g, ctx.author.id, "last_daily", self.bot.cooldowns.seconds(g, "daily"), amount)
         if left:
             return await ctx.send(view=remind_card(ctx, f"Come back in **{human_time(left)}** for your next daily.", left), ephemeral=False)
-        msg = f"🎁 **Daily claimed!** You got **{fmt(amount, g)}**."
+        msg = f"🎁 **Daily claimed!** You got **{fmt(amount, g)}**." + (DOUBLE_PAY_TEXT if event > 1 else "")
         await ctx.send(msg + await self.pet_bonus_text(g, ctx.author.id, base))
 
     @commands.hybrid_command(description="Work a quick job for some coins")
@@ -166,10 +170,12 @@ class Economy(commands.Cog):
         base = self.bot.db.settings(g)["base_rate"]
         pay = random.randint(*work_range(base))
         pay += await hidden_pet_bonus(self.bot.db, g, ctx.author.id, "work", pay)
+        event = await self.bot.db.event_multiplier(g, "work")       # an admin's double pay event
+        pay *= event
         left = await self.bot.db.claim(g, ctx.author.id, "last_work", self.bot.cooldowns.seconds(g, "work"), pay)
         if left:
             return await ctx.send(view=remind_card(ctx, f"You're tired. Try again in **{human_time(left)}**.", left), ephemeral=False)
-        msg = "💼 " + random.choice(WORK_LINES).format(f"**{fmt(pay, g)}**") + "."
+        msg = "💼 " + random.choice(WORK_LINES).format(f"**{fmt(pay, g)}**") + "." + (DOUBLE_PAY_TEXT if event > 1 else "")
         msg += await self.pet_bonus_text(g, ctx.author.id, base)
         await ctx.send(msg)
 

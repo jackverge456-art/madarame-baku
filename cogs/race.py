@@ -7,6 +7,7 @@ from discord.ext import commands
 from casino_logic import payout
 from config import (MAX_BET, PETS, RACE_BET_SECONDS, RACE_LOBBY_SECONDS, RACE_WIN_PURSE_MULT, RARITIES, fmt)
 from race_logic import LANES, TRACK, fill_lineup, finishing_order, multipliers, race_frames, win_chances
+from gamefmt import safe_emoji
 from lobby import deny
 from utils import NO_FUNDS, award_pet_xp, best_pet_level, game_cooldown, resolve_amount
 
@@ -21,6 +22,7 @@ def pet_label(pet_id: str, level: int) -> str:
 
 class LobbyView(discord.ui.View):
     """Players join with their best pet. Empty lanes are filled with random pets when the race starts."""
+    one_at_a_time = True        # two people joining at once must not both get the last lane
 
     def __init__(self, host: discord.Member, db, guild_id: int):
         super().__init__(timeout=RACE_LOBBY_SECONDS)
@@ -67,7 +69,7 @@ class LobbyView(discord.ui.View):
 class RunnerSelect(discord.ui.Select):
     def __init__(self, race: "BetView"):
         options = [discord.SelectOption(label=f"{i + 1}. {PETS[pet][0]} Lv {level}", value=str(i),
-                                        emoji=PETS[pet][1]) for i, (pet, _, level) in enumerate(race.lineup)]
+                                        emoji=safe_emoji(PETS[pet][1])) for i, (pet, _, level) in enumerate(race.lineup)]
         super().__init__(placeholder="Choose the pet you think will win", options=options)
         self.race = race
 
@@ -100,6 +102,10 @@ class AmountModal(discord.ui.Modal):
                 f"The maximum bet is {r.db.bet_limit(r.g, 'race'):,}. Use `all` to bet everything.", ephemeral=True)
         if not await r.db.remove(r.g, uid, value):
             return await interaction.response.send_message(NO_FUNDS, ephemeral=True)
+        if not r.open or uid in r.bets:     # the race started, or another bet of theirs landed, while this one was taken
+            await r.db.add(r.g, uid, value)
+            return await interaction.response.send_message(
+                "Betting has closed, or you already have a bet on this race. You weren't charged.", ephemeral=True)
         r.bets[uid] = (self.lane, value)
         pet_id, _, level = r.lineup[self.lane]
         await interaction.response.send_message(
@@ -183,7 +189,7 @@ class Race(commands.Cog):
         lobby.message = message = await ctx.send(embed=lobby.embed(), view=lobby)
         await lobby.wait()
 
-        lineup = fill_lineup([(pet, uid, level) for uid, (pet, _, level) in lobby.joined.items()])
+        lineup = fill_lineup([(pet, uid, level) for uid, (pet, _, level) in lobby.joined.items()], g)
         owner_names = {uid: name for uid, (_, name, _) in lobby.joined.items()}
         betting = BetView(db, g, lineup, owner_names)
         betting.message = message

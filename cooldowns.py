@@ -16,7 +16,7 @@ def parse_duration(text: str) -> int | None:
     t = text.strip().lower().replace(" ", "")
     if t in ("off", "none", "no", "disable", "disabled"):
         return 0
-    if t.isdigit():
+    if t.isdecimal():       # not isdigit: that also accepts characters like ², which int() refuses
         return int(t)
     if not re.fullmatch(r"(?:\d+[dhms])+", t):
         return None
@@ -116,6 +116,7 @@ class Cooldowns:
 
     def reset(self, ctx: commands.Context):
         """Give the cooldown back (rejected bet, typo...). Safe to call on any command."""
+        ctx.refused = True      # nothing was done, so it doesn't count towards a daily bounty (cogs/bounties.py)
         if ctx.guild and ctx.command:
             self._last.pop((ctx.guild.id, ctx.author.id, ctx.command.qualified_name), None)
 

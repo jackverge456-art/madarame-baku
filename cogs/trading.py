@@ -146,6 +146,7 @@ class CounterModal(discord.ui.Modal, title="Counter-offer"):
 class TradeView(discord.ui.View):
     """An offer from one player to another. The target accepts or declines. The offerer can cancel it.
     A coin offer can be countered once: the target names a new price and the offerer accepts or declines it."""
+    one_at_a_time = True        # a double click on Accept must not run the trade twice
 
     def __init__(self, bot, guild_id: int, offerer: discord.Member, target: discord.Member, give_pet: str,
                  give_level: int, want_pet: str | None = None, want_level: int = 0, coins: int = 0,
@@ -202,8 +203,9 @@ class TradeView(discord.ui.View):
         """Move the pets and coins. Returns the result text."""
         g, db = self.g, self.db
         if self.want_pet:
-            if not await db.pet_swap(g, self.offerer.id, self.give_pet, self.target.id, self.want_pet):
-                return "The trade failed. One of you no longer has that pet, or it's a favourite."
+            if not await db.pet_swap(g, self.offerer.id, self.give_pet, self.target.id, self.want_pet,
+                                     expected=(self.give_level, self.want_level)):
+                return "The trade failed. One of you no longer has that pet at that level, or it's a favourite."
             activity.other(g, f"🔁 {self.offerer.mention} traded a {PETS[self.give_pet][0]} to {self.target.mention} "
                               f"for a {PETS[self.want_pet][0]}")
             return (f"🔁 Trade done: {self.offerer.mention} got {PETS[self.want_pet][1]} **{PETS[self.want_pet][0]}** "
@@ -234,6 +236,7 @@ class TradeView(discord.ui.View):
         if interaction.user.id != self.decider.id:
             return await interaction.response.send_message("Only the player being offered the trade can accept.",
                                                            ephemeral=True)
+        self.done = True        # before anything moves, so a counter-offer or a timeout can't act on this offer meanwhile
         text = await self._execute()
         await self._finish(interaction, text)
 
@@ -254,6 +257,8 @@ class TradeView(discord.ui.View):
         await interaction.response.send_modal(CounterModal(self))
 
     async def on_timeout(self):
+        if self.done:
+            return
         self.done = True
         if self.message is not None:
             try:
@@ -306,7 +311,7 @@ class Trading(commands.Cog):
                 return await ctx.send(f"{member.display_name} doesn't own a **{PETS[want_pid][0]}**.", ephemeral=False)
             if want_pid in await db.user_favourites(g, member.id):
                 return await ctx.send(f"**{PETS[want_pid][0]}** is a favourite, so it can't be traded.", ephemeral=False)
-            view = TradeView(self.bot, g, me, member, give_pid, give_level, want_pid=want_pid, want_level=want_level)
+            view = TradeView(self.bot, g, me, member, give_pid, give_level, want_pet=want_pid, want_level=want_level)
         view.message = await ctx.send(content=view.describe(), view=view, allowed_mentions=NO_MENTIONS)
 
     @commands.hybrid_group(name="market", description="Sell your pets to any player for your own price",

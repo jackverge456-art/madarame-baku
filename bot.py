@@ -16,10 +16,10 @@ class MemberOrIdConverter(commands.MemberConverter):
     The member is fetched by ID, so they don't need to be in the cache."""
     async def convert(self, ctx, argument: str):
         text = argument.strip()
-        if text.isdigit():
+        if ctx.guild is not None and text.isdecimal():
             try:
                 return await ctx.guild.fetch_member(int(text))
-            except discord.NotFound:
+            except discord.HTTPException:       # not a member, or not a real ID (too long, for example)
                 raise commands.MemberNotFound(argument)
         return await super().convert(ctx, argument)
 
@@ -484,17 +484,17 @@ class CurrencyBot(commands.Bot):
 
     async def _activity_before(self, ctx: commands.Context):
         ledger.SOURCE.set(ctx.command.qualified_name if ctx.command else "")
-        if ctx.guild is not None and ctx.command is not None:
-            # every command run gets a round, so a game's bet and its payouts can be matched up for the history
-            round_id = uuid.uuid4().hex
-            ledger.ROUND.set(round_id)
-            ledger.round_begin(round_id, ctx.guild.id, ctx.command.qualified_name)
-            ctx._round_id = round_id
         if ctx.guild is not None and hasattr(ctx.author, "roles"):
             config.apply_house_edge(ctx.guild.id, [r.id for r in ctx.author.roles])
-        await self.cooldowns.before_invoke(ctx)
+        await self.cooldowns.before_invoke(ctx)     # stops here if the command is cooling down
         if ctx.guild is None or ctx.command is None:
             return
+        # Every command run gets a round, so a game's bet and its payouts can be matched up for the history. It starts
+        # after the cooldown check, because a refused command never reaches _activity_after, which ends the round.
+        round_id = uuid.uuid4().hex
+        ledger.ROUND.set(round_id)
+        ledger.round_begin(round_id, ctx.guild.id, ctx.command.qualified_name)
+        ctx._round_id = round_id
         if not self.cooldowns._runs_subcommand(ctx):   # log a typed group once, not once per level
             if config.required_permission(ctx.command.qualified_name) is not None:
                 activity.staff(ctx.guild.id, activity.staff_text(ctx))
@@ -524,7 +524,10 @@ class CurrencyBot(commands.Bot):
     async def close(self):
         autosave = self.get_cog("Autosave")
         if autosave is not None and self.db.conn is not None:
-            await autosave.save_all(force=True)   # one last save so nothing set since the hourly one is lost
+            try:
+                await autosave.save_all(force=True)   # one last save so nothing set since the hourly one is lost
+            except Exception:
+                logging.exception("The last autosave failed; closing the database anyway")
         await self.db.close()
         await super().close()
 

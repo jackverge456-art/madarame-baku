@@ -1,4 +1,5 @@
 """Tracks every member's unfinished game so the idle timers and the quit/forcequit commands can end it."""
+import asyncio
 import contextvars
 import logging
 
@@ -9,6 +10,13 @@ MULTI_SECONDS = 30   # in a multiplayer round a random move is played for whoeve
 
 MULTI = contextvars.ContextVar("multi_game", default=False)   # the lobby sets this while a multiplayer round runs
 ACTIVE: dict[tuple[int, int], list] = {}                      # (guild id, user id) -> their unfinished games
+
+
+def cancel_task(task: asyncio.Task | None):
+    """Cancel a game's timer, unless that timer is what is running right now. A timer that cancels itself is stopped at
+    its next database call or message, which used to lose the payout or refund it was about to make."""
+    if task is not None and task is not asyncio.current_task():
+        task.cancel()
 
 
 def track(guild_id: int, user_id: int, view):
@@ -51,8 +59,11 @@ async def resend_for(bot, guild_id: int, user_id: int) -> int:
         if old is None or getattr(view, "done", False):
             continue
         try:
-            new = await old.channel.send(content=old.content, embeds=old.embeds, view=view)
-            bot.add_view(view, message_id=new.id)       # keep the buttons working on the new message
+            # sending a view also makes its buttons work on the new message
+            if isinstance(view, discord.ui.LayoutView):     # a lobby is all view: Discord refuses text or embeds beside it
+                new = await old.channel.send(view=view)
+            else:
+                new = await old.channel.send(content=old.content, embeds=old.embeds, view=view)
             view.message = new
             count += 1
             try:

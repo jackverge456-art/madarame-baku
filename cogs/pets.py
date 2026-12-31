@@ -15,6 +15,8 @@ from discord.ext import commands
 from cogs.economy import human_time
 from cogs.pvp import PetDuelView, start_challenge, start_wild_encounter
 from favourites import offer_make_room, ping_favourites
+from gamefmt import INFO, PUSH, safe_emoji
+from lobby import closing_view
 from utils import roll_pet
 from cogs.shop import price_button
 from config import (apply_pet_boost, is_unsellable_pet, ADVENTURE_PAY_MULT, TRAIN_FACTOR, work_range, MAX_CUSTOM_PETS, MERCHANT_OFFERS, MERCHANT_PRICE_MULT,
@@ -201,6 +203,7 @@ def _button_emoji(guild_id: int):
 
 class SellView(discord.ui.LayoutView):
     """Asked before selling a pet. Nothing is sold until the Sell button is pressed."""
+    one_at_a_time = True        # a double click must not pay twice for one pet
 
     def __init__(self, db, guild_id: int, user: discord.Member, pet_id: str, level: int, value: int):
         super().__init__(timeout=60)
@@ -227,22 +230,22 @@ class SellView(discord.ui.LayoutView):
     async def _finish(self, interaction: discord.Interaction, text: str):
         self.done = True
         self.stop()
-        if interaction.response.is_done():
-            await interaction.edit_original_response(view=None)
-        else:
-            await interaction.response.edit_message(view=None)
-        await interaction.followup.send(text, ephemeral=False)
+        # an empty edit is refused on this kind of message, so the prompt becomes a card with the result
+        await interaction.response.edit_message(view=closing_view(text, INFO))
 
     async def _sell(self, interaction: discord.Interaction):
         if self.done:
             return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        self.done = True
         # acknowledge straight away: Discord only allows 3 seconds, and the database work below can take longer
         await interaction.response.defer()
-        # check again: the pet may have been favourited or sold since the prompt
-        rows = [r for r in await self.db.pet_list(self.g, self.user.id) if r[0] == self.pet_id]
-        if not rows or self.pet_id in await self.db.user_favourites(self.g, self.user.id):
+        # the pet may have been favourited or sold since the prompt: then nothing is taken and nothing is paid
+        level = await self.db.pet_take(self.g, self.user.id, self.pet_id)
+        if level is None:
             return await self._finish(interaction, "You can't sell that one any more.")
-        await self.db.pet_remove_one(self.g, self.user.id, self.pet_id)
+        if level != self.level:         # the price was for the level it had when you were asked
+            await self.db.pet_give(self.g, self.user.id, self.pet_id, level)
+            return await self._finish(interaction, "That pet's level changed, so it wasn't sold. Try again for its new price.")
         await self.db.add(self.g, self.user.id, self.value)
         name, emoji, _ = PETS[self.pet_id]
         activity.other(self.g, f"💰 {self.user.mention} sold a level {self.level} {name} for {fmt(self.value, self.g)}")
@@ -254,10 +257,12 @@ class SellView(discord.ui.LayoutView):
         await self._finish(interaction, "👋 Kept it.")
 
     async def on_timeout(self):
+        if self.done:
+            return
         self.done = True
         if self.message:
             try:
-                await self.message.edit(view=None)
+                await self.message.edit(view=closing_view("⌛ That sale expired. You kept your pet.", PUSH))
             except discord.HTTPException:
                 pass
 
@@ -331,6 +336,7 @@ class GiftView(discord.ui.View):
 class SpareSellView(discord.ui.LayoutView):
     """Asked before ,pet sellspares. Nothing is sold until the button is pressed. The plan is worked out again on
     the press, so a pet that changed in the meantime isn't sold by mistake."""
+    one_at_a_time = True        # a double click must not pay twice for the same pets
 
     def __init__(self, cog, guild_id: int, user: discord.Member, plan: list[tuple[str, int, int]], total: int):
         super().__init__(timeout=60)
@@ -356,12 +362,12 @@ class SpareSellView(discord.ui.LayoutView):
     async def _finish(self, interaction: discord.Interaction, text: str):
         self.done = True
         self.stop()
-        await interaction.response.edit_message(view=None)
-        await interaction.followup.send(text, ephemeral=False)
+        await interaction.response.edit_message(view=closing_view(text, INFO))
 
     async def _sell(self, interaction: discord.Interaction):
         if self.done:
             return await interaction.response.send_message("This sale is over.", ephemeral=False)
+        self.done = True
         await interaction.response.defer()
         db = self.cog.bot.db
         plan = spare_plan(await db.pet_list(self.g, self.user.id), await db.user_favourites(self.g, self.user.id),
@@ -373,7 +379,8 @@ class SpareSellView(discord.ui.LayoutView):
         for pid, copies, level in plan:
             value = pet_sell_value(base, pid, level, db.merchant_price(self.g, pid))
             for _ in range(copies):
-                await db.pet_remove_one(self.g, self.user.id, pid)
+                if await db.pet_take(self.g, self.user.id, pid) is None:
+                    break
                 total += value
                 sold += 1
         await db.add(self.g, self.user.id, total)
@@ -386,10 +393,12 @@ class SpareSellView(discord.ui.LayoutView):
         await self._finish(interaction, "👋 Kept them all.")
 
     async def on_timeout(self):
+        if self.done:
+            return
         self.done = True
         if self.message:
             try:
-                await self.message.edit(view=None)
+                await self.message.edit(view=closing_view("⌛ That sale expired. You kept your pets.", PUSH))
             except discord.HTTPException:
                 pass
 
@@ -753,8 +762,8 @@ class Pets(commands.Cog):
             if ctx.guild.get_emoji(int(custom.group(1))) is None:
                 return await ctx.send("That server emoji isn't on this server. Use one from this server or a normal emoji.",
                                       ephemeral=False)
-        elif not 1 <= len(emoji) <= 16 or " " in emoji or "<" in emoji:
-            return await ctx.send("The name must be 1-32 characters. The emoji must be a normal emoji or a server emoji.",
+        elif safe_emoji(emoji) is None or len(emoji) > 16:
+            return await ctx.send("The emoji must be a normal emoji or one from this server.",
                                   ephemeral=False)
         if not 1 <= len(name) <= 32:
             return await ctx.send("The name must be 1-32 characters.", ephemeral=False)
@@ -875,7 +884,9 @@ class Pets(commands.Cog):
         cost = max(1, round(db.merchant_price(g, src) * config.TRANSMUTE_COST_SHARE))
         if not await db.remove(g, uid, cost):
             return await ctx.send(f"Transmuting costs **{fmt(cost, g)}**, and you don't have that in cash.", ephemeral=False)
-        await db.pet_remove_one(g, uid, src)
+        if await db.pet_take(g, uid, src) is None:      # sold, traded or favourited a moment ago
+            await db.add(g, uid, cost)
+            return await ctx.send(f"You no longer have that **{PETS[src][0]}**, so nothing was charged.", ephemeral=False)
         await db.pet_add(g, uid, dst, level=1)
         activity.other(g, f"🔁 {ctx.author.mention} transmuted {PETS[src][0]} into {PETS[dst][0]} for {fmt(cost, g)}")
         await ctx.send(f"🔁 Transmuted {PETS[src][1]} **{PETS[src][0]}** into {PETS[dst][1]} **{PETS[dst][0]}** for "

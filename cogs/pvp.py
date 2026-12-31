@@ -12,7 +12,7 @@ from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_E
                         resolve)
 from config import (PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, WILD_PET_SPAWN_MIN_LEVEL, WILD_PET_SPAWN_MAX_LEVEL,
                     PET_HELPER_SHARE, pet_max_level, pet_stats_at, wild_pet_stats)
-from activegames import MULTI_SECONDS, SOLO_SECONDS, track, untrack
+from activegames import MULTI_SECONDS, SOLO_SECONDS, cancel_task, track, untrack
 from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
 from favourites import MakeRoomView, sell_candidates, sell_value
@@ -24,6 +24,7 @@ WILD_ROUND_SECONDS = SOLO_SECONDS   # against a wild pet: too slow and it gets a
 
 class ChallengeView(discord.ui.View):
     """Base for 'X challenges Y' prompts: only the opponent can answer. Subclasses implement start()."""
+    one_at_a_time = True        # a double click on Accept must not take both stakes twice
 
     def __init__(self, db, guild_id: int, challenger: discord.Member, opponent: discord.Member, bet: int):
         super().__init__(timeout=60)
@@ -204,8 +205,7 @@ class DuelFightView(discord.ui.View):
         for p in self.players:
             if p.id:                        # a wild pet has no account to track
                 track(self.g, p.id, self)
-        if self.timer:
-            self.timer.cancel()
+        cancel_task(self.timer)
         self.timer = asyncio.create_task(self.round_timer(self.round))
 
     def stop(self):
@@ -271,8 +271,7 @@ class DuelFightView(discord.ui.View):
     async def resolve_round(self, interaction: discord.Interaction | None):
         if self.done:
             return
-        if self.timer:
-            self.timer.cancel()
+        cancel_task(self.timer)
         p1, p2 = self.players
         m1, m2 = self.choices[p1.id], self.choices[p2.id]
         for p, m in ((p1, m1), (p2, m2)):
@@ -299,6 +298,8 @@ class DuelFightView(discord.ui.View):
                 self.log += f"\n💥 {player.display_name}'s {SHOP_ITEMS[item][1]} {SHOP_ITEMS[item][0]} broke!"
             await self.break_animation(interaction, broken)
             interaction = None      # the interaction was used up by the animation; edit the message directly from here
+        if self.done:               # someone quit while the round was being worked out: that already settled the bets
+            return
 
         forfeit = [p for p in self.players if self.afk[p.id] >= 2]
         loser = None
@@ -342,10 +343,11 @@ class DuelFightView(discord.ui.View):
                     pass
 
     async def finish(self, interaction, winner: discord.Member | None, note: str):
+        if self.done:
+            return
         self.done = True
         self.stop()
-        if self.timer:
-            self.timer.cancel()
+        cancel_task(self.timer)
         if winner:
             note = f"🏆 **{winner.display_name}** wins {fmt(self.bet * 2, self.g)}!"
         xp_lines = []
@@ -460,9 +462,17 @@ class PetDuelView(ChallengeView):
     harder and take less damage (config.pet_stats_at), and pet gear from the shop adds to that. Both pets earn XP."""
 
     async def start(self, interaction: discord.Interaction):
-        stats = {}
+        stats, best = {}, {}
         for p in (self.challenger, self.opponent):
-            pet_id, level = await best_pet_level(self.db, self.guild_id, p.id)
+            best[p.id] = await best_pet_level(self.db, self.guild_id, p.id)
+            if best[p.id] is None:      # sold or traded their last pet after the challenge was sent
+                for q in (self.challenger, self.opponent):
+                    await self.db.add(self.guild_id, q.id, self.bet)
+                return await interaction.response.edit_message(content=None, embed=card(
+                    None, "🐾 Pet Duel", f"❌ {p.mention} has no pet to fight with. Both bets are refunded.", color=PUSH),
+                    view=None)
+        for p in (self.challenger, self.opponent):
+            pet_id, level = best[p.id]
             name, emoji, rarity = PETS[pet_id]
             hp, atk = pet_stats_at(rarity, level)
             owned = await self.db.items_owned(self.guild_id, p.id)
@@ -552,10 +562,11 @@ class WildEncounterView(DuelFightView):
         super().start_timer()
 
     async def finish(self, interaction, winner, note: str):
+        if self.done:
+            return
         self.done = True
         self.stop()
-        if self.timer:
-            self.timer.cancel()
+        cancel_task(self.timer)
         name, emoji, rarity = PETS[self.pet_id]
         held, limit = await self.db.pet_slots(self.g, self.player.id)
         offer = None

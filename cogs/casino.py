@@ -28,6 +28,7 @@ POKER_HAND_ORDER = ["nothing", "pair", "two-pair", "three-kind", "straight", "fu
 class ThreeCardView(OwnedView):
     """Ante and play: see your hand, then match your ante to play or fold. The dealer needs Queen high to qualify."""
     game = "🃏 Three card poker"
+    one_at_a_time = True        # a double click must not take the play bet twice
 
     def __init__(self, db, user, guild_id: int, bet: int, player, dealer):
         super().__init__(user)
@@ -55,6 +56,8 @@ class ThreeCardView(OwnedView):
     async def play(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self.db.remove(self.g, self.user.id, self.bet):
             return await interaction.response.send_message("You can't afford to play on. Fold instead.", ephemeral=False)
+        if self.done:       # quit or timed out while the bet was being taken
+            return await self.db.add(self.g, self.user.id, self.bet)
         d_rank = tcp_rank(self.dealer)
         qualifies = d_rank[0] > 0 or d_rank[1][0] >= 12
         bonus = ANTE_BONUS.get(self.p_rank[0], 0) * self.bet     # paid even if the dealer wins
@@ -63,7 +66,7 @@ class ThreeCardView(OwnedView):
         elif self.p_rank > d_rank:
             ret, note = payout(self.bet, 4) + bonus, "You beat the dealer"
         elif self.p_rank == d_rank:
-            ret, note = payout(self.bet, 2) + bonus, "Tie"
+            ret, note = self.bet * 2 + bonus, "Tie"      # both bets go back, with no house edge on a tie
         else:
             ret, note = bonus, "Dealer wins"
         if bonus:

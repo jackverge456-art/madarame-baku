@@ -26,7 +26,9 @@ class EternalMerchantView(discord.ui.LayoutView):
 
     def __init__(self, db, guild_id: int, offers: list[str], sold: list[str], day: str):
         super().__init__(timeout=None)
+        offers = [p for p in offers if p in PETS]       # a custom pet may have been deleted since the stock was picked
         self.db, self.g, self.offers, self.day = db, guild_id, offers, day
+        self.message: discord.Message | None = None
         self.sold: set[str] = set(p for p in sold if p)
         self.prices = {p: db.merchant_price(guild_id, p) * config.ETERNAL_MERCHANT_PRICE_MULT for p in offers}
         self.build()
@@ -39,7 +41,7 @@ class EternalMerchantView(discord.ui.LayoutView):
             f"## 🧳 The pet merchant\n"
             f"Rare, Epic and Legendary pets at twice the usual price. Chance per slot: {odds}. "
             f"The stock is the same for everyone, each pet can only be bought once, and he gets a new stock every day.")]
-        for pet_id in self.offers:
+        for pet_id in [p for p in self.offers if p in PETS]:
             name, emoji, rarity = PETS[pet_id]
             hp, atk = PET_DUEL_STATS[rarity]
             sold = pet_id in self.sold
@@ -58,6 +60,9 @@ class EternalMerchantView(discord.ui.LayoutView):
 
     def buy_callback(self, pet_id: str):
         async def callback(interaction: discord.Interaction):
+            self.message = interaction.message or self.message      # a make-room purchase updates the stock later
+            if pet_id not in PETS:
+                return await interaction.response.send_message("That pet no longer exists.", ephemeral=True)
             if pet_id in self.sold:
                 return await interaction.response.send_message("That one is already sold.", ephemeral=False)
             await interaction.response.defer()   # the database work below can take a moment
@@ -137,11 +142,17 @@ class EternalMerchant(commands.Cog):
         while True:
             await asyncio.sleep(config.ETERNAL_CHECK_SECONDS)
             try:
-                for guild_id, channel_id, _, _, _, day in await self.bot.db.eternal_rows():
-                    if day != today():
-                        await self.post(guild_id, channel_id)
+                rows = await self.bot.db.eternal_rows()
             except Exception:
-                logging.exception("Eternal merchant daily reset failed")
+                logging.exception("Could not read the eternal merchants")
+                continue
+            for guild_id, channel_id, _, _, _, day in rows:
+                if day == today():
+                    continue
+                try:            # one server's missing channel or permission must not stop the others
+                    await self.post(guild_id, channel_id)
+                except Exception:
+                    logging.exception("Eternal merchant daily reset failed in guild %s", guild_id)
 
     async def _channel(self, channel_id: int):
         channel = self.bot.get_channel(channel_id)

@@ -195,7 +195,9 @@ class CrashView(OwnedView):
             m = round(GROWTH_PER_TICK ** tick, 2)
             # The multiplier moves in steps (4.65x -> 5.35x), so one step can pass both the auto target and the crash
             # point. A target below the crash point was reached first, so it pays out at the target.
-            if self.auto and self.auto < point and m >= self.auto:
+            # A round that reaches the cap hasn't crashed before it, so a target set at the cap pays too.
+            reached = self.auto and (self.auto < point or self.auto == point == CRASH_CAP)
+            if reached and m >= self.auto:
                 self.mult = self.auto
                 return await self.cash(None)
             if m >= point:
@@ -307,6 +309,7 @@ class ScratchView(OwnedView):
 class WarView(OwnedView):
     """Tie: go to war (match your bet, win = +1x bet, lose = -2x bet) or surrender (lose half)."""
     game = "⚔️ War"
+    one_at_a_time = True        # a double click must not take the second bet twice
 
     def __init__(self, db, user, guild_id: int, bet: int, deck, p_card, d_card):
         super().__init__(user)
@@ -323,6 +326,8 @@ class WarView(OwnedView):
     async def war(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self.db.remove(self.g, self.user.id, self.bet):
             return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
+        if self.done:       # quit or timed out while the bet was being taken
+            return await self.db.add(self.g, self.user.id, self.bet)
         self.done = True
         self.stop()
         for _ in range(3):
@@ -354,6 +359,7 @@ class WarView(OwnedView):
 
 class RedDogView(OwnedView):
     game = "🐶 Red dog"
+    one_at_a_time = True        # a double click must not take the raise twice
 
     def __init__(self, db, user, guild_id: int, bet: int, deck, lo, hi):
         super().__init__(user)
@@ -373,6 +379,8 @@ class RedDogView(OwnedView):
         if raised:
             if not await self.db.remove(self.g, self.user.id, self.bet):
                 return await interaction.response.send_message(NO_FUNDS, ephemeral=False)
+            if self.done:       # quit or timed out while the raise was being taken
+                return await self.db.add(self.g, self.user.id, self.bet)
             stake = self.bet * 2
         await self.resolve(interaction, stake)
 

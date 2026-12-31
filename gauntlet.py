@@ -219,6 +219,7 @@ class GauntletFight(discord.ui.View):
                 lines.append(text.replace("{A}", a.name).replace("{B}", b.name))
             for a, b in pairs:
                 wear_notes += await self.wear(a, b, self.picks[a.id], self.picks[b.id])
+            live = [f for f in live if f.alive]     # someone may have quit meanwhile, and has already fallen
 
             for f in live:
                 move = self.picks[f.id]
@@ -246,17 +247,21 @@ class GauntletFight(discord.ui.View):
             await self.advance()
         finally:
             self.resolving = False
+        if not self.done and len(self.alive()) <= 1:    # the last opponent quit while the result was being shown
+            await self.finish()
 
     async def abort(self, reason: str, user_id: int) -> bool:
         """A player who quits (or is forced out) falls in the fight. Returns True if they were still fighting."""
         f = self.fighters.get(user_id)
-        if self.done or f is None or not f.alive:
+        if self.done or f is None or not f.alive or len(self.alive()) <= 1:    # the last one standing has won
             return False
         f.alive, f.hp = False, 0
         self.knocked_out.append(f)
         self.log = f"🚪 **{f.name}** left the fight."
+        if self.resolving:      # a round is being worked out: it still needs this pick, and carries the fight on itself
+            return True
         self.picks.pop(user_id, None)
-        if self.all_picked() and not self.resolving and len(self.alive()) > 1:
+        if self.all_picked() and len(self.alive()) > 1:
             await self.resolve_round()
         else:
             await self.advance()
@@ -270,6 +275,8 @@ class GauntletFight(discord.ui.View):
         await self.refresh()
 
     async def finish(self):
+        if self.done:
+            return
         self.done = True
         live = self.alive()
         if len(live) == 1:

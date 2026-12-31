@@ -1,7 +1,7 @@
 """Pet race rules. No Discord code in here."""
 import random
 
-from config import house_edge, PETS, RACE_POWER, pet_level_mult, pet_max_level
+from config import house_edge, PETS, RACE_POWER, custom_guild, pet_level_mult, pet_max_level
 
 LANES = 6
 TRACK = 12     # cells from start to the finish line
@@ -13,12 +13,13 @@ def power(pet_id: str, level: int) -> float:
     return RACE_POWER[rarity] * pet_level_mult(max(1, min(level, pet_max_level(rarity))))
 
 
-def fill_lineup(entries: list[tuple[str, int | None, int]]) -> list[tuple[str, int | None, int]]:
-    """entries are (pet_id, owner_id, level). Empty lanes are filled with wild pets at their max level: no owner, at
-    their max level."""
+def fill_lineup(entries: list[tuple[str, int | None, int]], guild_id: int | None = None) -> list[tuple[str, int | None, int]]:
+    """entries are (pet_id, owner_id, level). Empty lanes are filled with wild pets: no owner, at their max level.
+    Custom pets only appear on the server that made them."""
     lineup = list(entries)[:LANES]
     # Exotic pets are never wild (they only come from the exclusive market), so they stay out of empty lanes
-    pool = [p for p in PETS if p not in {e[0] for e in lineup} and PETS[p][2] != "Exotic"]
+    pool = [p for p in PETS if p not in {e[0] for e in lineup} and PETS[p][2] != "Exotic"
+            and custom_guild(p) in (None, guild_id)]
     random.shuffle(pool)
     while len(lineup) < LANES:
         wild = pool.pop()

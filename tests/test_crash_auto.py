@@ -61,6 +61,9 @@ class CrashAutoCashoutTests(unittest.TestCase):
     def test_target_well_below_the_crash_point_pays_at_the_target(self):
         self.assertEqual(_play(2.0, 9.0), ("cash", 2.0))
 
+    def test_a_target_at_the_cap_can_be_reached(self):
+        self.assertEqual(_play(arcade.CRASH_CAP, arcade.CRASH_CAP), ("cash", arcade.CRASH_CAP))
+
     def test_no_target_runs_until_the_crash(self):
         self.assertEqual(_play(None, 3.0), ("crash", 3.0))
 

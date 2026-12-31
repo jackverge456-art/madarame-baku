@@ -51,6 +51,7 @@ def cooldown_card(bot, guild_id: int, channel_id: int, user_id: int, command: st
 
 def remind_card(ctx, text: str, seconds: float, label: str | None = None) -> RemindCard:
     """A cooldown card for a command: the text, then a 'Remind me' button inside the card."""
+    ctx.refused = True      # the command did nothing, so it doesn't count towards a daily bounty (cogs/bounties.py)
     return RemindCard(ctx.bot, ctx.guild.id, ctx.channel.id, ctx.author.id, label or ctx.command.qualified_name,
                       seconds, text)
 

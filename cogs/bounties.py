@@ -159,7 +159,7 @@ class Bounties(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command_completion(self, ctx: commands.Context):
-        if ctx.guild is None or ctx.command is None:
+        if ctx.guild is None or ctx.command is None or getattr(ctx, "refused", False):
             return
         g, u, day, db = ctx.guild.id, ctx.author.id, today(), self.bot.db
         name = ctx.command.qualified_name

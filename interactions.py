@@ -8,8 +8,12 @@ This module changes how every view and modal runs its callbacks (every game, sho
   doesn't show an error.
 - Once a click is acknowledged, edit_message and send_message are sent through the follow-up path instead of failing,
   so a callback doesn't need to know whether the click was already acknowledged.
+- A view with `one_at_a_time = True` handles its clicks one after another. A second quick click waits for the first, then
+  is refused if the first one finished the view. Use it wherever a click takes money or a pet. It must not be used on a
+  view whose callback keeps running for the whole game, because the other buttons would wait for it.
 
-Import this before any view or modal is created. bot.py does that.
+Import this before any view or modal is created. bot.py does that, after gamefmt.install(): the two wrap the same methods,
+so a cog that imports this module would change the order and with it how replies look.
 """
 import asyncio
 import logging
@@ -60,6 +64,20 @@ def _apply_edge(interaction: discord.Interaction):
     config.apply_house_edge(interaction.guild_id, [r.id for r in roles])
 
 
+async def _run_alone(self, item, interaction: discord.Interaction):
+    """One click of a `one_at_a_time` view: wait for the click before it, then act only if the view is still open."""
+    lock = self.__dict__.setdefault("_click_lock", asyncio.Lock())
+    async with lock:
+        # The click before this one may have ended the view or switched this button off
+        if getattr(self, "done", False) or self.is_finished() or getattr(item, "disabled", False):
+            return await interaction.response.send_message("That's already done.", ephemeral=True)
+        item._refresh_state(interaction, interaction.data)  # type: ignore
+        if not (await item._run_checks(interaction) and await self.interaction_check(interaction)):
+            return
+        self._refresh_timeout()
+        await item.callback(interaction)
+
+
 async def _view_scheduled_task(self, item, interaction: discord.Interaction):
     try:
         _apply_edge(interaction)
@@ -74,6 +92,8 @@ async def _view_scheduled_task(self, item, interaction: discord.Interaction):
                 pass
         return
     try:
+        if getattr(self, "one_at_a_time", False):
+            return await _run_callback(lambda click: _run_alone(self, item, click), interaction)
         item._refresh_state(interaction, interaction.data)  # type: ignore
         allow = await item._run_checks(interaction) and await self.interaction_check(interaction)
         if not allow:

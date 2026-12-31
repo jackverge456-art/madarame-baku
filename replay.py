@@ -64,7 +64,9 @@ class PlayAgainView(discord.ui.View):
         await interaction.response.defer()
         info, bot = self.info, self.info["bot"]
         guild_id = info["guild"].id
-        wait = bot.cooldowns.take(guild_id, self.user.id, command)
+        if self.is_finished():      # a double click already started the next game
+            return
+        wait =bot.cooldowns.take(guild_id, self.user.id, command)
         if wait:
             from cooldowns import retry_text
             return await interaction.followup.send(

@@ -7,7 +7,7 @@ import random
 import discord
 from discord.ext import commands
 
-from activegames import MULTI_SECONDS, track, untrack
+from activegames import MULTI_SECONDS, cancel_task, track, untrack
 from casino_logic import card_text, dice_text, make_deck
 from config import fmt
 from cogs.pvp import ChallengeView, start_challenge
@@ -238,7 +238,7 @@ class QuickDrawView(discord.ui.View):
     def stop(self):
         self.done = True
         for t in self.tasks:
-            t.cancel()
+            cancel_task(t)
         for p in (self.p1, self.p2):
             untrack(self.guild_id, p.id, self)
         super().stop()
@@ -413,10 +413,19 @@ class NimView(discord.ui.View):
         await self.take(interaction, 3)
 
     async def on_timeout(self):
-        """Too slow: a random legal take is made for them."""
+        """Too slow: a random legal take is made for them. Discord never listens to a view again once it has timed out,
+        so the rest of the game carries on in a fresh one."""
         if self.done:
             return
-        await self.take(None, random.randint(1, min(3, self.sticks)))
+        self.stop()
+        fresh = NimView(self.db, self.guild_id, self.p1, self.p2, self.bet)
+        fresh.turn, fresh.sticks, fresh.message = self.turn, self.sticks, self.message
+        try:
+            await fresh.take(None, random.randint(1, min(3, fresh.sticks)))
+        except discord.HTTPException:       # the game message is gone, so nobody can play on
+            if not fresh.done:
+                fresh.stop()
+                await refund(self.db, self.guild_id, self.p1, self.p2, self.bet)
 
 
 class NimChallengeView(ChallengeView):

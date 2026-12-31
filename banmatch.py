@@ -76,8 +76,11 @@ async def set_leader(bot, guild: discord.Guild, user_id: int, role: str) -> str:
     if role == "leader" and m["team"] in TEAMS:
         st = await db.ban_get(g) or {}
         if await db.ban_daily_add(g, 0, f"fund_{m['team']}", "start") == 1:   # each team is funded once, whoever leads it
-            await db.adjust(g, user_id, st.get("team_start") or 10_000_000, "cash")
-            text += f" They've been given {fmt(st.get('team_start') or 10_000_000, g)} for the team."
+            fund = st.get("team_start")
+            fund = 10_000_000 if fund is None else fund      # an admin can set it to 0
+            if fund:
+                await db.adjust(g, user_id, fund, "cash")
+                text += f" They've been given {fmt(fund, g)} for the team."
     return text
 
 

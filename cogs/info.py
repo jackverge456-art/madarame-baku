@@ -51,7 +51,7 @@ class Info(commands.Cog):
                             f"{config.GAME_LOBBY_MAX} players.\n"
                             f"**Solo:** put `solo` after the game name, like `{p}blackjack solo 500`, to skip the lobby "
                             f"and play alone straight away.\n"
-                            f"**Timers:** solo, you have {SOLO_SECONDS}s per move or the game is aborted and your bet is lost. "
+                            f"**Timers:** solo, you have {SOLO_SECONDS}s per move or the game ends and your bet is refunded. "
                             f"In a multiplayer round you have {MULTI_SECONDS}s, then a random move you can play is made for you. "
                             f"`{p}quit` leaves your game (you lose your bet).")
             for category, names in CATEGORIES.items():

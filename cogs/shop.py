@@ -125,11 +125,21 @@ class StoreView(discord.ui.LayoutView):
         return callback
 
 
+def fit_lines(lines: list[str], limit: int = 1024) -> str:
+    """Join lines into one embed field. Discord refuses a field over 1024 characters, so the rest become 'and N more'."""
+    text, keep = "\n".join(lines), len(lines)
+    while len(text) > limit:
+        keep -= 1
+        text = "\n".join([*lines[:keep], f"…and {len(lines) - keep} more"])
+    return text
+
+
 class Shop(commands.Cog):
     """Members spend coins on roles and items. Admins stock the shop."""
 
     def __init__(self, bot):
         self.bot = bot
+        self.buying_roles: set[tuple[int, int, int]] = set()     # (guild, member, role) being bought right now
 
     # ----- helpers -----
 
@@ -182,7 +192,9 @@ class Shop(commands.Cog):
             price = self.price_of(guild.id, ident)
             if not await db.remove(guild.id, member.id, price):
                 return False, f"The {name} costs {fmt(price, guild.id)} and you don't have enough."
-            await db.item_add(guild.id, member.id, ident)
+            if not await db.item_add(guild.id, member.id, ident):       # a double click already bought it
+                await db.add(guild.id, member.id, price)
+                return False, f"You already own the {name}."
             return True, f"🛍️ You bought {emoji} **{name}** for {fmt(price, guild.id)}!\n{desc}"
         roles = dict(await db.shop_items(guild.id))
         role = guild.get_role(int(ident)) if ident.isdigit() and int(ident) in roles else None
@@ -194,20 +206,27 @@ class Shop(commands.Cog):
         me = guild.me
         if not me.guild_permissions.manage_roles or role >= me.top_role:
             return False, "I can't hand out that role. An admin needs to give me Manage Roles and move my role above it."
-        if not await db.remove(guild.id, member.id, price):
-            return False, f"That costs {fmt(price, guild.id)} and you don't have enough."
+        buying = (guild.id, member.id, role.id)
+        if buying in self.buying_roles:         # a double click: the first one is still handing the role out
+            return False, "You're already buying that role."
+        self.buying_roles.add(buying)
         try:
-            await member.add_roles(role, reason="Bought from the coin shop")
-        except discord.HTTPException:
-            await db.add(guild.id, member.id, price)  # refund
-            return False, "Something went wrong giving you the role, so you were refunded."
+            if not await db.remove(guild.id, member.id, price):
+                return False, f"That costs {fmt(price, guild.id)} and you don't have enough."
+            try:
+                await member.add_roles(role, reason="Bought from the coin shop")
+            except discord.HTTPException:
+                await db.add(guild.id, member.id, price)  # refund
+                return False, "Something went wrong giving you the role, so you were refunded."
+        finally:
+            self.buying_roles.discard(buying)
         return True, f"🛍️ You bought **{role.name}** for {fmt(price, guild.id)}!"
 
     async def autocomplete(self, interaction: discord.Interaction, current: str):
         choices = []
         for e in await self.entries(interaction.guild):
             if current.lower() in e["name"].lower():
-                choices.append(app_commands.Choice(name=f"{e['name']} ({e['price']:,} coins)", value=e["key"]))
+                choices.append(app_commands.Choice(name=f"{e['name'][:65]} ({e['price']:,} coins)", value=e["key"]))
         return choices[:25]
 
     # ----- commands -----
@@ -239,7 +258,7 @@ class Shop(commands.Cog):
             if item_id in SHOP_ITEMS
         ]
         embed.add_field(name=f"Items ({len(item_lines)})",
-                        value="\\n".join(item_lines) if item_lines else "No items owned.",
+                        value=fit_lines(item_lines) or "No items owned.",
                         inline=False)
 
         pet_lines = []
@@ -251,7 +270,7 @@ class Shop(commands.Cog):
             pet_lines.append(f"{emoji} **{name}** ×{count} • Lv {level} • {rarity}")
 
         embed.add_field(name=f"Pets ({sum(row[1] for row in pet_rows)})",
-                        value="\\n".join(pet_lines) if pet_lines else "No pets owned.",
+                        value=fit_lines(pet_lines) or "No pets owned.",
                         inline=False)
         held, limit = await db.pet_slots(g, uid)
         embed.set_footer(text=f"Pet capacity: {held}/{limit}")

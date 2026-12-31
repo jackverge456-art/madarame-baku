@@ -12,6 +12,7 @@ from discord.ext import commands, tasks
 import activity
 from cogs.pets import find_pet
 import config
+from gamefmt import safe_emoji
 from utils import clear_channel
 from config import (EXCLUSIVE_DISCOUNT, EXCLUSIVE_EXOTIC_CHANCE, EXCLUSIVE_FLIP_COST, EXCLUSIVE_PET_SHARE,
                     EXCLUSIVE_ROTATION_SECONDS,
@@ -318,10 +319,7 @@ class ExclusiveMarket(commands.Cog):
         g, db = guild.id, self.bot.db
         st = await db.exclusive_state_get(g) or {}
         sym = config._symbols.get(g, config.CURRENCY)
-        try:
-            icon = discord.PartialEmoji.from_str(sym)
-        except Exception:
-            icon = None
+        icon = safe_emoji(sym)      # None when the currency is plain text such as $, which can't be an icon
         out = []
         if st.get("kind") and not st.get("sold_to"):
             kind, iid = st["kind"], st["id"]

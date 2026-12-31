@@ -7,6 +7,8 @@ from discord.ext import commands
 
 from cogs.shop import find_item
 from config import DURABILITY, REPAIR_COST_SHARE, SHOP_ITEMS, fmt, repair_failure_chance
+from gamefmt import INFO, PUSH
+from lobby import closing_view
 from qol_rules import repair_cost
 
 
@@ -131,22 +133,26 @@ class RepairAllView(discord.ui.LayoutView):
             return await interaction.response.send_message("This offer is over.", ephemeral=False)
         self.done = True
         self.stop()
-        await interaction.response.edit_message(view=None)
+        await interaction.response.defer()
         lines = await repair_worn_items(self.cog.bot.db, self.g, self.user.id)
-        await interaction.followup.send("\n".join(lines) or "Nothing needed repairing any more.", ephemeral=True)
+        # an empty edit is refused on this kind of message, so the prompt becomes a card with the result
+        await interaction.response.edit_message(
+            view=closing_view("\n".join(lines) or "Nothing needed repairing any more.", INFO))
 
     async def _later(self, interaction: discord.Interaction):
         if self.done:
             return await interaction.response.send_message("This offer is over.", ephemeral=False)
         self.done = True
         self.stop()
-        await interaction.response.edit_message(content="👋 Nothing repaired.", view=None)
+        await interaction.response.edit_message(view=closing_view("👋 Nothing repaired.", PUSH))
 
     async def on_timeout(self):
+        if self.done:
+            return
         self.done = True
         if self.message is not None:
             try:
-                await self.message.edit(view=None)
+                await self.message.edit(view=closing_view("⌛ That offer expired. Nothing was repaired.", PUSH))
             except discord.HTTPException:
                 pass
 

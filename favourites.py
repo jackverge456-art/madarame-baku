@@ -8,6 +8,8 @@ import discord
 
 import activity
 from config import PETS, RARITIES, fmt, is_unsellable_pet, pet_sell_value, pets_for
+from gamefmt import INFO, PUSH, safe_emoji
+from lobby import closing_view
 
 
 def tier(rarity: str) -> int:
@@ -31,6 +33,7 @@ async def sell_value(db, guild_id: int, pet_id: str, level: int) -> int:
 
 class MakeRoomView(discord.ui.LayoutView):
     """Asked when a full member wins a wild pet. Nothing changes until they press the button."""
+    one_at_a_time = True        # a double click must not sell and add a pet twice
 
     def __init__(self, db, guild_id: int, user: discord.Member, new_pet_id: str, new_level: int, held: int, limit: int,
                  worst: tuple[str, int, int], value: int, verb: str = "caught", price: int = 0,
@@ -55,7 +58,7 @@ class MakeRoomView(discord.ui.LayoutView):
         self.picker = discord.ui.Select(
             placeholder="Choose the pet to sell or swap", min_values=1, max_values=1,
             options=[discord.SelectOption(label=f"{PETS[pid][0]} (level {lvl})"[:100], value=pid,
-                                          emoji=PETS[pid][1], default=pid == worst[0])
+                                          emoji=safe_emoji(PETS[pid][1]), default=pid == worst[0])
                      for pid, _, lvl in self.options][:25])
         self.picker.callback = self._pick
         self.sell_btn = discord.ui.Button(label=self._sell_label(), style=discord.ButtonStyle.danger)
@@ -93,8 +96,9 @@ class MakeRoomView(discord.ui.LayoutView):
     async def _finish(self, interaction: discord.Interaction, text: str):
         self.done = True
         self.stop()
-        await interaction.response.edit_message(view=None)
-        await interaction.followup.send(text, ephemeral=False)
+        # The prompt is one card with nothing outside it, so taking the card away would leave an empty message, which
+        # Discord refuses. Replace it with a card that has the result.
+        await interaction.response.edit_message(view=closing_view(text, INFO))
 
     async def _do_sell(self, interaction: discord.Interaction):
         await self._settle(interaction, swap=False)
@@ -106,6 +110,7 @@ class MakeRoomView(discord.ui.LayoutView):
         """Sell the picked pet for its price, or swap it for the new pet. Either way the new pet is added."""
         if self.done:
             return await interaction.response.send_message("This offer is over.", ephemeral=False)
+        self.done = True        # before any database work, so the prompt can't expire or be used again meanwhile
         await interaction.response.defer()
         # check again: the pet may have been favourited, sold or given away since the prompt
         cands = await sell_candidates(self.db, self.g, self.user.id)
@@ -122,7 +127,13 @@ class MakeRoomView(discord.ui.LayoutView):
             return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} costs {fmt(self.price, self.g)} "
                                                    f"and you don't have enough.")
         value = 0 if swap else await sell_value(self.db, self.g, self.out_id, level)
-        await self.db.pet_remove_one(self.g, self.user.id, self.out_id)
+        if await self.db.pet_take(self.g, self.user.id, self.out_id) is None:      # it went somewhere else just now
+            if self.price:
+                await self.db.add(self.g, self.user.id, self.price)
+            if self.release:
+                self.release()
+            return await self._finish(interaction, f"The {PETS[self.new_pet_id][0]} wandered off: your pets changed "
+                                                   f"before you chose.")
         if value:
             await self.db.add(self.g, self.user.id, value)
         await self.db.pet_add(self.g, self.user.id, self.new_pet_id, level=self.new_level)
@@ -146,10 +157,12 @@ class MakeRoomView(discord.ui.LayoutView):
         await self._finish(interaction, f"👋 You let the {PETS[self.new_pet_id][0]} wander off.")
 
     async def on_timeout(self):
+        if self.done:
+            return
         self.done = True
         if self.message:
             try:
-                await self.message.edit(view=None)
+                await self.message.edit(view=closing_view(f"⌛ Too slow: the {PETS[self.new_pet_id][0]} wandered off.", PUSH))
             except discord.HTTPException:
                 pass
 
