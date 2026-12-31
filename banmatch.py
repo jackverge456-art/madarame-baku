@@ -20,6 +20,7 @@ GAMBLE_ROOTS = {
     "coinflip", "slot", "slots", "blackjack", "higher", "russian", "roulette", "dice", "poker", "sic", "three",
     "baccarat", "keno", "limbo", "wheel", "plinko", "guess", "high", "red", "mines", "crash", "scratch", "war",
     "duel", "rock", "carduel", "diceduel", "oddeven", "nim", "closest", "quickdraw", "race", "gauntlet", "rr",
+    "sevens",
 }
 
 

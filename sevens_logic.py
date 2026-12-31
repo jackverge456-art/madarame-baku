@@ -86,6 +86,86 @@ class SevensGame:
         return rows
 
 
+# What each bot adds to the pot, as a share of the bet. Set from simulated games, so that a good player gets back a bit
+# less than they bet on average at every level: against two bots one good player wins about 76% / 32% / 18% of games.
+BOT_STAKE = {"easy": 0.10, "normal": 0.90, "hard": 1.75}
+DIFFICULTIES = {"easy": "Bots play any card they can",
+                "normal": "Bots play to empty their hand",
+                "hard": "Bots see every card and work to stop you"}
+
+
+def pot_size(bet: int, people: int, difficulty: str) -> int:
+    """Everything the winner gets: each person's bet plus what the bots add."""
+    bots = seats_for(people) - people
+    return bet * people + bots * int(bet * BOT_STAKE[difficulty] + 1e-9)
+
+
+def choose(game, difficulty="normal", people=()):
+    """The card a bot plays at this difficulty. people = the seats held by real players."""
+    if difficulty == "easy":
+        return random.choice(game.playable_cards(game.turn))
+    if difficulty == "hard":
+        return blocking_choice(game, people)
+    return bot_choice(game)
+
+
+def _best_first(hand):
+    """A hand in the order bot_choice would play it."""
+    def value(card):
+        suit, rank = card
+        behind = sum(1 for s, r in hand if s == suit and r != rank
+                     and ((rank <= SEVEN and r < rank) or (rank >= SEVEN and r > rank)))
+        return behind, abs(rank - SEVEN)
+    return sorted(hand, key=value, reverse=True)
+
+
+def _open(low, high, card):
+    """Put a card on the table, where low and high hold the next rank each suit needs."""
+    suit, rank = card
+    if rank == SEVEN:
+        low[suit], high[suit] = SEVEN - 1, SEVEN + 1
+    elif rank < SEVEN:
+        low[suit] = rank - 1
+    else:
+        high[suit] = rank + 1
+
+
+def _play_out(hands, low, high, turn):
+    """Finish the game with everyone playing like bot_choice. Returns the winning seat. Uses up the lists it is given."""
+    while True:
+        hand = hands[turn]
+        for i, (suit, rank) in enumerate(hand):
+            if rank == low[suit] or rank == high[suit]:
+                _open(low, high, (suit, rank))
+                del hand[i]
+                if not hand:
+                    return turn
+                break
+        turn = (turn + 1) % len(hands)
+
+
+def blocking_choice(game, people):
+    """The hard bot: plays every option out to the end and picks one where no real player wins, or, failing that, one
+    that leaves them with the most cards."""
+    me = game.turn
+    options = game.playable_cards(me)
+    if len(options) == 1:
+        return options[0]
+    hands = [_best_first(h) for h in game.hands]
+
+    def score(card):
+        low = [game.table[s][0] - 1 if s in game.table else SEVEN for s in range(4)]
+        high = [game.table[s][1] + 1 if s in game.table else SEVEN for s in range(4)]
+        _open(low, high, card)
+        after = [list(h) for h in hands]
+        after[me].remove(card)
+        winner = _play_out(after, low, high, (me + 1) % len(after)) if after[me] else me
+        return (winner not in people, winner == me, min((len(after[p]) for p in people), default=0),
+                -hands[me].index(card))
+
+    return max(options, key=score)
+
+
 def bot_choice(game):
     """Prefer the card that helps the bot's own remaining cards the most."""
     hand = game.hands[game.turn]

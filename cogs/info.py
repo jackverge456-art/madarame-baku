@@ -10,7 +10,7 @@ from activegames import MULTI_SECONDS, SOLO_SECONDS
 from config import required_permission
 from game_info import CATEGORIES, GAMES
 from utils import has_perm
-NO_LOBBY = {"quit", "forcequit", "gauntlet", "nim", "closest", "diceduel", "carduel", "oddeven", "quickdraw", "duel", "rock paper scissors", "race", "pet duel", "work", "daily", "exploration", "adventure",
+NO_LOBBY = {"quit", "forcequit", "gauntlet", "sevens", "nim", "closest", "diceduel", "carduel", "oddeven", "quickdraw", "duel", "rock paper scissors", "race", "pet duel", "work", "daily", "exploration", "adventure",
             "crime", "rob", "pets", "petdex", "pet merchant", "pet xp"}   # these already have an opponent or their own lobby
 
 

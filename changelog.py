@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    186: [
+        "Added: `sevens` can be played for coins, e.g. `sevens 500`. Everyone puts in the bet and the winner takes the pot. Before, the bet was ignored. Leave it out to play for free.",
+        "Added: pick the bots' level in the `sevens` lobby, or type it: `sevens 500 hard`. Alone against bots, a win pays 1.2x on easy, 2.8x on normal and 4.5x on hard. Hard bots see every card.",
+        "Added: `quit` and `resend` work in `sevens`. If you quit, a bot takes your seat and your bet is lost.",
+    ],
     185: [
         "Fixed: pressing a button twice quickly no longer sells, trades, buys or bets twice.",
         "Fixed: `duel`, `pet duel`, wild pet fights and `quickdraw` no longer freeze or keep the bets when nobody moves, and `nim` carries on after a slow turn.",

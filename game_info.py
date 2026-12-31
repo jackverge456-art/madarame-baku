@@ -7,6 +7,7 @@ import config
 from casino_logic import (CRASH_CAP, GUESS_MAX, GUESS_MAX_WIDTH, KENO_DRAWN, KENO_MAX_PICKS, KENO_POOL, KENO_TABLES, PAIR_PLUS_RETURN,
                           PLINKO_ROWS, PLINKO_TABLES, POKER_HANDS, SCRATCH_PRIZES, SICBO_TOTALS, TCP_NAMES, WHEEL,
                           mines_multiplier, poker_dice_multiplier, red_dog_odds)
+from sevens_logic import DIFFICULTIES, pot_size
 from duel_logic import HELP as DUEL_HELP, MAX_ENERGY, MAX_ROUNDS, START_HEALS, START_HP
 
 E = config.HOUSE_EDGE
@@ -401,10 +402,16 @@ GAMES.update({
               "1 to 5 is rolled and the pick closest to it wins the pot. Equal distance returns both bets. After 30s a random "
               "pick is made for whoever is too slow."),
     "sevens": dict(
-        title="🃏 Sevens", usage="sevens",
-        about="A card game for up to 4 players, with bots in the empty seats. No bets. Join from the lobby, then play from "
-              "your private hand on your turn. Each suit starts at its 7 and is built outwards one card at a time. Turns "
-              "time out after 60 seconds."),
+        title="🃏 Sevens", usage="sevens [bet] [easy|normal|hard]",
+        about="A card game for up to 4 players, with bots in the empty seats. Join from the lobby, then play from "
+              "your private hand on your turn. Each suit starts at its 7 and is built outwards one card at a time. The "
+              "first to run out of cards wins. If you're too slow (60 seconds), a card is played for you.\n"
+              "**Bots:** the host picks the level in the lobby. Easy bots play any card they can, normal bots play to "
+              "empty their hand, and hard bots see every card and work to stop you.\n"
+              "Leave the bet out to play for free. If you quit, a bot takes your seat and your bet is lost.",
+        payouts="Everyone puts in the same bet and the winner takes the pot. Bots add to the pot too, more at harder "
+                "levels. Alone against two bots a win pays " + ", ".join(
+                    f"{_x(pot_size(1000, 1, d) / 1000)} on {d}" for d in DIFFICULTIES) + ". If a bot wins, the bets are lost."),
     "quickdraw": dict(
         title="🔫 Quick draw", usage="quickdraw <member> <bet>",
         about="Challenge a member. Once they accept, the button says Wait. After a few seconds it changes to DRAW. Press it "

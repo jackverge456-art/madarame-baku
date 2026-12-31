@@ -55,7 +55,13 @@ async def resend_for(bot, guild_id: int, user_id: int) -> int:
     removed. Returns how many were re-posted."""
     count = 0
     for view in list(ACTIVE.get((guild_id, user_id), [])):
-        old = getattr(view, "message", None)
+        if hasattr(view, "resend"):         # a game that isn't one single view posts itself again
+            try:
+                count += bool(await view.resend())
+            except discord.HTTPException:
+                logging.exception("Couldn't resend a game message for %s", user_id)
+            continue
+        old =getattr(view, "message", None)
         if old is None or getattr(view, "done", False):
             continue
         try:
