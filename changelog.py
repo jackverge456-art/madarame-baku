@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    184: [
+        "Fixed: `sevens` now opens the table when the host presses Start. Before, the lobby closed and nothing happened.",
+        "Fixed: in `sevens`, your private hand closes after you play, and other people's clicks no longer give a slow player more time.",
+    ],
     183: [
         "Added: `sevens` starts a game of Sevens in the channel. Up to 4 people join from the lobby, empty seats are filled with bots, and each turn you play from your private hand. Turns time out after 60 seconds.",
     ],

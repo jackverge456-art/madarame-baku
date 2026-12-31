@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from activegames import track, untrack
+from gamefmt import plain_embed
 from lobby import deny
 from sevens_logic import SUITS, SevensGame, bot_choice, card_name, seats_for
 from utils import game_cooldown
@@ -91,9 +92,9 @@ class HandSelect(discord.ui.Select):
         suit, rank = map(int, self.values[0].split("-"))
         await interaction.response.defer()
         error = await view.table.human_move(view.seat, view.move_no, (suit, rank))
-        if error:
-            return await interaction.edit_original_response(content=error, view=None)
-        await interaction.edit_original_response(content=f"You played {card_name((suit, rank))}.", view=None)
+        # the hand went out as an embed, so the embed is what has to be replaced
+        await interaction.edit_original_response(
+            embed=plain_embed(error or f"You played {card_name((suit, rank))}.", ephemeral=bool(error)), view=None)
 
 
 class HandView(discord.ui.View):
@@ -115,34 +116,31 @@ class BoardView(discord.ui.View):
     async def on_timeout(self):
         await self.table.auto_move(self.move_no)
 
-    def _my_turn(self, user_id: int) -> int | None:
-        seat = self.table.seat_of(user_id)
-        if seat is None or self.table.finished.is_set() or self.move_no != self.table.move_no \
-                or seat != self.table.game.turn:
-            return None
-        return seat
-
-    @discord.ui.button(label="Play a card", emoji="🂠", style=discord.ButtonStyle.primary)
-    async def play(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.table.seat_of(interaction.user.id) is None:
-            return await deny(interaction, "You're not playing at this table.")
-        seat = self._my_turn(interaction.user.id)
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Refused clicks don't restart the turn timer, so other people can't keep a slow player's turn alive."""
+        seat = self.table.seat_of(interaction.user.id)
         if seat is None:
-            return await deny(interaction, "It's not your turn.")
+            await deny(interaction, "You're not playing at this table.")
+            return False
+        if self.table.finished.is_set() or self.move_no != self.table.move_no or seat != self.table.game.turn:
+            await deny(interaction, "It's not your turn.")
+            return False
+        return True
+
+    # Only real emoji work on buttons. Discord refuses the whole message for other symbols, like the card back U+1F0A0.
+    @discord.ui.button(label="Play a card", emoji="🃏", style=discord.ButtonStyle.primary)
+    async def play(self, interaction: discord.Interaction, button: discord.ui.Button):
+        seat = self.table.seat_of(interaction.user.id)
         options = self.table.game.playable_cards(seat)
         if not options:
             return await deny(interaction, "You have no playable card. Press Pass.")
         await interaction.response.send_message(
-            content=hand_text(self.table.game, seat), view=HandView(self.table, seat, self.move_no, options),
-            ephemeral=True)
+            embed=discord.Embed(description=hand_text(self.table.game, seat), color=discord.Color.dark_green()),
+            view=HandView(self.table, seat, self.move_no, options), ephemeral=True)
 
     @discord.ui.button(label="Pass", style=discord.ButtonStyle.secondary)
     async def pass_turn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.table.seat_of(interaction.user.id) is None:
-            return await deny(interaction, "You're not playing at this table.")
-        seat = self._my_turn(interaction.user.id)
-        if seat is None:
-            return await deny(interaction, "It's not your turn.")
+        seat = self.table.seat_of(interaction.user.id)
         if self.table.game.playable_cards(seat):
             return await deny(interaction, "You have a playable card, so you must play one.")
         await interaction.response.defer()
@@ -253,8 +251,6 @@ class SevensTable:
         self.finished.set()
         if self.view is not None:
             self.view.stop()
-        for m in self.players:
-            untrack(self.g, m.id, self)
         table_text = "\n".join(f"{symbol}  {row}" for symbol, row in g.table_rows())
         e = discord.Embed(title=f"🏆 {g.names[g.winner]} wins!", color=discord.Color.gold())
         e.add_field(name="Table", value=f"```\n{table_text}\n```", inline=False)
@@ -264,11 +260,24 @@ class SevensTable:
         e.add_field(name="Recent moves", value="\n".join(self.log[-4:]) or "—", inline=False)
         await self._edit(embed=e, view=None)
 
-    async def _edit(self, **kwargs):
+    async def _edit(self, embed: discord.Embed, view: discord.ui.View | None):
+        """Show the table. If it was deleted, post it again. If Discord refuses it, end the game and say so, rather than
+        leaving a game nobody can see that also blocks the channel."""
         try:
-            await self.message.edit(**kwargs)
+            try:
+                await self.message.edit(embed=embed, view=view)
+            except discord.NotFound:
+                extra = {"view": view} if view is not None else {}
+                self.message = await self.message.channel.send(embed=embed, **extra)
         except discord.HTTPException:
-            logging.exception("Sevens: could not update the table message")
+            logging.exception("Sevens: could not show the table, ending the game")
+            self.finished.set()
+            if self.view is not None:
+                self.view.stop()
+            try:
+                await self.message.channel.send(embed=plain_embed("❌ The Sevens table couldn't be shown, so the game ended."))
+            except discord.HTTPException:
+                pass
 
 
 class Sevens(commands.Cog):
@@ -298,8 +307,8 @@ class Sevens(commands.Cog):
         finally:
             for m in lobby.players:
                 untrack(ctx.guild.id, m.id, lobby)
-        await message.edit(view=None)
-        table = SevensTable(ctx.guild.id, list(lobby.players), message)
+        # A slash command's own message can only be edited for 15 minutes, so edit it as a normal channel message
+        table = SevensTable(ctx.guild.id, list(lobby.players), ctx.channel.get_partial_message(message.id))
         await table.start()
         await table.finished.wait()
 
