@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    183: [
+        "Added: `sevens` starts a game of Sevens in the channel. Up to 4 people join from the lobby, empty seats are filled with bots, and each turn you play from your private hand. Turns time out after 60 seconds.",
+    ],
     182: [
         "Changed: a solo casino game that times out (you stop moving for too long) refunds your bet. Quitting still loses it.",
     ],
