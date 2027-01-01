@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    193: [
+        "Changed: if a BAN match team loses its leader but has players left, it votes for a new leader with `protoporpos vote @player`. Someone stands in until the vote ends.",
+        "Added: a BAN match team whose leader is eliminated loses 20% of its money.",
+    ],
     192: [
         "Changed: only people who sign up play in a BAN match. `banmatch start` posts a sign-up button, and `banmatch teams` closes sign-ups and starts the team picking.",
         "Changed: the Outlaws can't win a BAN match any more. Only Team Tipa or Team Azura can.",

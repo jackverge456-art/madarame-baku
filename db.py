@@ -1778,15 +1778,34 @@ class Database:
                                 (amount, guild_id, user_id))
         activity.record(guild_id, user_id, amount, "cash")
 
-    async def ban_move_all(self, guild_id: int, sender: int, receiver: int) -> int:
-        """Pass on everything an eliminated player still has."""
+    async def ban_move_all(self, guild_id: int, sender: int, receiver: int, limit: int | None = None) -> int:
+        """Pass on everything a player still has, or at most limit."""
         async def work():
             amount = await self._ban_total_locked(guild_id, sender)
+            amount = amount if limit is None else min(amount, limit)
             if amount > 0:
                 await self._ban_take_locked(guild_id, sender, amount)
                 await self._ban_pay_locked(guild_id, receiver, amount)
             return amount
         return await self._ban_commit(work)
+
+    async def ban_fine(self, guild_id: int, user_ids: list[int], percent: int) -> dict[int, int]:
+        """Take this share of everything each of these players has. Returns what each one lost."""
+        async def work():
+            lost = {}
+            for uid in user_ids:
+                amount = await self._ban_total_locked(guild_id, uid) * percent // 100
+                if amount > 0:
+                    await self._ban_take_locked(guild_id, uid, amount)
+                    lost[uid] = amount
+            return lost
+        return await self._ban_commit(work)
+
+    async def ban_refund(self, guild_id: int, amounts: dict[int, int]):
+        async def work():
+            for uid, amount in amounts.items():
+                await self._ban_pay_locked(guild_id, uid, amount)
+        await self._ban_commit(work)
 
     async def ban_game_open(self, guild_id: int, kind: str, stakes: dict[int, int], life: bool) -> int | None:
         """Take every stake and record the game in one step. None (and nobody is charged) if someone is short."""

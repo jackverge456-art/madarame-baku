@@ -45,7 +45,8 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• Admins choose the leaders of the two teams.\n"
             f"• The Outlaws vote for a leader and co-leader on day 2 with `{p}protoporpos vote @player`. Most votes leads, second "
             "place is co-leader.\n"
-            "• If a team's leader is eliminated, the co-leader takes over, or else the richest player left.")),
+            f"• If a team's leader is out and others are left, the team stays in and votes for a new leader with "
+            f"`{p}protoporpos vote @player`. Until the vote ends, the co-leader leads, or else the richest player left.")),
         "money": ("Money", "Starting money, earning and sending", (
             "• Your own money is **put aside** when the match starts and comes back when it ends. Match money is separate.\n"
             f"• Each team starts with **{fund}**, split equally between its players. The Outlaws start with nothing.\n"
@@ -71,7 +72,8 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• Before a game starts, any player at the table can press **Stake lives**.\n"
             "• It only counts if **everyone** presses Ready after that. Nobody's life is staked without their agreement.\n"
             "• Whoever loses is eliminated as well as losing their stake. Money they still have goes to their side's leader.\n"
-            "• In Russian roulette, everyone who is hit is eliminated.")),
+            "• In Russian roulette, everyone who is hit is eliminated.\n"
+            f"• If **{A}** or **{B}** loses its leader this way, every player left on the team loses **{BM.LEADER_FINE}%** of their money.")),
         "robbing": ("Robbing", "Who can rob, and when", (
             f"• Only robbers picked by their side's leader can rob. A leader picks up to {BM.MAX_ROBBERS}: `{p}protoporpos robber @player`.\n"
             "• You can't rob your own side or people outside the match.\n"
@@ -557,7 +559,8 @@ class BanMatch(commands.Cog):
         e.add_field(name="At a game table", inline=False, value=(
             "**Ready**: agree to the stakes shown\n**Stake lives**: the loser is also eliminated, if everyone agrees\n"
             "A referee starts every game."))
-        e.add_field(name="Outlaws", inline=False, value=f"`{p}protoporpos vote @player`: vote for your leaders on day 2")
+        e.add_field(name="Voting", inline=False, value=(
+            f"`{p}protoporpos vote @player`: vote for a leader. Outlaws vote on day 2, and a team votes when its leader is out"))
         e.add_field(name="Picked robbers", inline=False, value=f"`{p}rob @player`: rob someone on another side")
         e.add_field(name="Leaders", inline=False, value=(
             f"`{p}protoporpos robber @player`: pick or remove a robber (up to {BM.MAX_ROBBERS})\n"
@@ -576,7 +579,7 @@ class BanMatch(commands.Cog):
         g, db = ctx.guild.id, self.bot.db
         await ctx.send(embed=guide_embed(db.prefix(g), await db.ban_get(g) or {}, g), view=GuideView(self.bot))
 
-    @protoporpos.command(name="vote", description="Outlaws: vote for your leaders on day 2", hidden=True)
+    @protoporpos.command(name="vote", description="Vote for your side's leader", hidden=True)
     @commands.guild_only()
     async def player_vote(self, ctx: commands.Context, member: discord.Member):
         await self.say(ctx, await BM.vote(self.bot.db, ctx.guild, ctx.author.id, member.id))

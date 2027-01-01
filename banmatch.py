@@ -22,6 +22,8 @@ REFEREE, DISQUALIFIED = "R", "X"            # not teams: referees supervise, dis
 SIDES = (*TEAMS, OUTLAWS)
 NAMES = {"A": "Team Tipa", "B": "Team Azura", "O": "The Outlaws", "R": "Referees", "X": "Disqualified"}
 PICK_SECONDS = 5 * 60       # how long each of the richest players has to choose a team
+VOTE_SECONDS = 12 * 3600    # how long a team has to vote for a new leader when theirs is out
+LEADER_FINE = 20            # percent of its money a team loses when its leader is eliminated
 ROB_SAFE_SECONDS = 10 * 60  # no robbing someone this long after one of their games is paid out
 SETTLE_SECONDS = 4 * 60     # after the last pick, games have to be finished for this long before money is put aside
 SETTLE_LIMIT = 15 * 60      # but one game that never ends can't hold the match up longer than this
@@ -484,6 +486,8 @@ async def set_leader(bot, guild: discord.Guild, user_id: int, role: str) -> str:
             if other["team"] == m["team"] and other["role"] == role and uid != user_id:
                 await db.ban_member_set(g, uid, role="")
         await db.ban_member_set(g, user_id, role=role)
+        if role == "leader" and st.get("elections", {}).pop(m["team"], None):      # an admin decided it
+            await db.ban_set(g, elections=st["elections"])
         if m["team"] == OUTLAWS and role == "leader":
             await db.ban_set(g, elected=True)
     return f"{who(guild, user_id)} is now the {'co-leader' if role == 'coleader' else 'leader'} of {NAMES[m['team']]}."
@@ -534,7 +538,10 @@ async def settle(bot, guild, game_id: int, winners: list[int], payouts: dict[int
         await db.ban_game_died(game_id, died)
         lines = []
         for uid in died:
+            m = (await db.ban_members(g))[uid]
             lines += await _eliminate(bot, guild, uid)
+            if m["role"] == "leader" and m["team"] in TEAMS:
+                lines += await _fine_team(db, g, m["team"], game_id)
     return "\n".join(lines)
 
 
@@ -546,6 +553,22 @@ async def _eliminate(bot, guild, user_id: int) -> list[str]:
     team = members[user_id]["team"]
     lines = [f"💀 **{who(guild, user_id)}** ({NAMES[team]}) is eliminated."]
     return lines + await _succession(bot, guild, members, user_id, team, pass_money=True)
+
+
+async def _fine_team(db, g: int, team: str, game_id: int) -> list[str]:
+    """Losing the leader costs every player left on the team a share of their money. Saved, so undoing the game returns it."""
+    lost = await db.ban_fine(g, alive(await db.ban_members(g), team), LEADER_FINE)
+    if not lost:
+        return []
+    st = await db.ban_get(g)
+    fines, elections = st.get("fines", {}), st.get("elections", {})
+    saved = fines.setdefault(str(game_id), {})
+    for uid, amount in lost.items():
+        saved[str(uid)] = saved.get(str(uid), 0) + amount
+    if team in elections:
+        elections[team]["held"] = elections[team]["held"] * (100 - LEADER_FINE) // 100
+    await db.ban_set(g, fines=fines, elections=elections)
+    return [f"💸 {NAMES[team]} lost its leader, so it loses {LEADER_FINE}% of its money: {fmt(sum(lost.values()), g)}."]
 
 
 async def _succession(bot, guild, members: dict, user_id: int, team: str, pass_money: bool) -> list[str]:
@@ -563,15 +586,67 @@ async def _succession(bot, guild, members: dict, user_id: int, team: str, pass_m
             owners = (await db.ban_get(g)).get("owners", [])
             heir = max(ids, key=lambda uid: (uid not in owners, money[uid])) if ids else None
         if heir is not None:
+            was = members[heir]["role"]
             await db.ban_member_set(g, heir, role="leader")
             members[heir]["role"] = "leader"
-            lines.append(f"👑 **{who(guild, heir)}** now leads {NAMES[team]}.")
+            elections = (await db.ban_get(g)).get("elections", {})
+            if len(alive(members, team)) > 1:
+                until = time.time() + VOTE_SECONDS
+                elections[team] = {"until": until, "votes": {}, "standin": heir, "was": was, "held": 0}
+                lines.append(f"👑 **{who(guild, heir)}** leads {NAMES[team]} for now. {NAMES[team]}, vote for your new leader with "
+                             f"`{db.prefix(g)}protoporpos vote @player`. The vote ends <t:{int(until)}:R>, or when everyone has voted.")
+            else:
+                elections.pop(team, None)
+                lines.append(f"👑 **{who(guild, heir)}** now leads {NAMES[team]}.")
+            await db.ban_set(g, elections=elections)
     heir = acting_leader(members, team)
     if pass_money and heir is not None:
         moved = await db.ban_move_all(g, user_id, heir)
         if moved:
             lines.append(f"Their remaining {fmt(moved, g)} goes to **{who(guild, heir)}**.")
+            elections = (await db.ban_get(g)).get("elections", {})
+            if elections.get(team, {}).get("standin") == heir:      # whoever wins the vote gets it from them
+                elections[team]["held"] += moved
+                await db.ban_set(g, elections=elections)
     return lines
+
+
+async def _count_votes(db, guild, team: str, members: dict) -> str:
+    """End a team's vote. The most votes leads. A tie, or no votes at all, keeps whoever stood in, then the richer player."""
+    g = guild.id
+    st = await db.ban_get(g)
+    vote_ = st["elections"].pop(team)
+    await db.ban_set(g, elections=st["elections"])
+    living, standin = alive(members, team), vote_["standin"]
+    votes = [c for v, c in vote_["votes"].items() if int(v) in living]
+    money = {uid: sum(await db.accounts(g, uid)) for uid in living}
+    chosen = max(living, key=lambda uid: (votes.count(uid), uid == standin, money[uid]))
+    if chosen == standin:
+        return f"👑 **{who(guild, chosen)}** stays the leader of {NAMES[team]}."
+    await db.ban_member_set(g, standin, role=vote_["was"] if members[chosen]["role"] != vote_["was"] else "")
+    await db.ban_member_set(g, chosen, role="leader")
+    moved = await db.ban_move_all(g, standin, chosen, limit=vote_["held"])
+    return (f"👑 {NAMES[team]} voted: **{who(guild, chosen)}** is the new leader."
+            + (f" The old leader's {fmt(moved, g)} goes to them." if moved else ""))
+
+
+async def _team_vote(db, guild, st: dict, members: dict, voter: int, choice: int) -> str:
+    """A living player of Tipa or Azura votes for a new leader. The lock must be held."""
+    g, team = guild.id, members[voter]["team"]
+    elections = st.get("elections", {})
+    if team not in elections:
+        return f"{NAMES[team]} isn't voting. A vote starts when your leader is out of the match."
+    living = alive(members, team)
+    if choice not in living:
+        return "Pick a living player on your own team."
+    if choice in st.get("owners", []):
+        return "They already had the item that wins the match, so they can't win it as leader. Pick someone else."
+    elections[team]["votes"][str(voter)] = choice
+    await db.ban_set(g, elections=elections)
+    text = f"You voted for **{who(guild, choice)}**."
+    if all(str(uid) in elections[team]["votes"] for uid in living):
+        return text + "\n" + await _count_votes(db, guild, team, members)
+    return text + f" {len([u for u in living if str(u) in elections[team]['votes']])} of {len(living)} have voted. You can change your vote."
 
 
 async def void_game(bot, guild, game_id: int) -> bool:
@@ -594,15 +669,25 @@ async def nullify(bot, guild, game_id: int) -> str:
         for uid in game["died"]:
             if uid in members and members[uid]["team"] in SIDES:
                 await db.ban_member_set(g, uid, dead=0)
+                elections = (await db.ban_get(g)).get("elections", {})
+                if members[uid]["role"] == "leader" and elections.pop(members[uid]["team"], None):
+                    await db.ban_set(g, elections=elections)        # their leader is back, so there's nothing to vote on
                 for other, m in members.items():        # a revived leader leads again, so whoever took over steps down
                     if other != uid and members[uid]["role"] and (m["team"], m["role"]) == (members[uid]["team"], members[uid]["role"]):
                         await db.ban_member_set(g, other, role="")
         if not outlaws_defeated(await db.ban_get(g), await db.ban_members(g)):
             await db.ban_set(g, outlaws_out=False)
+        fines = (await db.ban_get(g)).get("fines", {})
+        fine = {int(uid): n for uid, n in fines.pop(str(game_id), {}).items() if members.get(int(uid), {}).get("team") in SIDES}
+        if fine:
+            await db.ban_refund(g, fine)
+            await db.ban_set(g, fines=fines)
     back, owed = result
     text = f"Game #{game_id} is nullified. {fmt(back, g)} went back to the players who lost it."
     if back < owed:
         text += f" The winners had already spent the other {fmt(owed - back, g)}."
+    if fine:
+        text += f" The {fmt(sum(fine.values()), g)} a team lost with its leader is returned."
     if game["died"]:
         text += (" Players it eliminated are back in the match. Other money that went to their leader when they were eliminated "
                  "stays there, so an admin has to move it back.")
@@ -680,9 +765,11 @@ async def vote(db, guild, voter: int, choice: int) -> str:
     async with LOCKS[g]:
         st = await running(db, g)
         members = await db.ban_members(g)
+        if st is None or voter not in members or members[voter]["dead"] or members[voter]["team"] not in SIDES:
+            return "Only living players in the match can vote."
+        if members[voter]["team"] in TEAMS:
+            return await _team_vote(db, guild, st, members, voter, choice)
         living = alive(members, OUTLAWS)
-        if st is None or voter not in living:
-            return "Only living Outlaws can vote."
         if st.get("elected"):
             return "The Outlaws already have their leaders."
         if day_no(st) < 2:
@@ -824,6 +911,11 @@ async def check_guild(bot, guild: discord.Guild):
             return
         members = await db.ban_members(g)
         await _daily(bot, guild, st, members)
+        for team, election in list(st.get("elections", {}).items()):
+            voters = [str(uid) for uid in alive(members, team)]
+            if voters and (time.time() >= election["until"] or all(v in election["votes"] for v in voters)):
+                await announce(bot, guild, st, await _count_votes(db, guild, team, members))
+                members = await db.ban_members(g)
         if in_game(g, members):
             return          # a stake is still out: ending now would pay match money into someone's own. Checked again in a minute
         for team, other in (TEAMS, TEAMS[::-1]):

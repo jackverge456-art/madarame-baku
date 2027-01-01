@@ -463,7 +463,71 @@ class GameTests(Base):
         self.assertTrue(members[1]["dead"])
         self.assertEqual(BM.acting_leader(members, "A"), 3)
         self.assertIn("now leads", text)
-        self.assertEqual((await self.money(1), await self.money(3)), (0, 9_000))    # the other 4,000 goes to the new leader
+        self.assertEqual((await self.money(1), await self.money(3)), (0, 7_200))    # the other 4,000 goes to the new leader, then 20% is lost
+        self.assertIn("loses 20%", text)
+
+    async def lose_the_leader(self):
+        """Tipa has 1, 3, 8 and 9. Its leader, 1, is eliminated with 4,000 left, and 3 stands in."""
+        await self.begin()
+        for uid in (8, 9):
+            self.people[uid] = person(uid)
+            await self.db.ban_join(G, uid, "A")
+        table = await self.table([1, 2], life=True)
+        text = await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2)
+        self.assertIn("vote for your new leader", text)
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 3)
+        await BM.check_guild(self.bot, self.guild)
+        self.assertIsNotNone(await BM.running(self.db, G))          # the team isn't eliminated
+        return table
+
+    async def test_only_a_leader_costs_the_team_money(self):
+        await self.begin()
+        table = await self.table([3, 2], life=True)
+        self.assertNotIn("20%", await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2))
+        self.assertEqual(await self.money(1), 9_000)            # 3's leftover 4,000, and no fine
+
+    async def test_a_team_votes_for_its_new_leader(self):
+        await self.lose_the_leader()
+        self.assertIn("living players", await BM.vote(self.db, self.guild, 1, 3))
+        self.assertIn("isn't voting", await BM.vote(self.db, self.guild, 2, 4))
+        for choice in (1, 2):
+            self.assertIn("own team", await BM.vote(self.db, self.guild, 3, choice))
+        self.assertIn("1 of 3", await BM.vote(self.db, self.guild, 3, 3))
+        await BM.vote(self.db, self.guild, 8, 8)
+        self.assertIn("**P8** is the new leader", await BM.vote(self.db, self.guild, 9, 8))
+        members = await self.members()
+        self.assertEqual(BM.acting_leader(members, "A"), 8)
+        self.assertEqual(members[3]["role"], "")
+        self.assertEqual((await self.money(3), await self.money(8)), (4_000, 3_200))    # the old leader's money moves on, 20% less
+        self.assertIn("isn't voting", await BM.vote(self.db, self.guild, 9, 3))
+
+    async def test_the_vote_ends_by_itself(self):
+        await self.lose_the_leader()
+        await BM.vote(self.db, self.guild, 9, 9)
+        with mock.patch("time.time", return_value=time.time() + BM.VOTE_SECONDS + 1):
+            await BM.check_guild(self.bot, self.guild)
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 9)
+
+    async def test_without_votes_the_stand_in_stays(self):
+        await self.lose_the_leader()
+        with mock.patch("time.time", return_value=time.time() + BM.VOTE_SECONDS + 1):
+            await BM.check_guild(self.bot, self.guild)
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 3)
+        self.assertEqual((await self.db.ban_get(G))["elections"], {})
+
+    async def test_the_vote_stops_if_the_leader_comes_back_or_an_admin_decides(self):
+        table = await self.lose_the_leader()
+        self.assertEqual(await self.money(3), 7_200)
+        self.assertIn("is returned", await banviews.call_off(self.bot, self.guild, table.game_id))
+        self.assertEqual(await self.money(3), 9_000)            # the fine is undone too
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 1)
+        self.assertEqual((await self.db.ban_get(G))["elections"], {})
+        await BM.disqualify(self.bot, self.guild, 1)
+        self.assertIn("A", (await self.db.ban_get(G))["elections"])
+        await BM.set_leader(self.bot, self.guild, 9, "leader")
+        self.assertEqual((await self.db.ban_get(G))["elections"], {})
+        leaders = [uid for uid, m in (await self.members()).items() if m["team"] == "A" and m["role"] == "leader"]
+        self.assertEqual(leaders, [9])
 
     async def test_losing_without_staking_a_life_eliminates_nobody(self):
         await self.begin()
@@ -668,7 +732,7 @@ class EndingTests(Base):
         await BM.check_guild(self.bot, self.guild)
         self.assertTrue(any("choose your leaders" in (x or "") for x in self.posts))
         self.assertTrue(any("Team Tipa played 0 of 1" in (x or "") for x in self.posts))
-        self.assertIn("Only living Outlaws", await BM.vote(self.db, self.guild, 1, 6))
+        self.assertIn("isn't voting", await BM.vote(self.db, self.guild, 1, 6))
         for voter, choice in ((5, 6), (6, 6), (7, 5)):
             self.assertIn("You voted", await BM.vote(self.db, self.guild, voter, choice))
         await self.go_to_day(3)
