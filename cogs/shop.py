@@ -14,6 +14,8 @@ NO_MENTIONS = discord.AllowedMentions.none()
 SHOP_CATEGORY = {"weapon": "weapons", "armour": "armour", "pet_weapon": "pet", "pet_armour": "pet",
                  "pet_slot": "other", "tool": "other"}   # Anvil and Pet Pouch sit under "Roles & more"
 
+MATCH_ROLE = "kaiser"       # the shop role that wins the BAN match has a shop page of its own
+
 
 def find_role(guild: discord.Guild, items: dict[int, int], text: str) -> discord.Role | None:
     """Find a shop role from an id, a @mention or a (partial) name."""
@@ -61,7 +63,8 @@ class StoreView(discord.ui.LayoutView):
     """The shop: one row per item with a green buy button showing the price, cheapest first.
     One page per category: weapons, armour, pet gear, and roles and other items."""
 
-    TABS = {"weapons": "Weapons", "armour": "Armour", "pet": "Pet gear", "other": "Roles & more"}
+    TABS = {"weapons": "Weapons", "armour": "Armour", "pet": "Pet gear", "other": "Roles & more",
+            "protoporpos": "Protoporpos"}
 
     def __init__(self, cog, guild: discord.Guild, entries: list[dict], balance: int | None = None):
         super().__init__(timeout=None)
@@ -88,6 +91,8 @@ class StoreView(discord.ui.LayoutView):
             parts.append(discord.ui.TextDisplay("Nothing is for sale here yet."))
         controls, paging = [], []
         for key, label in self.TABS.items():
+            if key == "protoporpos" and not any(e["cat"] == key for e in self.entries):
+                continue            # this server doesn't sell the role
             tab = discord.ui.Button(label=label, style=discord.ButtonStyle.primary if key == self.tab
                                     else discord.ButtonStyle.secondary, disabled=key == self.tab)
             tab.callback = self.tab_callback(key)
@@ -164,8 +169,10 @@ class Shop(commands.Cog):
         for role_id, price in await self.bot.db.shop_items(guild.id):
             role = guild.get_role(role_id)
             if role:
-                out.append({"key": f"role:{role.id}", "emoji": "🏷️", "name": role.name,
-                            "desc": f"Grants the {role.name} role", "price": price, "cat": "other"})
+                match = role.name.strip().casefold() == MATCH_ROLE
+                out.append({"key": f"role:{role.id}", "emoji": "👑" if match else "🏷️", "name": role.name,
+                            "desc": "Win Protoporpos" if match else f"Grants the {role.name} role", "price": price,
+                            "cat": "protoporpos" if match else "other"})
         return out
 
     async def resolve(self, guild: discord.Guild, text: str) -> str | None:

@@ -9,8 +9,8 @@ from discord.ext import commands
 import activegames
 import banmatch as BM
 import banviews
-from cogs.shop import find_item
-from config import SHOP_ITEMS, fmt
+from cogs.shop import find_item, find_role
+from config import fmt
 from utils import resolve_amount
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -23,7 +23,7 @@ DEFAULT_TEAM_START = 10_000_000
 def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
     """key -> (label, short description, text). The numbers come from the match that is running (or the last one)."""
     A, B, O = (BM.NAMES[t] for t in BM.SIDES)
-    item = SHOP_ITEMS[st["item"]][0] if st.get("item") in SHOP_ITEMS else "the target item"
+    item = BM.item_name(st)
     channel = f"<#{st['channel_id']}>" if st.get("channel_id") else "the match channel"
     low = fmt(st["min_bet"], g) if st.get("min_bet") else "a minimum set by the admins"
     games = st.get("daily_matches", 1)
@@ -90,8 +90,8 @@ def guide_embed(p: str, st: dict, g: int) -> discord.Embed:
         f"The whole server splits into **{BM.NAMES['A']}**, **{BM.NAMES['B']}** and **{BM.NAMES['O']}**. Play the other sides, "
         "build up your leader's money, and be the first to get the item.\n\nPick a topic below to read the rules. Only you can "
         "see your answer."))
-    if st.get("item") in SHOP_ITEMS:
-        e.add_field(name="Item to get", value=f"{SHOP_ITEMS[st['item']][1]} {SHOP_ITEMS[st['item']][0]}")
+    if st.get("item"):
+        e.add_field(name="Item to get", value=BM.item_name(st))
         e.add_field(name="Prize", value=fmt(st["prize"], g) if st["prize"] else "None")
         e.add_field(name="Smallest stake", value=fmt(st.get("min_bet", 0), g))
     if running and st.get("end"):
@@ -186,8 +186,15 @@ class BanMatch(commands.Cog):
         if (await db.ban_get(g) or {}).get("active"):
             return await self.say(ctx, "A BAN match is already running. `banmatch stop` ends it.")
         item_id = find_item(item)
-        if item_id is None:
-            return await self.say(ctx, f"I don't know an item called `{item}`. Put names with spaces in quotes.")
+        label = BM.item_name({"item": item_id})
+        if item_id is None:         # not an item, so maybe a role the shop sells, like Kaiser
+            role = find_role(ctx.guild, dict(await db.shop_items(g)), item)
+            if role is None:
+                return await self.say(ctx, f"The shop doesn't sell `{item}`. Put names with spaces in quotes.")
+            if not ctx.guild.me.guild_permissions.manage_roles or role >= ctx.guild.me.top_role:
+                return await self.say(ctx, f"I can't give out {role.mention}, so nobody could buy it. I need Manage Roles, and my "
+                                           "role has to be above it.")
+            item_id, label = f"role:{role.id}", f"👑 {role.name}"
         channel = channel or ctx.channel
         share = team_start // BM.TEAM_SIZE
         min_bet = min_bet or max(1, min(db.settings(g)["base_rate"] * 5, share or 10**12))
@@ -196,7 +203,7 @@ class BanMatch(commands.Cog):
                                        "has to be lower than that.")
         view = ConfirmStart(ctx.author.id)
         prompt = await ctx.send(embed=discord.Embed(title="⚔️ Start the BAN match?", color=discord.Color.orange(), description=(
-            f"**{days} days** in {channel.mention}. Win item: **{SHOP_ITEMS[item_id][0]}**. Prize: {fmt(prize, g)}.\n"
+            f"**{days} days** in {channel.mention}. Win item: **{label}**. Prize: {fmt(prize, g)}.\n"
             f"Each team starts with {fmt(team_start, g)}. Smallest stake: {fmt(min_bet, g)}. Games per team per day: {daily_matches}.\n\n"
             "• The 14 richest players pick a team first. The match starts a few minutes after the last pick, "
             "once everyone's open games are finished.\n"
@@ -211,7 +218,7 @@ class BanMatch(commands.Cog):
         if not view.ok:
             return await self.say(ctx, "The BAN match wasn't started.")
         problem = await BM.start(self.bot, ctx.guild, ctx.author.id, days, item_id, channel.id, prize, team_start, min_bet,
-                                 daily_matches)
+                                 daily_matches, label)
         if problem:
             return await self.say(ctx, problem)
         await banviews.post_draft(self.bot, ctx.guild, channel)
@@ -275,7 +282,7 @@ class BanMatch(commands.Cog):
             if activegames.ACTIVE.get((g, member.id)):
                 return await self.say(ctx, f"{member.display_name} is in a game. Add them when it's finished.")
             await db.ban_join(g, member.id, side)
-            if st["item"] in await db.items_owned(g, member.id):
+            if await BM.owns(db, ctx.guild, member.id, st["item"]):
                 await db.ban_set(g, owners=[*st.get("owners", []), member.id])
         if side in BM.TEAMS:
             await BM.give_role(ctx.guild, st, member.id, True)
@@ -392,7 +399,7 @@ class BanMatch(commands.Cog):
             return await ctx.send(embed=discord.Embed(title="⚔️ BAN match: picking teams", color=discord.Color.orange(),
                                                       description=BM.draft_text(ctx.guild, st, members)), allowed_mentions=NO_MENTIONS)
         e = discord.Embed(title=f"⚔️ BAN match: day {BM.day_no(st)}", color=discord.Color.orange())
-        e.description = (f"Ends <t:{int(st['end'])}:R> • Win item: {SHOP_ITEMS[st['item']][1]} **{SHOP_ITEMS[st['item']][0]}** • "
+        e.description = (f"Ends <t:{int(st['end'])}:R> • Win item: **{BM.item_name(st)}** • "
                          f"Prize: {fmt(st['prize'], g)}")
         if st.get("proto"):
             e.description += "\n\n**🌑 The Protoporos nightmare**" + BM.lineup_text(ctx.guild, st["proto"])

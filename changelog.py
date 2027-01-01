@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    188: [
+        "Added: the shop has a **Protoporpos** page for Kaiser, which wins the match.",
+        "Changed: a role from the shop can be the item that wins the BAN match, e.g. `banmatch start 7 Kaiser`.",
+    ],
     187: [
         "Changed: the BAN match is rebuilt. The teams are now **Tipa** and **Azura**, and the 14 richest players pick their team in order, richest first. Everyone else is an Outlaw.",
         "Changed: in a BAN match, everyone's own money is put aside and comes back when it ends. Teams split their starting money, and the Outlaws start with nothing.",

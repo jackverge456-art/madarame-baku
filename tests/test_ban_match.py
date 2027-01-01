@@ -465,6 +465,39 @@ class EndingTests(Base):
             self.assertEqual(await self.money(uid), sum(self.own[uid]) + 2_000)
         self.assertEqual(await self.money(1), sum(self.own[1]))
 
+    async def test_a_leader_who_buys_the_kaiser_role_wins(self):
+        kaiser = SimpleNamespace(id=555, name="Kaiser")
+        self.people[1].roles.append(kaiser)                 # had it before the match, so it doesn't count
+        await self.begin(item="role:555", item_label="👑 Kaiser")
+        await BM.set_leader(self.bot, self.guild, 1, "leader")
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 3)
+        self.assertIsNone(await self.winner())
+        self.people[4].roles.append(kaiser)                 # not the leader
+        self.assertIsNone(await self.winner())
+        self.people[2].roles.append(kaiser)
+        self.assertEqual(await self.winner(), "B")
+        self.assertIn("got 👑 Kaiser", self.posts[-1])
+
+    async def test_kaiser_has_a_shop_page_of_its_own(self):
+        from cogs.shop import Shop, StoreView
+        roles = {1: SimpleNamespace(id=1, name="rob immunity"), 2: SimpleNamespace(id=2, name="Kaiser")}
+        self.guild.get_role.side_effect = roles.get
+        shop = Shop(self.bot)
+
+        async def page(tab, **prices):
+            with mock.patch.object(self.db, "shop_items", mock.AsyncMock(return_value=list(prices.items()) and
+                                                                         [(int(k[1:]), v) for k, v in prices.items()])):
+                view = StoreView(shop, self.guild, await shop.entries(self.guild), balance=5)
+            view.tab = tab
+            view.build()
+            return str(view.to_components())
+
+        own = await page("protoporpos", r1=50, r2=70)
+        self.assertIn("👑 **Kaiser**\\n-# Win Protoporpos", own)
+        self.assertNotIn("rob immunity", own)
+        self.assertNotIn("Kaiser", await page("other", r1=50, r2=70))
+        self.assertNotIn("Protoporpos", await page("other", r1=50))
+
     async def test_the_most_leader_money_wins_at_the_deadline(self):
         await self.begin()
         await self.set_money(u1=1_000, u3=99_000, u2=2_000)

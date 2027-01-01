@@ -89,6 +89,21 @@ def side_name(members: dict, user_id: int) -> str:
     return NAMES[members[user_id]["team"]] if user_id in members else "not playing"
 
 
+def item_name(st: dict) -> str:
+    """The win item with its emoji. For a shop role the name was saved when the match started."""
+    if st.get("item") in SHOP_ITEMS:
+        return f"{SHOP_ITEMS[st['item']][1]} {SHOP_ITEMS[st['item']][0]}"
+    return st.get("item_name") or "the target item"
+
+
+async def owns(db, guild, user_id: int, item: str) -> bool:
+    """item is a shop item's id, or 'role:<id>' for a role the shop sells."""
+    if not item.startswith("role:"):
+        return item in await db.items_owned(guild.id, user_id)
+    member = guild.get_member(user_id)
+    return member is not None and any(role.id == int(item[5:]) for role in member.roles)
+
+
 def who(guild, user_id: int | None) -> str:
     if user_id is None:
         return "nobody"
@@ -248,7 +263,7 @@ async def rob_reason(db, guild_id: int, robber: int, target: int) -> str | None:
 # ---------------------------------------------------------------- start: teams are picked, richest first
 
 async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, channel_id: int, prize: int,
-                team_start: int, min_bet: int, daily_matches: int) -> str | None:
+                team_start: int, min_bet: int, daily_matches: int, item_label: str | None = None) -> str | None:
     """Open team picking. The richest 14 (by bank) choose a team in order. Returns a problem, or None."""
     db, g = bot.db, guild.id
     async with LOCKS[g]:
@@ -262,7 +277,7 @@ async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, c
         old = await db.ban_get(g) or {}
         await db.ban_reset(g)
         await db.ban_set(g, active=1, phase="draft", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
-                         team_start=team_start, winner=None, days=days, min_bet=min_bet, daily_matches=daily_matches,
+                         team_start=team_start, winner=None, item_name=item_label, days=days, min_bet=min_bet, daily_matches=daily_matches,
                          pvp=False, host=host_id, role_id=old.get("role_id"), order=ranked[:TEAM_SIZE * 2],
                          rest=ranked[TEAM_SIZE * 2:], deadline=time.time() + PICK_SECONDS)
     return None
@@ -333,7 +348,7 @@ async def _begin(bot, guild):
         await db.ban_member_set(g, uid, team=OUTLAWS)
     members = await db.ban_members(g)
     funds = {uid: 0 for uid, m in members.items() if m["team"] in SIDES}
-    owners = [uid for uid in funds if st["item"] in await db.items_owned(g, uid)]   # it has to be won during the match
+    owners = [uid for uid in funds if await owns(db, guild, uid, st["item"])]   # it has to be won during the match
     for team in TEAMS:
         ids = alive(members, team)
         for uid in ids:
@@ -351,7 +366,7 @@ async def _begin(bot, guild):
     lines.append(f"**{NAMES[OUTLAWS]}**: {len(alive(members, OUTLAWS))} players")
     share = {t: st["team_start"] // max(1, len(alive(members, t))) for t in TEAMS}
     await announce(bot, guild, st, "The match has begun!\n\n" + "\n".join(lines) + "\n\n"
-                   f"Get **{SHOP_ITEMS[st['item']][0]}** to win. Ends <t:{int(st['end'])}:R>.\n"
+                   f"Get **{item_name(st)}** to win. Ends <t:{int(st['end'])}:R>.\n"
                    f"{NAMES['A']} players start with {fmt(share['A'], g)} each, {NAMES['B']} with {fmt(share['B'], g)}, and the "
                    "Outlaws with nothing. Your own money is put aside and comes back when the match ends.\n"
                    f"Type `{db.prefix(g)}protoporpos` for the commands you can use.")
@@ -379,7 +394,7 @@ async def set_leader(bot, guild: discord.Guild, user_id: int, role: str) -> str:
             return "That member isn't on a team in the BAN match."
         if m["dead"]:
             return "That player is out of the match."
-        if st["item"] in await db.items_owned(g, user_id):
+        if await owns(db, guild, user_id, st["item"]):
             return (f"{who(guild, user_id)} already owns the item that wins the match, so they can't lead. "
                     "Pick someone else.")
         for uid, other in members.items():
@@ -687,8 +702,8 @@ async def check_guild(bot, guild: discord.Guild):
         defeated = outlaws_defeated(st, members)
         for side in SIDES:
             uid = acting_leader(members, side)
-            if uid and uid not in st.get("owners", []) and not (side == OUTLAWS and defeated) and st["item"] in await db.items_owned(g, uid):
-                return await _finish(bot, guild, st, side, f"{who(guild, uid)} got the {SHOP_ITEMS[st['item']][0]}")
+            if uid and uid not in st.get("owners", []) and not (side == OUTLAWS and defeated) and await owns(db, guild, uid, st["item"]):
+                return await _finish(bot, guild, st, side, f"{who(guild, uid)} got {item_name(st)}")
         money = await leader_money(db, g, members)
         if defeated:
             if not st.get("outlaws_out"):
