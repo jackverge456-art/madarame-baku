@@ -2,6 +2,15 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    187: [
+        "Changed: the BAN match is rebuilt. The teams are now **Tipa** and **Azura**, and the 14 richest players pick their team in order, richest first. Everyone else is an Outlaw.",
+        "Changed: in a BAN match, everyone's own money is put aside and comes back when it ends. Teams split their starting money, and the Outlaws start with nothing.",
+        "Changed: in a BAN match, `russian roulette` opens a match table: players from different sides, everyone agrees to the stakes, and a referee starts it. Outlaws stake everything they have.",
+        "Added: players at a BAN match table can stake their lives too. If everyone agrees, the loser is eliminated.",
+        "Added: the Protoporos nightmare, a best of three that decides the match once the Outlaws are defeated and the two teams are close.",
+        "Added: `protoporpos` shows every BAN match command players can use, with the status, the rules, the Outlaws' vote and the leaders' choices.",
+        "Changed: in a BAN match, only Russian roulette and referee games count. Duels and other PvP commands are closed unless an admin turns them on.",
+    ],
     186: [
         "Added: `sevens` can be played for coins, e.g. `sevens 500`. Everyone puts in the bet and the winner takes the pot. Before, the bet was ignored. Leave it out to play for free.",
         "Added: pick the bots' level in the `sevens` lobby, or type it: `sevens 500 hard`. Alone against bots, a win pays 1.2x on easy, 2.8x on normal and 4.5x on hard. Hard bots see every card.",

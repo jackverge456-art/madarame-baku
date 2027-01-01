@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands, tasks
 
 import activity
+import banmatch
 from cogs.pets import find_pet
 import config
 from gamefmt import safe_emoji
@@ -300,6 +301,9 @@ class ExclusiveMarket(commands.Cog):
         if seller == user.id:
             await db.market_restore(g, listing_id, seller, pid, level, price)
             return "You can't buy your own pet. Cancel the listing to take it back."
+        if await banmatch.join_reason(db, g, seller):        # a sale would be extra match money
+            await db.market_restore(g, listing_id, seller, pid, level, price)
+            return "That seller is playing in the BAN match, so their pets can't be bought right now."
         if not await db.remove(g, user.id, price):
             await db.market_restore(g, listing_id, seller, pid, level, price)
             return f"That costs **{fmt(price, g)}** and you don't have enough."

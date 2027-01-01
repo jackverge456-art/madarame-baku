@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from casino_logic import payout
+import banmatch
 from config import (MAX_BET, PETS, RACE_BET_SECONDS, RACE_LOBBY_SECONDS, RACE_WIN_PURSE_MULT, RARITIES, fmt)
 from race_logic import LANES, TRACK, fill_lineup, finishing_order, multipliers, race_frames, win_chances
 from gamefmt import safe_emoji
@@ -90,6 +91,9 @@ class AmountModal(discord.ui.Modal):
             return await interaction.response.send_message("Betting is closed.", ephemeral=True)
         if uid in r.bets:
             return await interaction.response.send_message("You already placed a bet on this race.", ephemeral=True)
+        blocked = await banmatch.join_reason(r.db, r.g, uid)
+        if blocked:
+            return await interaction.response.send_message(blocked, ephemeral=True)
         ok, value = await resolve_amount(r.db, r.g, uid, self.amount.value)
         if not ok:
             return await interaction.response.send_message("Enter a bet like `500`, `2k`, `half` or `all`.", ephemeral=True)

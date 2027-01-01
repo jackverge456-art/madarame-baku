@@ -5,6 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import banmatch
 from activegames import track, untrack
 from config import fmt
 from gamefmt import plain_embed
@@ -95,6 +96,8 @@ class SevensLobby(discord.ui.View):
 
     @discord.ui.button(label="Join", emoji="🃏", style=discord.ButtonStyle.success)
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.db is not None and (blocked := await banmatch.join_reason(self.db, self.g, interaction.user.id)):
+            return await deny(interaction, blocked)
         if self.bet and await self.db.balance(self.g, interaction.user.id) < self.bet:
             return await deny(interaction, f"You need {fmt(self.bet, self.g)} in cash to join.")
         if self.is_finished():

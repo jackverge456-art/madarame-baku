@@ -14,6 +14,7 @@ from discord.ext.commands.view import StringView
 
 from discord import app_commands
 
+import banmatch
 from activegames import in_lobby
 
 from config import (SLUT_COOLDOWN, SLUT_FINE_MULT, SLUT_REWARD_MULT, SLUT_SUCCESS_CHANCE, CRIME_DEBT_REDUCTION, CRIME_FINE_MULT, CRIME_REWARD_MULT, CRIME_SUCCESS_CHANCE, DEBT_MULT,
@@ -350,6 +351,9 @@ class Economy(commands.Cog):
             return await ctx.send(f"{user.display_name} is in a game lobby, so they can't be robbed right now.",
                                   ephemeral=False)
 
+        reason = await banmatch.rob_reason(db, g, me.id, user.id)
+        if reason:
+            return await ctx.send(reason, ephemeral=False)
         victim_bal = await db.balance(g, user.id)
         if victim_bal < ROB_MIN_VICTIM:
             return await ctx.send(f"{user.display_name} is too broke to be worth robbing.", ephemeral=False)

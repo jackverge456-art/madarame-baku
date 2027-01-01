@@ -16,7 +16,7 @@ SECTION_ORDER = ["Bank", "Income", "Games", "PvP", "Gambling", "Pets", "Trading"
 assert SECTION_ORDER[-1] == "Other"
 INCOME_COMMANDS = {"work", "daily", "exploration", "adventure", "crime", "slut", "rob", "collect", "dig", "fish", "hunt"}
 # Commands that go in a different section from their cog
-COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other", "all": "Income"}
+COMMAND_SECTION = {"wish": "Pets", "unwish": "Pets", "wishlist": "Pets", "quit": "Other", "all": "Income", "protoporpos": "PvP"}
 HIDDEN_FROM_HELP = {"help"}
 COG_SECTION = {
     "Bank": "Bank", "Economy": "Bank",

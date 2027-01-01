@@ -401,6 +401,9 @@ GAMES.update({
         about="Challenge a member. Once they accept, you each secretly pick a number from 1 to 5. Then a hidden target from "
               "1 to 5 is rolled and the pick closest to it wins the pot. Equal distance returns both bets. After 30s a random "
               "pick is made for whoever is too slow."),
+    "protoporpos": dict(
+        title="🌑 Protoporpos", usage="protoporpos",
+        about="The BAN match commands players can use: status, rules, the Outlaws' vote, and the leaders' choices."),
     "sevens": dict(
         title="🃏 Sevens", usage="sevens [bet] [easy|normal|hard]",
         about="A card game for up to 4 players, with bots in the empty seats. Join from the lobby, then play from "

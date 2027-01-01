@@ -122,11 +122,11 @@ class Bank(commands.Cog):
         value = cash if value is None else value
         if value <= 0 or value > cash:
             return await ctx.send(f"You only have {fmt(cash, g)} in cash.", ephemeral=False)
-        reason = await banmatch.transfer_allowed(db, g, me.id, user.id)
+        reason, match_payment = await banmatch.transfer_allowed(db, g, me.id, user.id)
         if reason:
             return await ctx.send(reason, ephemeral=False)
         rule = await db.pay_rule(g)
-        if rule["enabled"]:
+        if rule["enabled"] and not match_payment:       # the BAN match has its own limit: once a day, teammates only
             recv_cash, recv_bank = await db.accounts(g, user.id)
             limit = rule["base"] + rule["percent"] * (recv_cash + recv_bank) // 100   # base + % of their net worth
             if value > limit:
@@ -157,6 +157,8 @@ class Bank(commands.Cog):
                 return await ctx.send(f"{user.display_name} can only hold {fmt(room, g)} more cash.", ephemeral=False)
         if not await db.transfer(g, me.id, user.id, value):
             return await ctx.send("That transfer failed, try again.", ephemeral=False)
+        if match_payment:
+            await banmatch.transfer_done(db, g, me.id)
         await ctx.send(f"{me.mention} gave {fmt(value, g)} to {user.mention}.")
         await self.bot.audit(g, f"💸 {me.mention} gave {fmt(value, g)} to {user.mention}.")
 

@@ -8,6 +8,8 @@ import logging
 
 import discord
 
+import banmatch
+
 PLAY_AGAIN_SECONDS = 60
 LAST: dict[tuple[int, int], dict] = {}   # (guild id, user id) -> how that member's latest bet game was started
 
@@ -64,6 +66,9 @@ class PlayAgainView(discord.ui.View):
         await interaction.response.defer()
         info, bot = self.info, self.info["bot"]
         guild_id = info["guild"].id
+        blocked = await banmatch.join_reason(bot.db, guild_id, self.user.id)
+        if blocked:
+            return await interaction.followup.send(blocked, ephemeral=True)
         if self.is_finished():      # a double click already started the next game
             return
         wait =bot.cooldowns.take(guild_id, self.user.id, command)

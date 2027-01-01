@@ -1,0 +1,555 @@
+"""The BAN match from picking teams to the Protoporos nightmare, against a real temporary database."""
+import asyncio
+import os
+import sqlite3
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import activegames
+import banmatch as BM
+import banviews
+import db as D
+from cogs import banmatch as cog_module
+from config import SHOP_ITEMS
+
+G = 1
+ITEM = next(iter(SHOP_ITEMS))
+HOST, REF = 900, 901
+
+
+def person(uid, admin=False):
+    return SimpleNamespace(id=uid, display_name=f"P{uid}", mention=f"<@{uid}>", bot=False, roles=[],
+                           guild_permissions=SimpleNamespace(administrator=admin), display_avatar=SimpleNamespace(url="x"),
+                           add_roles=mock.AsyncMock(), remove_roles=mock.AsyncMock())
+
+
+def make_message():
+    return mock.MagicMock(edit=mock.AsyncMock(), id=5)
+
+
+class Interaction:
+    def __init__(self, user, guild):
+        self.user, self.guild, self.response = user, guild, mock.AsyncMock()
+        self.edit_original_response = mock.AsyncMock()
+
+
+class Base(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)     # debug mode makes opening the database take seconds
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db = D.Database(os.path.join(self.tmp.name, "bot.db"))
+        await self.db.connect()
+        # 1 is the richest. 1-4 pick teams when TEAM_SIZE is 2, and 5-7 become Outlaws
+        self.people = {uid: person(uid) for uid in range(1, 8)}
+        self.people[HOST], self.people[REF] = person(HOST, admin=True), person(REF)
+        for uid in range(1, 8):
+            await self.db.adjust(G, uid, 100_000 - uid * 1_000, "bank")
+        self.own = {uid: await self.db.accounts(G, uid) for uid in self.people}
+        self.channel = mock.MagicMock(id=77, mention="<#77>")
+        self.posts = []
+
+        async def send(content=None, *, embed=None, **kwargs):
+            self.posts.append(embed.description if embed is not None else content)
+            return make_message()
+
+        self.channel.send = send
+        self.channel.get_partial_message.return_value = make_message()
+        self.guild = mock.MagicMock(id=G)
+        self.guild.get_member.side_effect = self.people.get
+        self.guild.get_channel.side_effect = lambda cid: self.channel if cid == 77 else None
+        self.guild.get_role.return_value = None
+        self.bot = mock.MagicMock(db=self.db, guilds=[self.guild], solo_ids=set(), audit=mock.AsyncMock())
+        self.bot.walk_commands.return_value = []
+        for store in (BM.BUSY, BM.PAID_AT, BM.LOCKS, activegames.ACTIVE):
+            store.clear()
+        for patcher in (mock.patch("banmatch.TEAM_SIZE", 2), mock.patch.dict("lobby._denied_at", clear=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def asyncTearDown(self):
+        await self.db.conn.close()
+        self.tmp.cleanup()
+
+    async def begin(self, **extra):
+        """1 and 3 on Tipa (1 leads), 2 and 4 on Azura (2 leads), 5 6 7 Outlaws."""
+        await self.db.ban_member_set(G, REF, team=BM.REFEREE)
+        options = dict(days=7, item=ITEM, channel_id=77, prize=4_000, team_start=10_000, min_bet=100, daily_matches=1)
+        self.assertIsNone(await BM.start(self.bot, self.guild, HOST, **{**options, **extra}))
+        for uid, team in ((1, "A"), (2, "B"), (3, "A"), (4, "B")):
+            self.assertIsNone(await BM.pick(self.bot, self.guild, uid, team))
+
+    async def money(self, uid):
+        return sum(await self.db.accounts(G, uid))
+
+    async def members(self):
+        return await self.db.ban_members(G)
+
+    async def set_money(self, **amounts):
+        for name, amount in amounts.items():
+            await self.db.conn.execute("UPDATE users SET balance=?, bank=0 WHERE user_id=?", (amount, int(name[1:])))
+        await self.db.conn.commit()
+
+    async def go_to_day(self, day):
+        st = await self.db.ban_get(G)
+        shift = time.time() - (day - 1) * BM.DAY - 60 - st["start"]
+        await self.db.ban_set(G, start=st["start"] + shift, end=st["end"] + shift)
+
+    def ctx(self, uid, name="work", channel=77):
+        command = SimpleNamespace(qualified_name=name)
+        return SimpleNamespace(guild=self.guild, author=self.people[uid], command=command,
+                               channel=SimpleNamespace(id=channel), bot=self.bot)
+
+    async def press(self, button, uid):
+        inter = Interaction(self.people[uid], self.guild)
+        await button.callback(inter)
+        return inter
+
+    async def table(self, players, bet=1_000, life=False, bullets=None):
+        """A table where everyone pressed Ready and the referee started the game."""
+        ps = [self.people[p] for p in players]
+        table = banviews.Table(self.bot, self.guild, ps[0], bet, bullets, ps, life)
+        self.assertIsNone(await table.work_out())
+        for p in players:
+            await self.press(table.agree, p)
+        await self.press(table.begin, REF)
+        table.release()
+        return table
+
+
+class TeamTests(Base):
+    async def test_the_richest_pick_in_order_and_the_rest_are_outlaws(self):
+        await self.db.ban_member_set(G, REF, team=BM.REFEREE)
+        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        self.assertIn("not your turn", await BM.pick(self.bot, self.guild, 2, "A"))
+        self.assertIn("not one of", await BM.pick(self.bot, self.guild, 5, "A"))
+        self.assertIsNone(await BM.pick(self.bot, self.guild, 1, "B"))
+        self.assertIsNone(await BM.pick(self.bot, self.guild, 2, "B"))
+        self.assertIn("full", await BM.pick(self.bot, self.guild, 3, "B"))
+        self.assertEqual(await self.db.accounts(G, 1), self.own[1])         # nothing is put aside while teams are picked
+        await self.db.ban_set(G, deadline=0)
+        await BM.check_guild(self.bot, self.guild)                          # 3 is too slow: the smaller team
+        await BM.pick(self.bot, self.guild, 4, "A")
+        teams = {uid: m["team"] for uid, m in (await self.members()).items()}
+        self.assertEqual(teams, {1: "B", 2: "B", 3: "A", 4: "A", 5: "O", 6: "O", 7: "O", REF: "R"})     # not the host
+
+    async def test_everyone_starts_from_the_match_money_and_gets_their_own_back(self):
+        await self.begin()
+        self.assertEqual([await self.money(u) for u in range(1, 8)], [5_000] * 4 + [0] * 3)
+        self.assertEqual(await self.db.accounts(G, HOST), self.own[HOST])
+        await self.db.adjust(G, 5, 700)
+        self.assertTrue(await BM.stop(self.bot, self.guild))
+        for uid in range(1, 8):
+            self.assertEqual(await self.db.accounts(G, uid), self.own[uid])
+        self.assertFalse(await BM.stop(self.bot, self.guild))               # a second stop can't restore twice
+        self.assertIsNone(await BM.running(self.db, G))
+
+    async def test_the_names(self):
+        self.assertEqual((BM.NAMES["A"], BM.NAMES["B"]), ("Team Tipa", "Team Azura"))
+
+    async def test_a_leader_who_owns_the_item_already_is_refused(self):
+        await self.begin()
+        await self.db.item_add(G, 3, ITEM)
+        self.assertIn("already owns", await BM.set_leader(self.bot, self.guild, 3, "leader"))
+
+    async def test_a_database_from_an_older_build_still_works(self):
+        path = os.path.join(self.tmp.name, "old.db")
+        old = sqlite3.connect(path)
+        old.execute("CREATE TABLE ban_matches (guild_id INTEGER PRIMARY KEY, active INTEGER NOT NULL DEFAULT 0, start_ts REAL, "
+                    "end_ts REAL, item TEXT, channel_id INTEGER, prize INTEGER NOT NULL DEFAULT 0, "
+                    "team_start INTEGER NOT NULL DEFAULT 10000000, winner TEXT)")
+        old.execute("INSERT INTO ban_matches (guild_id, winner) VALUES (1, 'A')")
+        old.commit()
+        old.close()
+        database = D.Database(path)
+        await database.connect()
+        try:
+            await database.ban_set(G, min_bet=5)
+            st = await database.ban_get(G)
+            self.assertEqual((st["min_bet"], st["winner"]), (5, "A"))
+        finally:
+            await database.conn.close()
+
+
+class RuleTests(Base):
+    async def test_what_players_can_and_cant_use(self):
+        await self.begin()
+        for command in ("blackjack", "sevens", "duel", "race", "gift", "trade", "market sell", "pet sell", "rob"):
+            self.assertIsNotNone(await BM.gate(self.bot, self.ctx(1, command)), command)
+            self.assertIsNone(await BM.gate(self.bot, self.ctx(HOST, command)), command)
+        for command in ("work", "collect", "give", "buy", "market list", "russian roulette", "protoporpos"):
+            self.assertIsNone(await BM.gate(self.bot, self.ctx(1, command)), command)
+        self.assertIn("<#77>", await BM.gate(self.bot, self.ctx(1, "russian roulette", channel=5)))
+        self.assertIsNotNone(await BM.join_reason(self.db, G, 1))
+        self.assertIsNone(await BM.join_reason(self.db, G, HOST))
+
+    async def test_an_outlaw_with_no_money_yet_is_alive(self):
+        await self.begin()
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(5, "work")))
+        self.assertFalse((await self.members())[5]["dead"])
+
+    async def test_sending_money(self):
+        await self.begin()
+        for a, b in ((1, 2), (1, 5), (1, HOST), (HOST, 1), (5, 1)):
+            self.assertIsNotNone((await BM.transfer_allowed(self.db, G, a, b))[0], (a, b))
+        self.assertEqual(await BM.transfer_allowed(self.db, G, 1, 3), (None, True))
+        self.assertEqual(await BM.transfer_allowed(self.db, G, 1, 3), (None, True))     # asking doesn't use it up
+        await BM.transfer_done(self.db, G, 1)
+        self.assertIn("once a day", (await BM.transfer_allowed(self.db, G, 1, 3))[0])
+        await self.go_to_day(2)
+        self.assertIsNone((await BM.transfer_allowed(self.db, G, 1, 3))[0])
+
+    async def test_robbing(self):
+        await self.begin()
+        self.assertIn("leader", await BM.toggle_robber(self.db, self.guild, 1, by_leader=3))
+        self.assertIn("own side", await BM.toggle_robber(self.db, self.guild, 2, by_leader=1))
+        await BM.toggle_robber(self.db, self.guild, 3, by_leader=1)
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(3, "rob")))
+        self.assertIsNone(await BM.rob_reason(self.db, G, 3, 2))
+        self.assertIn("own team", await BM.rob_reason(self.db, G, 3, 1))
+        self.assertIn("outside", await BM.rob_reason(self.db, G, 3, HOST))
+        table = await self.table([1, 2])
+        self.assertIn("in a BAN match game", await BM.rob_reason(self.db, G, 3, 2))
+        await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2)
+        self.assertIn("minutes", await BM.rob_reason(self.db, G, 3, 2))
+        BM.PAID_AT[(G, 2)] -= BM.ROB_SAFE_SECONDS
+        self.assertIsNone(await BM.rob_reason(self.db, G, 3, 2))
+
+
+class GameTests(Base):
+    async def test_a_referee_game_pays_the_winner_once(self):
+        await self.begin()
+        table = await self.table([1, 2])
+        self.assertEqual((await self.money(1), await self.money(2)), (4_000, 4_000))
+        self.assertIn("takes", await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 1))
+        self.assertIn("already", await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2))
+        self.assertEqual((await self.money(1), await self.money(2)), (6_000, 4_000))
+        self.assertEqual(BM.BUSY, set())
+        self.assertEqual(await self.db.ban_daily_get(G, 0, "match_A", "1"), 1)
+
+    async def test_nothing_starts_without_a_referee_and_everyones_agreement(self):
+        await self.begin()
+        ps = [self.people[1], self.people[2]]
+        table = banviews.Table(self.bot, self.guild, ps[0], 1_000, None, ps)
+        await table.work_out()
+        await self.press(table.agree, 1)
+        for uid in (1, 3, REF):         # a player, a teammate, and a referee while 2 hasn't agreed
+            await self.press(table.begin, uid)
+            self.assertIsNone(table.game_id)
+        await self.press(table.agree, 2)
+        await self.press(table.lives, 1)         # staking lives needs everyone's agreement again
+        self.assertEqual(table.ready, set())
+        await self.press(table.begin, REF)
+        self.assertIsNone(table.game_id)
+        self.assertEqual(await self.money(1), 5_000)
+        table.stop()
+
+    async def test_teammates_cant_play_each_other(self):
+        await self.begin()
+        ps = [self.people[1], self.people[3]]
+        table = banviews.Table(self.bot, self.guild, ps[0], 1_000, None, ps)
+        await table.work_out()
+        for uid in (1, 3):
+            await self.press(table.agree, uid)
+        await self.press(table.begin, REF)
+        self.assertIsNone(table.game_id)
+        table.stop()
+
+    async def test_an_outlaw_stakes_everything_and_dies_when_it_is_lost(self):
+        await self.begin()
+        await self.db.adjust(G, 5, 1_500)
+        await self.db.adjust(G, 5, 500, "bank")
+        table = await self.table([1, 5], bet=100)
+        self.assertEqual(table.stakes, {1: 2_000, 5: 2_000})
+        text = await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 1)
+        self.assertIn("eliminated", text)
+        self.assertTrue((await self.members())[5]["dead"])
+        self.assertIsNotNone(await BM.gate(self.bot, self.ctx(5, "work")))
+
+    async def test_joining_raises_the_stakes_and_needs_new_agreement(self):
+        await self.begin()
+        await self.db.adjust(G, 5, 3_000)
+        table = banviews.Table(self.bot, self.guild, self.people[1], 500, 1)
+        await table.work_out()
+        await self.press(table.agree, 1)
+        await self.press(table.join, 5)
+        self.assertEqual((table.stakes, table.ready), ({1: 3_000, 5: 3_000}, set()))
+        await self.press(table.leave, 5)
+        self.assertEqual(table.stakes, {1: 500})
+        table.stop()
+
+    async def test_a_staked_life_eliminates_and_the_team_goes_on(self):
+        await self.begin()
+        table = await self.table([1, 2], life=True)
+        text = await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2)
+        members = await self.members()
+        self.assertTrue(members[1]["dead"])
+        self.assertEqual(BM.acting_leader(members, "A"), 3)
+        self.assertIn("now leads", text)
+        self.assertEqual((await self.money(1), await self.money(3)), (0, 9_000))    # the other 4,000 goes to the new leader
+
+    async def test_losing_without_staking_a_life_eliminates_nobody(self):
+        await self.begin()
+        table = await self.table([1, 2], bet=5_000)
+        await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2)
+        self.assertFalse((await self.members())[1]["dead"])
+
+    async def test_russian_roulette_pays_the_whole_pot(self):
+        await self.begin()
+        table = await self.table([1, 2], life=True, bullets=1)
+        view = banviews.roulette_view(self.bot, table)
+        view.loaded, view.message, view.schedule_idle = {1}, make_message(), lambda: None
+        await view.take_pull(self.people[1])
+        self.assertTrue(view.done)
+        self.assertTrue((await self.members())[1]["dead"])
+        self.assertEqual(await self.money(2), 6_000)
+        self.assertEqual(BM.BUSY, set())
+
+    async def test_a_whole_roulette_game_from_the_command(self):
+        await self.begin()
+        ctx = self.ctx(1, "russian roulette")
+        ctx.channel, ctx.send = self.channel, mock.AsyncMock()
+        opened = []
+        original = banviews.Table.run
+
+        async def run(table, channel):
+            opened.append(table)
+            return await original(table, channel)
+
+        st, member = await self.db.ban_get(G), (await self.members())[1]
+        with mock.patch.object(banviews.Table, "run", run), \
+                mock.patch("cogs.games.SharedRouletteView.schedule_idle", lambda self: None):
+            task = asyncio.create_task(banviews.play_roulette(ctx, st, member, 1_000, "1"))
+            while not opened or opened[0].message is None:
+                await asyncio.sleep(0.01)
+            table = opened[0]
+            await self.press(table.join, 2)
+            for uid in (1, 2):
+                await self.press(table.agree, uid)
+            await self.press(table.begin, REF)
+            await asyncio.wait_for(task, 5)
+        self.assertEqual((await self.money(1), await self.money(2)), (4_000, 4_000))
+        self.assertEqual(activegames.ACTIVE, {})
+
+    async def test_roulette_opens_a_match_table_only_for_match_players(self):
+        await self.begin()
+        normal = mock.AsyncMock()
+
+        async def command(self, ctx, bet, bullets="1"):
+            await normal()
+
+        wrapped = banviews.takeover(command)
+        with mock.patch("banviews.play_roulette", mock.AsyncMock()) as match_table:
+            for uid in (HOST, REF, 1):
+                ctx = self.ctx(uid, "russian roulette")
+                ctx.message = SimpleNamespace(id=1)
+                await wrapped(None, ctx, 500, "2")
+        self.assertEqual((normal.await_count, match_table.await_count), (2, 1))
+        self.assertEqual(match_table.await_args.args[3:], (500, "2"))
+
+    async def test_a_restart_returns_roulette_stakes_and_keeps_referee_games(self):
+        await self.begin()
+        await self.table([1, 2], bullets=1)
+        other = await self.table([3, 4])
+        BM.BUSY.clear()
+        await BM.recover(self.bot, self.guild)
+        self.assertEqual([await self.money(u) for u in (1, 2, 3, 4)], [5_000, 5_000, 4_000, 4_000])
+        self.assertEqual(BM.BUSY, {(G, 3), (G, 4)})
+        await banviews.finish_referee_game(self.bot, self.guild, other.game_id, 3)
+        self.assertEqual(await self.money(3), 6_000)
+
+    async def test_cheating_is_undone(self):
+        await self.begin()
+        table = await self.table([1, 2], life=True)
+        await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 2)
+        self.assertIn("nullified", await banviews.call_off(self.bot, self.guild, table.game_id))
+        self.assertEqual(await self.money(2), 5_000)
+        self.assertEqual(await self.money(1), 1_000)        # the stake; the rest was passed on when they were eliminated
+        self.assertFalse((await self.members())[1]["dead"])
+        self.assertIn("no finished", await banviews.call_off(self.bot, self.guild, table.game_id))
+
+    async def test_a_game_cant_be_opened_by_someone_short_of_money(self):
+        await self.begin()
+        self.assertIsNone(await self.db.ban_game_open(G, "referee", {1: 1_000, 2: 9_000}, False))
+        self.assertEqual(await self.money(1), 5_000)
+
+
+class EndingTests(Base):
+    async def winner(self):
+        await BM.check_guild(self.bot, self.guild)
+        st = await self.db.ban_get(G)
+        return None if st["active"] else st["winner"]
+
+    async def test_the_leader_buying_the_item_wins_and_the_team_shares_the_prize(self):
+        await self.begin()
+        await self.db.item_add(G, 4, ITEM)              # not the leader
+        self.assertIsNone(await self.winner())
+        await self.db.item_add(G, 2, ITEM)
+        self.assertEqual(await self.winner(), "B")
+        for uid in (2, 4):
+            self.assertEqual(await self.money(uid), sum(self.own[uid]) + 2_000)
+        self.assertEqual(await self.money(1), sum(self.own[1]))
+
+    async def test_the_most_leader_money_wins_at_the_deadline(self):
+        await self.begin()
+        await self.set_money(u1=1_000, u3=99_000, u2=2_000)
+        await self.go_to_day(8)
+        self.assertEqual(await self.winner(), "B")
+
+    async def test_a_stake_in_an_open_game_still_counts_for_the_leader(self):
+        await self.begin()
+        await self.set_money(u1=6_000)
+        await self.table([1, 4], bet=4_000)
+        await self.go_to_day(8)
+        self.assertEqual(await self.winner(), "A")
+        self.assertEqual(BM.BUSY, set())
+
+    async def test_a_tie_is_a_draw(self):
+        await self.begin()
+        await self.go_to_day(8)
+        self.assertEqual(await self.winner(), "draw")
+        self.assertEqual(await self.db.accounts(G, 1), self.own[1])
+
+    async def test_an_eliminated_team_loses(self):
+        await self.begin()
+        for uid in (1, 3):
+            await self.db.ban_member_set(G, uid, dead=1)
+        self.assertEqual(await self.winner(), "B")
+
+    async def test_the_outlaws_vote_on_day_two(self):
+        await self.begin()
+        self.assertIn("second day", await BM.vote(self.db, self.guild, 5, 6))
+        await self.go_to_day(2)
+        await BM.check_guild(self.bot, self.guild)
+        self.assertTrue(any("choose your leaders" in (x or "") for x in self.posts))
+        self.assertTrue(any("Team Tipa played 0 of 1" in (x or "") for x in self.posts))
+        self.assertIn("Only living Outlaws", await BM.vote(self.db, self.guild, 1, 6))
+        for voter, choice in ((5, 6), (6, 6), (7, 5)):
+            self.assertIn("You voted", await BM.vote(self.db, self.guild, voter, choice))
+        await self.go_to_day(3)
+        await BM.check_guild(self.bot, self.guild)
+        members = await self.members()
+        self.assertEqual((members[6]["role"], members[5]["role"]), ("leader", "coleader"))
+
+    async def test_a_disqualified_player_gets_nothing_from_the_prize(self):
+        await self.begin()
+        self.assertIn("now leads", await BM.disqualify(self.bot, self.guild, 2))
+        await self.db.item_add(G, 4, ITEM)
+        self.assertEqual(await self.winner(), "B")
+        self.assertEqual(await self.money(2), sum(self.own[2]))
+        self.assertEqual(await self.money(4), sum(self.own[4]) + 4_000)
+
+
+class NightmareTests(Base):
+    async def nightmare(self, second=8_000):
+        await self.begin()
+        await self.set_money(u1=10_000, u2=second)
+        await self.db.ban_member_set(G, 5, role="leader")
+        await self.db.ban_member_set(G, 6, role="coleader")
+        await self.db.ban_set(G, elected=True)
+        await BM.check_guild(self.bot, self.guild)
+        self.assertNotIn("proto", await self.db.ban_get(G))         # the Outlaws' leaders are alive
+        for uid in (5, 6):
+            await self.db.ban_member_set(G, uid, dead=1)
+        await BM.check_guild(self.bot, self.guild)
+        return (await self.db.ban_get(G)).get("proto")
+
+    async def test_it_needs_the_second_team_within_reach(self):
+        self.assertIsNone(await self.nightmare(second=7_999))
+        self.assertTrue(any("defeated" in (x or "") for x in self.posts))
+
+    async def test_best_of_three(self):
+        proto = await self.nightmare()
+        self.assertEqual(proto["first"], "A")
+        self.assertIn("Only the leader of Team Tipa", await BM.nightmare_games(self.db, self.guild, 2, ["a", "b", "c"]))
+        self.assertIn("exactly 3", await BM.nightmare_games(self.db, self.guild, 1, ["a", "b"]))
+        await BM.nightmare_games(self.db, self.guild, 1, ["duel", "nim", "poker"])
+        self.assertIn("aren't picked", await BM.nightmare_result(self.bot, self.guild, 1))
+        self.assertIn("own team", await BM.nightmare_players(self.db, self.guild, 1, [1, 2, 3]))
+        await BM.nightmare_players(self.db, self.guild, 1, [1, 3, 1])
+        self.assertIn("Game 2: nim", await BM.nightmare_players(self.db, self.guild, 2, [2, 4, 4]))
+        await self.db.item_add(G, 1, ITEM)                  # from here only the best of three counts
+        await BM.check_guild(self.bot, self.guild)
+        self.assertIn("isn't in game 1", await BM.nightmare_result(self.bot, self.guild, 4))
+        self.assertIn("Team Tipa", await BM.nightmare_result(self.bot, self.guild, 1))
+        self.assertIn("can't change", await BM.nightmare_games(self.db, self.guild, 1, ["x", "y", "z"]))
+        await BM.nightmare_result(self.bot, self.guild, 4)
+        self.assertIn("wins Protoporos", await BM.nightmare_result(self.bot, self.guild, 4))
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["active"], st["winner"]), (0, "B"))
+
+
+class CommandTests(Base):
+    def command_ctx(self, uid):
+        ctx = self.ctx(uid)
+        ctx.channel = self.channel
+        ctx.sent = []
+
+        async def send(content=None, *, embed=None, **kwargs):
+            ctx.sent.append(embed if embed is not None else content)
+            return make_message()
+
+        ctx.send = send
+        return ctx
+
+    async def test_the_guide_fits_and_its_menu_answers_every_topic(self):
+        await self.begin()
+        cog = cog_module.BanMatch(self.bot)
+        await cog.guide.callback(cog, self.command_ctx(HOST), None)
+        self.assertLessEqual(len(cog_module.guide_embed(",", await self.db.ban_get(G), G)), 6000)
+        select = cog_module.GuideView(self.bot).children[0]
+        for option in select.options:
+            inter = Interaction(self.people[1], self.guild)
+            with mock.patch.object(type(select), "values", [option.value]):
+                await select.callback(inter)
+            shown = inter.response.send_message.call_args.kwargs
+            self.assertTrue(shown["ephemeral"])
+            self.assertLessEqual(len(shown["embed"]), 4096)
+
+    async def test_player_help_shows_no_staff_commands(self):
+        cog = cog_module.BanMatch(self.bot)
+        ctx = self.command_ctx(1)
+        await cog.protoporpos.callback(cog, ctx)
+        text = str(ctx.sent[0].to_dict())
+        self.assertIn("protoporpos vote", text)
+        self.assertNotIn("banmatch", text)
+        self.assertNotIn("banref", text)
+        self.assertTrue(all(len(f.value) <= 1024 for f in ctx.sent[0].fields))
+
+    async def test_status_in_every_phase(self):
+        cog = cog_module.BanMatch(self.bot)
+        ctx = self.command_ctx(1)
+        await cog.status(ctx)
+        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await cog.status(ctx)
+        await BM.stop(self.bot, self.guild)
+        await self.begin()
+        await cog.status(ctx)
+        self.assertEqual([f.name for f in ctx.sent[-1].fields], ["Team Tipa", "Team Azura", "The Outlaws"])
+
+    async def test_players_cant_use_referee_or_admin_commands(self):
+        await self.begin()
+        cog = cog_module.BanMatch(self.bot)
+        ctx = self.command_ctx(1)
+        await cog.ref_dq.callback(cog, ctx, self.people[2])
+        await cog.stop.callback(cog, ctx)
+        await cog.add.callback(cog, ctx, self.people[HOST], "tipa")
+        self.assertTrue((await self.db.ban_get(G))["active"])
+        self.assertEqual((await self.members())[2]["team"], "B")
+
+    async def test_removing_a_player_gives_their_own_money_back(self):
+        await self.begin()
+        cog = cog_module.BanMatch(self.bot)
+        await cog.remove.callback(cog, self.command_ctx(HOST), self.people[1])
+        self.assertEqual(await self.db.accounts(G, 1), self.own[1])
+        self.assertEqual(BM.acting_leader(await self.members(), "A"), 3)
+        await cog.add.callback(cog, self.command_ctx(HOST), self.people[1], "tipa")
+        self.assertEqual(await self.money(1), 0)
+        await BM.stop(self.bot, self.guild)
+        self.assertEqual(await self.db.accounts(G, 1), self.own[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

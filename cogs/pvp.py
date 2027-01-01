@@ -12,6 +12,7 @@ from duel_logic import (HEAVY_COST, HELP, MAX_ENERGY, MAX_ROUNDS, MOVES, START_E
                         resolve)
 from config import (PETS, SHOP_ITEMS, WILD_PET_MAX_LEVEL, WILD_PET_SPAWN_MIN_LEVEL, WILD_PET_SPAWN_MAX_LEVEL,
                     PET_HELPER_SHARE, pet_max_level, pet_stats_at, wild_pet_stats)
+import banmatch
 from activegames import MULTI_SECONDS, SOLO_SECONDS, cancel_task, track, untrack
 from animation import play_result
 from gamefmt import INFO, LIVE, LOSS, PUSH, WIN, card
@@ -43,6 +44,9 @@ class ChallengeView(discord.ui.View):
 
     @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        blocked = await banmatch.join_reason(self.db, self.guild_id, self.opponent.id, pvp=True)
+        if blocked:
+            return await interaction.response.send_message(blocked, ephemeral=True)
         # Hold both stakes up front so nobody can spend them mid-game
         if not await self.db.remove(self.guild_id, self.opponent.id, self.bet):
             return await interaction.response.send_message(NO_FUNDS, ephemeral=True)

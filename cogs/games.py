@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import EXTRA_HOUSE_EDGE, house_edge, fmt
+from banviews import takeover
 from casino_logic import payout, roulette_pick
 from utils import NO_FUNDS, Bet, game_cooldown, group_help
 from animation import intro, reveal, swap
@@ -594,6 +595,7 @@ class Games(commands.Cog):
     @commands.guild_only()
     @game_cooldown()
     @app_commands.describe(bullets="1 to 5 bullets in the six chambers. More bullets pay more per pull")
+    @takeover       # BAN match players get a table with the match's rules instead
     @lobby(shared=True)
     async def russian_roulette(self, ctx: commands.Context, bet: Bet, bullets: str = "1"):
         # "solo" is taken out by the lobby before this runs, so here `bullets` is only the number

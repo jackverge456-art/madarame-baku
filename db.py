@@ -258,7 +258,33 @@ SCHEMA = [
         channel_id  INTEGER,
         prize       INTEGER NOT NULL DEFAULT 0,
         team_start  INTEGER NOT NULL DEFAULT 10000000,
-        winner      TEXT
+        winner      TEXT,
+        data        TEXT    NOT NULL DEFAULT '{}'
+    )
+    """,
+    # players' own money, put aside while they play the BAN match
+    """
+    CREATE TABLE IF NOT EXISTS ban_wallets (
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        balance  INTEGER NOT NULL,
+        bank     INTEGER NOT NULL,
+        debt     INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id)
+    )
+    """,
+    # every BAN match gamble. An open one holds its players' stakes
+    """
+    CREATE TABLE IF NOT EXISTS ban_games (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id INTEGER NOT NULL,
+        kind     TEXT    NOT NULL,
+        stakes   TEXT    NOT NULL,
+        life     INTEGER NOT NULL DEFAULT 0,
+        status   TEXT    NOT NULL DEFAULT 'open',
+        payouts  TEXT    NOT NULL DEFAULT '{}',
+        died     TEXT    NOT NULL DEFAULT '[]',
+        at       REAL    NOT NULL
     )
     """,
     """
@@ -609,7 +635,9 @@ RESTORE_KEEP_EXTRA = ("custom_pets",)
 # items and their wear, favourites, role income claims, pending reminders and the Eternal Merchant's stock.
 # Saved by the autosave cog together with the settings above.
 DATA_TABLES = ("users", "pets", "items", "item_wear", "pet_favourites", "role_income_claims", "reminders",
-               "eternal_merchant", "pet_unlocks")
+               "eternal_merchant", "pet_unlocks",
+               # a running BAN match, with the players' own money that was put aside for it
+               "ban_matches", "ban_members", "ban_daily", "ban_wallets", "ban_games")
 
 
 def data_dir() -> str | None:
@@ -737,6 +765,9 @@ class Database:
                           ("last_xp", "REAL NOT NULL DEFAULT 0")):
             if name not in pet_columns:
                 await self.conn.execute(f"ALTER TABLE pets ADD COLUMN {name} {ddl}")
+        cur = await self.conn.execute("PRAGMA table_info(ban_matches)")
+        if "data" not in {row[1] for row in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE ban_matches ADD COLUMN data TEXT NOT NULL DEFAULT '{}'")
         cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
         if "base_rate" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN base_rate INTEGER")
@@ -1592,25 +1623,221 @@ class Database:
 
     # ----- ban match -----
 
+    BAN_COLUMNS = {"active": "active", "start": "start_ts", "end": "end_ts", "item": "item", "channel_id": "channel_id",
+                   "prize": "prize", "team_start": "team_start", "winner": "winner"}
+
+    async def _ban_get_locked(self, guild_id: int) -> dict | None:
+        cur = await self.conn.execute(f"SELECT {', '.join(self.BAN_COLUMNS.values())}, data FROM ban_matches WHERE guild_id=?",
+                                      (guild_id,))
+        row = await cur.fetchone()
+        return None if row is None else {**json.loads(row[-1] or "{}"), **dict(zip(self.BAN_COLUMNS, row))}
+
     async def ban_get(self, guild_id: int) -> dict | None:
+        """The match's settings and progress. The main fields have columns; everything else is kept as JSON."""
         async with self.lock:
-            cur = await self.conn.execute(
-                "SELECT active, start_ts, end_ts, item, channel_id, prize, team_start, winner FROM ban_matches "
-                "WHERE guild_id=?", (guild_id,))
-            row = await cur.fetchone()
-        if row is None:
-            return None
-        keys = ("active", "start", "end", "item", "channel_id", "prize", "team_start", "winner")
-        return dict(zip(keys, row))
+            return await self._ban_get_locked(guild_id)
+
+    async def _ban_set_locked(self, guild_id: int, fields: dict):
+        await self.conn.execute("INSERT OR IGNORE INTO ban_matches (guild_id) VALUES (?)", (guild_id,))
+        cur = await self.conn.execute("SELECT data FROM ban_matches WHERE guild_id=?", (guild_id,))
+        data = json.loads((await cur.fetchone())[0] or "{}")
+        for key, value in fields.items():
+            if key in self.BAN_COLUMNS:
+                await self.conn.execute(f"UPDATE ban_matches SET {self.BAN_COLUMNS[key]}=? WHERE guild_id=?", (value, guild_id))
+            else:
+                data[key] = value
+        await self.conn.execute("UPDATE ban_matches SET data=? WHERE guild_id=?", (json.dumps(data), guild_id))
 
     async def ban_set(self, guild_id: int, **fields):
-        cols = {"active": "active", "start": "start_ts", "end": "end_ts", "item": "item", "channel_id": "channel_id",
-                "prize": "prize", "team_start": "team_start", "winner": "winner"}
         async with self.lock:
-            await self.conn.execute("INSERT OR IGNORE INTO ban_matches (guild_id) VALUES (?)", (guild_id,))
-            for key, value in fields.items():
-                await self.conn.execute(f"UPDATE ban_matches SET {cols[key]}=? WHERE guild_id=?", (value, guild_id))
+            await self._ban_set_locked(guild_id, fields)
             await self.conn.commit()
+
+    async def ban_reset(self, guild_id: int):
+        """Forget the last match before a new one. Referees are kept."""
+        async with self.lock:
+            await self.conn.execute("DELETE FROM ban_matches WHERE guild_id=?", (guild_id,))
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND team<>'R'", (guild_id,))
+            await self.conn.execute("DELETE FROM ban_daily WHERE guild_id=?", (guild_id,))
+            await self.conn.execute("DELETE FROM ban_games WHERE guild_id=?", (guild_id,))
+            await self.conn.commit()
+
+    async def _ban_enter_locked(self, guild_id: int, user_id: int, fund: int):
+        """Put a player's own money aside and give them their starting money instead."""
+        await self._ensure(guild_id, user_id)
+        await self.conn.execute(
+            "INSERT INTO ban_wallets (guild_id, user_id, balance, bank, debt) "
+            "SELECT guild_id, user_id, balance, bank, debt FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        await self.conn.execute("UPDATE users SET balance=?, bank=0, debt=0 WHERE guild_id=? AND user_id=?",
+                                (fund, guild_id, user_id))
+
+    async def _ban_leave_locked(self, guild_id: int, user_id: int):
+        """Swap the match money for the player's own money again."""
+        cur = await self.conn.execute("SELECT balance, bank, debt FROM ban_wallets WHERE guild_id=? AND user_id=?",
+                                      (guild_id, user_id))
+        row = await cur.fetchone()
+        if row is not None:
+            await self._ensure(guild_id, user_id)
+            await self.conn.execute("UPDATE users SET balance=?, bank=?, debt=? WHERE guild_id=? AND user_id=?",
+                                    (*row, guild_id, user_id))
+            await self.conn.execute("DELETE FROM ban_wallets WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+
+    async def _ban_commit(self, work):
+        """Run work() as one step: either all of it is saved or none of it."""
+        async with self.lock:
+            try:
+                result = await work()
+                await self.conn.commit()
+                return result
+            except BaseException:
+                await self.conn.rollback()
+                raise
+
+    async def ban_begin(self, guild_id: int, funds: dict[int, int], **fields):
+        """Start the match itself: everyone's own money is put aside and the starting money handed out."""
+        async def work():
+            for uid, fund in funds.items():
+                await self._ban_enter_locked(guild_id, uid, fund)
+            await self._ban_set_locked(guild_id, fields)
+        await self._ban_commit(work)
+
+    async def ban_join(self, guild_id: int, user_id: int, team: str, fund: int = 0):
+        """Add one player to a running match."""
+        async def work():
+            await self._ban_enter_locked(guild_id, user_id, fund)
+            await self.conn.execute("INSERT OR REPLACE INTO ban_members (guild_id, user_id, team) VALUES (?, ?, ?)",
+                                    (guild_id, user_id, team))
+        await self._ban_commit(work)
+
+    async def ban_remove(self, guild_id: int, user_id: int):
+        """Take one player out of the match and give them their own money back."""
+        async def work():
+            await self._ban_leave_locked(guild_id, user_id)
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        await self._ban_commit(work)
+
+    async def ban_close(self, guild_id: int, winner: str, rewards: dict[int, int]) -> bool:
+        """End the match: everyone gets their own money back, then the winners their reward. False if it had ended."""
+        async def work():
+            st = await self._ban_get_locked(guild_id)
+            if not st or not st["active"]:
+                return False
+            cur = await self.conn.execute("SELECT user_id FROM ban_wallets WHERE guild_id=?", (guild_id,))
+            for (uid,) in await cur.fetchall():
+                await self._ban_leave_locked(guild_id, uid)
+            await self.conn.execute("UPDATE ban_games SET status='void' WHERE guild_id=? AND status='open'", (guild_id,))
+            for uid, amount in rewards.items():
+                await self._ensure(guild_id, uid)
+                await self.conn.execute("UPDATE users SET balance=balance+? WHERE guild_id=? AND user_id=?",
+                                        (amount, guild_id, uid))
+                activity.record(guild_id, uid, amount, "cash")
+            await self._ban_set_locked(guild_id, {"active": 0, "winner": winner})
+            return True
+        return await self._ban_commit(work)
+
+    async def _ban_total_locked(self, guild_id: int, user_id: int) -> int:
+        await self._ensure(guild_id, user_id)
+        cur = await self.conn.execute("SELECT balance + MAX(bank, 0) FROM users WHERE guild_id=? AND user_id=?",
+                                      (guild_id, user_id))
+        return (await cur.fetchone())[0]
+
+    async def _ban_take_locked(self, guild_id: int, user_id: int, amount: int):
+        """Take money from cash first, then the bank. The caller has checked that there is enough."""
+        cash = min(await self._cash_locked(guild_id, user_id), amount)
+        await self.conn.execute("UPDATE users SET balance=balance-?, bank=bank-? WHERE guild_id=? AND user_id=?",
+                                (cash, amount - cash, guild_id, user_id))
+        activity.record(guild_id, user_id, -amount, "cash")
+
+    async def _ban_pay_locked(self, guild_id: int, user_id: int, amount: int):
+        """Match winnings ignore the server's cash limit, so a pot is never cut short."""
+        await self._ensure(guild_id, user_id)
+        await self.conn.execute("UPDATE users SET balance=balance+? WHERE guild_id=? AND user_id=?",
+                                (amount, guild_id, user_id))
+        activity.record(guild_id, user_id, amount, "cash")
+
+    async def ban_move_all(self, guild_id: int, sender: int, receiver: int) -> int:
+        """Pass on everything an eliminated player still has."""
+        async def work():
+            amount = await self._ban_total_locked(guild_id, sender)
+            if amount > 0:
+                await self._ban_take_locked(guild_id, sender, amount)
+                await self._ban_pay_locked(guild_id, receiver, amount)
+            return amount
+        return await self._ban_commit(work)
+
+    async def ban_game_open(self, guild_id: int, kind: str, stakes: dict[int, int], life: bool) -> int | None:
+        """Take every stake and record the game in one step. None (and nobody is charged) if someone is short."""
+        async def work():
+            for uid, amount in stakes.items():
+                if amount <= 0 or await self._ban_total_locked(guild_id, uid) < amount:
+                    return None
+            for uid, amount in stakes.items():
+                await self._ban_take_locked(guild_id, uid, amount)
+            cur = await self.conn.execute("INSERT INTO ban_games (guild_id, kind, stakes, life, at) VALUES (?, ?, ?, ?, ?)",
+                                          (guild_id, kind, json.dumps(stakes), int(life), time.time()))
+            return cur.lastrowid
+        return await self._ban_commit(work)
+
+    async def _ban_game_locked(self, guild_id: int, game_id: int) -> dict | None:
+        cur = await self.conn.execute("SELECT id, kind, stakes, life, status, payouts, died FROM ban_games "
+                                      "WHERE guild_id=? AND id=?", (guild_id, game_id))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        ids = lambda text: {int(k): v for k, v in json.loads(text or "{}").items()}     # noqa: E731
+        return {"id": row[0], "kind": row[1], "stakes": ids(row[2]), "life": bool(row[3]), "status": row[4],
+                "payouts": ids(row[5]), "died": json.loads(row[6] or "[]")}
+
+    async def ban_game(self, guild_id: int, game_id: int) -> dict | None:
+        async with self.lock:
+            return await self._ban_game_locked(guild_id, game_id)
+
+    async def ban_games_open(self, guild_id: int) -> list[dict]:
+        async with self.lock:
+            cur = await self.conn.execute("SELECT id FROM ban_games WHERE guild_id=? AND status='open' ORDER BY id", (guild_id,))
+            return [await self._ban_game_locked(guild_id, gid) for (gid,) in await cur.fetchall()]
+
+    async def ban_game_close(self, guild_id: int, game_id: int, payouts: dict[int, int] | None) -> bool:
+        """Pay out a game, or return every stake if payouts is None. False if it was already settled."""
+        async def work():
+            game = await self._ban_game_locked(guild_id, game_id)
+            if game is None or game["status"] != "open":
+                return False
+            for uid, amount in (game["stakes"] if payouts is None else payouts).items():
+                await self._ban_pay_locked(guild_id, uid, amount)
+            await self.conn.execute("UPDATE ban_games SET status=?, payouts=? WHERE id=?",
+                                    ("void" if payouts is None else "settled", json.dumps(payouts or {}), game_id))
+            return True
+        return await self._ban_commit(work)
+
+    async def ban_game_died(self, game_id: int, user_ids: list[int]):
+        async with self.lock:
+            await self.conn.execute("UPDATE ban_games SET died=? WHERE id=?", (json.dumps(user_ids), game_id))
+            await self.conn.commit()
+
+    async def ban_game_nullify(self, guild_id: int, game_id: int) -> tuple[int, int] | None:
+        """Undo a settled game: the winners' gains go back to the losers. Returns (given back, lost by the losers). Only
+        what the winners still have can be taken back. None if there is no settled game with this number."""
+        async def work():
+            game = await self._ban_game_locked(guild_id, game_id)
+            if game is None or game["status"] != "settled":
+                return None
+            net = {uid: game["payouts"].get(uid, 0) - stake for uid, stake in game["stakes"].items()}
+            pool = 0
+            for uid, gain in net.items():
+                if gain > 0:
+                    take = min(gain, await self._ban_total_locked(guild_id, uid))
+                    await self._ban_take_locked(guild_id, uid, take)
+                    pool += take
+            losses = {uid: -n for uid, n in net.items() if n < 0}
+            owed, left = sum(losses.values()), pool
+            for i, (uid, loss) in enumerate(losses.items()):
+                back = left if i == len(losses) - 1 else pool * loss // owed
+                await self._ban_pay_locked(guild_id, uid, back)
+                left -= back
+            await self.conn.execute("UPDATE ban_games SET status='void' WHERE id=?", (game_id,))
+            return pool, owed
+        return await self._ban_commit(work)
 
     async def ban_members(self, guild_id: int) -> dict[int, dict]:
         async with self.lock:
@@ -1626,12 +1853,6 @@ class Database:
             for key, value in fields.items():
                 await self.conn.execute(f"UPDATE ban_members SET {key}=? WHERE guild_id=? AND user_id=?",
                                         (value, guild_id, user_id))
-            await self.conn.commit()
-
-    async def ban_member_clear(self, guild_id: int):
-        async with self.lock:
-            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=?", (guild_id,))
-            await self.conn.execute("DELETE FROM ban_daily WHERE guild_id=?", (guild_id,))
             await self.conn.commit()
 
     async def ban_daily_add(self, guild_id: int, user_id: int, kind: str, day: str) -> int:
