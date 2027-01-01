@@ -752,6 +752,23 @@ class EndingTests(Base):
         members = await self.members()
         self.assertEqual((members[6]["role"], members[5]["role"]), ("leader", "coleader"))
 
+    async def test_the_outlaw_leader_plays_every_two_days(self):
+        await self.begin()
+        await BM.set_leader(self.bot, self.guild, 5, "leader")
+
+        async def report(day):
+            self.posts.clear()
+            await self.go_to_day(day)
+            await BM.check_guild(self.bot, self.guild)
+            return any("every 2 days" in (x or "") for x in self.posts)
+
+        await self.db.ban_daily_add(G, 5, "gamble", "3")
+        self.assertFalse(await report(4))           # day 3 is over, and they have until the end of day 4
+        self.assertFalse(await report(5))           # played on day 3
+        self.assertFalse(await report(6))
+        self.assertTrue(await report(7))            # nothing on days 5 and 6
+        self.assertTrue(any("Team Tipa played 0 of 1" in (x or "") for x in self.posts))
+
     async def test_a_disqualified_player_gets_nothing_from_the_prize(self):
         await self.begin()
         self.assertIn("now leads", await BM.disqualify(self.bot, self.guild, 2))
@@ -917,6 +934,27 @@ class SignupTests(Base):
         self.assertEqual({uid: m["team"] for uid, m in (await self.members()).items()}, {2: "R", 3: "R", REF: "R"})
         await cog.referee.callback(cog, ctx, self.people[2])
         self.assertNotIn(2, await self.members())
+
+    async def test_signups_close_after_four_hours(self):
+        view = await self.start()
+        later = time.time() + 4 * 3600 + 5
+        await BM.check_guild(self.bot, self.guild)
+        self.assertEqual((await self.db.ban_get(G))["phase"], "signup")
+        embed = await banviews.signup_embed(self.bot, self.guild)
+        self.assertIn("Sign-ups close <t:", embed.description)
+        self.assertIn("at least 1 game a day", embed.description)
+        self.assertIn("1 every 2 days", embed.description)
+        await self.press(view.join, 1)
+        with mock.patch("time.time", return_value=later):
+            await BM.check_guild(self.bot, self.guild)          # only one person, so they stay open
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["phase"], st["signup_until"]), ("signup", later + 4 * 3600))
+        self.assertIn("At least 2", self.posts[-1])
+        await self.press(view.join, 2)
+        with mock.patch("time.time", return_value=later + 4 * 3600):
+            await BM.check_guild(self.bot, self.guild)
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["phase"], st["order"]), ("draft", [1, 2]))
 
     async def test_it_needs_two_people(self):
         view = await self.start()

@@ -2,6 +2,10 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    196: [
+        "Changed: BAN match sign-ups stay open for 4 hours, then the team picking starts by itself. Admins can still close them earlier.",
+        "Changed: the Outlaws' leader has to play at least one game every 2 days. Tipa and Azura still need at least one a day each.",
+    ],
     195: [
         "Changed: BAN match games can be played in every channel, except the one with the sign-ups and announcements.",
     ],

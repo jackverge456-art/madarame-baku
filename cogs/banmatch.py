@@ -61,12 +61,13 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "never decide a game their own side is in.\n"
             f"• The smallest stake is **{low}**.\n"
             "• There have to be players from different sides, and everyone presses **Ready** to agree to the stakes.\n"
-            f"• Each team has to play at least **{games}** game{'s' if games != 1 else ''} a day.\n"
+            f"• {A} and {B} each have to play at least **{games}** game{'s' if games != 1 else ''} a day. The Outlaws' leader has to "
+            "play at least one every 2 days.\n"
             "• Working together with another side, or losing on purpose, gets the game nullified and the players disqualified.")),
         "outlaws": ("The Outlaws", "All or nothing", (
             "• An Outlaw can only gamble **everything they have**. The other players match that stake.\n"
             "• An Outlaw who loses it all is **dead** and out of the match.\n"
-            "• Their leader has to play at least one gamble every day. If the leader dies, the co-leader has to.\n"
+            "• Their leader has to play at least one game every 2 days. If the leader dies, the co-leader has to.\n"
             "• If the leader and co-leader are both dead, the Outlaws have lost.\n"
             "• They **can't win** the match. They're there to take the teams' money and knock players out.")),
         "lives": ("Staking lives", "Eliminating each other", (
@@ -186,7 +187,7 @@ class BanMatch(commands.Cog):
                     channel: Optional[discord.TextChannel] = None, prize: commands.Range[int, 0, 10**15] = 0,
                     team_start: commands.Range[int, 0, 10**12] = DEFAULT_TEAM_START,
                     min_bet: Optional[commands.Range[int, 1, 10**12]] = None,
-                    daily_matches: commands.Range[int, 0, 50] = 1):
+                    daily_matches: commands.Range[int, 1, 50] = 1):
         if not await self.admin(ctx):
             return
         g, db = ctx.guild.id, self.bot.db
@@ -216,7 +217,8 @@ class BanMatch(commands.Cog):
             f"**{days} days**. Win item: **{label}**. Prize: {fmt(prize, g)}.\n"
             f"Sign-ups and announcements go in {channel.mention}. Games can be played in **every other channel**, but not there.\n"
             f"Each team starts with {fmt(team_start, g)}. Smallest stake: {fmt(min_bet, g)}. Games per team per day: {daily_matches}.\n\n"
-            "• People sign up with a button, and nobody else is in the match. You close sign-ups when you're ready.\n"
+            "• People sign up with a button, and nobody else is in the match. Sign-ups close after "
+            f"{BM.SIGNUP_SECONDS // 3600} hours, or earlier with `banmatch teams`.\n"
             "• Then the 14 richest who signed up pick a team. The match starts a few minutes after the last pick, "
             "once everyone's open games are finished.\n"
             "• At the start, **every player's cash, bank and debt are put aside** and come back when the match ends. Money they earn in "
@@ -235,11 +237,12 @@ class BanMatch(commands.Cog):
             return await self.say(ctx, problem)
         await banviews.post_signup(self.bot, ctx.guild, channel)
         p = db.prefix(g)
-        await self.say(ctx, f"Sign-ups are open in {channel.mention}.\n"
+        await self.say(ctx, f"Sign-ups are open in {channel.mention} for {BM.SIGNUP_SECONDS // 3600} hours. Then team picking "
+                            "starts by itself.\n"
                             f"• `{p}banmatch add @user tipa` (or `azura`, `outlaws`) puts someone in yourself, and `{p}banmatch remove "
                             "@user` takes them out.\n"
                             f"• `{p}banmatch referee @user` adds a referee, and `{p}banmatch guide #channel` posts the rules.\n"
-                            f"• `{p}banmatch teams` closes sign-ups and starts the team picking.")
+                            f"• `{p}banmatch teams` closes sign-ups early.")
         await self.bot.audit(g, f"⚔️ {ctx.author.mention} opened sign-ups for a BAN match.")
 
     @banmatch.command(name="teams", description="Close the BAN match sign-ups and start the team picking")
@@ -392,6 +395,8 @@ class BanMatch(commands.Cog):
         key = {"minbet": "min_bet", "matches": "daily_matches", "prize": "prize"}.get(setting)
         if key is None:
             return await self.say(ctx, "You can change `minbet`, `matches`, `prize` or `pvp`.")
+        if value == "0" and key == "daily_matches":
+            return await self.say(ctx, "Each team has to play at least 1 game a day.")
         if value == "0" and key != "min_bet":
             number = 0
         else:

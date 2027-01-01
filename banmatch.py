@@ -21,6 +21,7 @@ OUTLAWS = "O"
 REFEREE, DISQUALIFIED = "R", "X"            # not teams: referees who don't play, and disqualified players are out for good
 SIDES = (*TEAMS, OUTLAWS)
 NAMES = {"A": "Team Tipa", "B": "Team Azura", "O": "The Outlaws", "R": "Referees", "X": "Disqualified"}
+SIGNUP_SECONDS = 4 * 3600   # how long sign-ups stay open
 PICK_SECONDS = 5 * 60       # how long each of the richest players has to choose a team
 VOTE_SECONDS = 12 * 3600    # how long a team has to vote for a new leader when theirs is out
 LEADER_FINE = 20            # percent of its money a team loses when its leader is eliminated
@@ -314,7 +315,8 @@ async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, c
         await db.ban_reset(g)
         await db.ban_set(g, active=1, phase="signup", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
                          team_start=team_start, winner=None, item_name=item_label, days=days, min_bet=min_bet, daily_matches=daily_matches,
-                         pvp=False, host=host_id, role_id=old.get("role_id"), signed=[], order=[], rest=[])
+                         pvp=False, host=host_id, role_id=old.get("role_id"), signed=[], order=[], rest=[],
+                         signup_until=time.time() + SIGNUP_SECONDS)
     return None
 
 
@@ -365,10 +367,14 @@ async def close_signups(bot, guild) -> str | None:
 def signup_text(guild, st: dict, members: dict) -> str:
     signed = st["signed"]
     names = ", ".join(who(guild, uid) + (f" ({NAMES[members[uid]['team']]})" if members.get(uid, {}).get("team") in SIDES else "") for uid in signed[:50])
-    return (f"Only people who sign up play. Get **{item_name(st)}** first to win the prize of **{fmt(st['prize'], guild.id)}**.\n\n"
+    return (f"Only people who sign up play. Get **{item_name(st)}** first to win"
+            + (f" the prize of **{fmt(st['prize'], guild.id)}**" if st["prize"] else "") + ".\n\n"
             f"• It lasts **{st['days']} days**. During it, your own money is **put aside** and you play with match money. "
             "You get your own money back when it ends.\n"
-            f"• The {TEAM_SIZE * 2} richest who sign up pick {NAMES['A']} or {NAMES['B']}. The others play as {NAMES[OUTLAWS]}, who can't win.\n\n"
+            f"• The {TEAM_SIZE * 2} richest who sign up pick {NAMES['A']} or {NAMES['B']}. The others play as {NAMES[OUTLAWS]}, who can't win.\n"
+            f"• {NAMES['A']} and {NAMES['B']} each have to play **at least {st['daily_matches']} game"
+            f"{'s' if st['daily_matches'] != 1 else ''} a day**. The Outlaws' leader has to play **at least 1 every 2 days**.\n\n"
+            + (f"⏳ Sign-ups close <t:{int(st['signup_until'])}:R>.\n\n" if st.get("phase") == "signup" and st.get("signup_until") else "") +
             f"**Signed up ({len(signed)}):** {names or 'nobody yet'}" + (f" and {len(signed) - 50} more" if signed[50:] else ""))
 
 
@@ -901,12 +907,32 @@ def standings(money: dict[str, int], g: int) -> str:
     return "\n".join(f"**{NAMES[t]}**: {fmt(v, g)}" for t, v in money.items())
 
 
+async def _signup_timer(bot, guild, st: dict):
+    """Sign-ups close by themselves. With too few people they stay open for another round."""
+    db, g, now = bot.db, guild.id, time.time()
+    if st.get("signup_until") and now < st["signup_until"]:
+        return
+    import banviews
+    problem = await banviews.close_signups(bot, guild) if st.get("signup_until") else None
+    if st.get("signup_until") and problem is None:
+        return
+    st = await db.ban_get(g)
+    if not st["active"] or st.get("phase") != "signup":
+        return                                      # an admin closed or stopped it meanwhile
+    await db.ban_set(g, signup_until=now + SIGNUP_SECONDS)
+    await banviews.refresh_signup(bot, guild)
+    if problem:
+        await announce(bot, guild, st, f"{problem} Sign-ups stay open until <t:{int(now + SIGNUP_SECONDS)}:t>.")
+
+
 async def check_guild(bot, guild: discord.Guild):
     """Runs every minute: team picking, daily reports, the Outlaws' vote, and every way to win."""
     db, g = bot.db, guild.id
     st = await db.ban_get(g)
     if not st or not st["active"]:
         return
+    if st.get("phase") == "signup":
+        return await _signup_timer(bot, guild, st)
     if st.get("phase") == "draft":
         members = await db.ban_members(g)
         if not unplaced(st, members):
@@ -982,8 +1008,11 @@ async def _daily(bot, guild, st: dict, members: dict):
             if played < st.get("daily_matches", 0):
                 lines.append(f"⚠️ {NAMES[team]} played {played} of {st['daily_matches']} required games.")
         boss = acting_leader(members, OUTLAWS)
-        if st.get("elected") and boss and today > 3 and not await db.ban_daily_get(g, boss, "gamble", day):
-            lines.append(f"⚠️ **{who(guild, boss)}** leads the Outlaws and has to gamble every day, but didn't.")
+        if st.get("elected") and boss and (today - 1) % 2 == 0:         # one game every 2 days: days 3-4, 5-6 and so on
+            # a leader who died in those days played, so whoever took over isn't blamed
+            leaders = [boss] + [uid for uid, m in members.items() if m["team"] == OUTLAWS and m["dead"] and m["role"] == "leader"]
+            if not sum([await db.ban_daily_get(g, uid, "gamble", str(d)) for uid in leaders for d in (today - 2, today - 1)]):
+                lines.append(f"⚠️ **{who(guild, boss)}** leads the Outlaws and has to play at least one game every 2 days, but didn't.")
         lines = [f"**Day {day} is over.**"] + (lines or ["Every side played its required games."])
         if today == 2 and alive(members, OUTLAWS) and not st.get("elected"):
             lines.append(f"🏴 Outlaws, choose your leaders today: `{db.prefix(g)}protoporpos vote @player`")
