@@ -205,6 +205,14 @@ async def gate(bot, ctx) -> str | None:
     return None
 
 
+async def locked(db, guild_id: int, user_id: int) -> bool:
+    """Is this person playing in a running match, with their own money put aside?"""
+    if await running(db, guild_id) is None:
+        return False
+    member = (await db.ban_members(guild_id)).get(user_id)
+    return member is not None and member["team"] != REFEREE
+
+
 async def join_reason(db, guild_id: int, user_id: int, pvp: bool = False, host: int | None = None) -> str | None:
     """Joining someone else's game with a button follows the same rule as starting one. host is whose game it is."""
     st = await running(db, guild_id)
@@ -594,6 +602,7 @@ async def member_left(bot, guild, user_id: int):
         if st.get("phase") == "draft":
             if user_id not in (*st["order"], *st["rest"]):
                 return
+            picker = user_id in st["order"]
             text = None if await drop_picker(bot, guild, st, user_id) else \
                 "Team picking was called off. There aren't enough players left."
         else:
@@ -603,7 +612,7 @@ async def member_left(bot, guild, user_id: int):
                 return
             text = "\n".join([f"🚪 <@{user_id}> ({NAMES[m['team']]}) left the server and is out of the match."]
                              + await _take_out(bot, guild, members, user_id, pass_money=True))
-    if st.get("phase") == "draft":
+    if st.get("phase") == "draft" and picker:       # not for every future Outlaw who leaves: it pings whoever's turn it is
         import banviews
         await banviews.refresh_draft(bot, guild)
     if text:

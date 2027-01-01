@@ -314,12 +314,11 @@ class BanMatch(commands.Cog):
                 if member.id in st["order"] and len(st["order"]) <= 2:
                     return await self.say(ctx, "At least 2 players have to pick teams. Use `banmatch stop` to call it off.")
                 await BM.drop_picker(self.bot, ctx.guild, st, member.id)
-            else:
-                await db.ban_remove(g, member.id)
             lines = []
-            if m is not None and st.get("phase") != "draft" and m["team"] in BM.SIDES:
-                members.pop(member.id)
-                lines = await BM._succession(self.bot, ctx.guild, members, member.id, m["team"], pass_money=False)
+            if st.get("phase") != "draft":
+                if m["team"] in BM.SIDES:       # their match money goes to the team's leader before they get their own back
+                    lines = await BM._take_out(self.bot, ctx.guild, members, member.id, pass_money=True)
+                await db.ban_remove(g, member.id)
         await BM.give_role(ctx.guild, st, member.id, False)
         if st.get("phase") == "draft":
             await banviews.refresh_draft(self.bot, ctx.guild)

@@ -1716,6 +1716,23 @@ class Database:
             await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=?", (guild_id, user_id))
         await self._ban_commit(work)
 
+    async def adjust_own_bank(self, guild_id: int, user_id: int, delta: int) -> int:
+        """Change someone's own bank, which is put aside while they play in a BAN match. Returns the change applied."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT bank FROM ban_wallets WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            row = await cur.fetchone()
+            if row is None:
+                applied = await self._adjust_locked(guild_id, user_id, delta, "bank")
+            else:
+                cap = self.settings(guild_id)["max_bank"]
+                new = max(min(row[0], 0), row[0] + delta)
+                if cap is not None and delta > 0:
+                    new = max(row[0], min(new, cap))
+                applied = new - row[0]
+                await self.conn.execute("UPDATE ban_wallets SET bank=? WHERE guild_id=? AND user_id=?", (new, guild_id, user_id))
+            await self.conn.commit()
+            return applied
+
     async def ban_wallet_cash_lost(self, guild_id: int, user_id: int):
         """A player left the server: the cash they had put aside goes to 0, and the bank stays."""
         async with self.lock:

@@ -71,7 +71,7 @@ async def draft_embed(bot, guild) -> discord.Embed:
 
 async def ping_picker(guild, st: dict, members: dict, channel):
     waiting = [uid for uid in st["order"] if uid not in members]
-    if waiting and st.get("phase") == "draft":
+    if waiting and st["active"] and st.get("phase") == "draft":
         try:
             await channel.send(f"<@{waiting[0]}>, it's your turn to pick a team.", delete_after=BM.PICK_SECONDS,
                                allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=waiting[0])]))
@@ -84,7 +84,7 @@ async def refresh_draft(bot, guild):
     channel = guild.get_channel((st or {}).get("draft_channel") or 0)
     if channel is None:
         return
-    view = {} if st.get("phase") == "draft" else {"view": None}
+    view = {} if st["active"] and st.get("phase") == "draft" else {"view": None}
     try:
         await channel.get_partial_message(st["draft_message"]).edit(embed=await draft_embed(bot, guild), **view)
     except discord.HTTPException:

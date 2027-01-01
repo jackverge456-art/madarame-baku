@@ -8,6 +8,8 @@ import logging
 
 import discord
 
+import banmatch
+
 GAMES = ["duel", "pet duel", "rock paper scissors", "diceduel", "carduel", "oddeven", "quickdraw", "nim", "closest"]
 
 _bot = None
@@ -43,6 +45,8 @@ async def on_result(db, guild_id: int, winner_id: int | None, loser_id: int | No
     if winner_id is None or loser_id is None or winner_id == loser_id:
         return 0
     try:
+        if await banmatch.locked(db, guild_id, winner_id):
+            return 0                    # a BAN match player can't turn a bounty into match money, so it stays open
         claims = await db.bounty_claim(guild_id, loser_id, winner_id, game)
         total = sum(amount for _id, amount, _placer in claims)
         if total:

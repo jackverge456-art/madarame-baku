@@ -233,6 +233,9 @@ class TeamTests(Base):
         await BM.member_left(self.bot, self.guild, 1)
         st = await self.db.ban_get(G)
         self.assertEqual(st["order"], [2, 3, 4])
+        with mock.patch("banviews.refresh_draft", mock.AsyncMock()) as refresh:
+            await BM.member_left(self.bot, self.guild, 7)       # only a future Outlaw, so nobody is pinged again
+            refresh.assert_not_awaited()
         self.assertGreater(st["deadline"], time.time())         # the next one gets the full time
         await BM.pick(self.bot, self.guild, 2, "A")
         await BM.member_left(self.bot, self.guild, 2)           # the only one on Tipa
@@ -244,9 +247,13 @@ class TeamTests(Base):
 
     async def test_too_few_pickers_left_calls_it_off(self):
         await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await banviews.post_draft(self.bot, self.guild, self.channel)
         for uid in (1, 2, 3):
+            self.posts.clear()
             await BM.member_left(self.bot, self.guild, uid)
         self.assertFalse((await self.db.ban_get(G))["active"])
+        self.assertFalse(any("your turn" in (x or "") for x in self.posts))
+        self.assertIsNone(self.channel.get_partial_message.return_value.edit.call_args.kwargs["view"])
 
 
 class RuleTests(Base):
@@ -316,6 +323,25 @@ class RuleTests(Base):
         await ChallengeView.accept(view, inter, None)
         self.assertIn("outside", inter.response.send_message.call_args.args[0])
         self.assertEqual(await self.money(1), 5_000)
+
+    async def test_invite_rewards_stay_out_of_the_match(self):
+        await self.begin()
+        self.assertEqual(await self.db.adjust_own_bank(G, 1, 500), 500)
+        self.assertEqual(await self.money(1), 5_000)
+        self.assertEqual(await self.db.adjust_own_bank(G, 1, -10**9), -(self.own[1][1] + 500))      # never below 0
+        self.assertEqual(await self.db.adjust_own_bank(G, 1, 70), 70)
+        self.assertEqual(await self.db.adjust_own_bank(G, HOST, 50), 50)
+        self.assertEqual(await self.db.accounts(G, HOST), (self.own[HOST][0], 50))
+        await BM.stop(self.bot, self.guild)
+        self.assertEqual(await self.db.accounts(G, 1), (self.own[1][0], 70))
+
+    async def test_a_bounty_cant_become_match_money(self):
+        import bounty_market
+        await self.begin()
+        with mock.patch.object(self.db, "bounty_claim", mock.AsyncMock(return_value=[(1, 900, HOST)])) as claim:
+            self.assertEqual(await bounty_market.on_result(self.db, G, 1, 2, "duel"), 0)
+            claim.assert_not_awaited()
+            self.assertEqual(await bounty_market.on_result(self.db, G, HOST, 2, "duel"), 900)
 
     async def test_a_leader_who_leaves_the_server(self):
         from cogs.economy import Economy
@@ -737,6 +763,8 @@ class CommandTests(Base):
         await cog.remove.callback(cog, self.command_ctx(HOST), self.people[1])
         self.assertEqual(await self.db.accounts(G, 1), self.own[1])
         self.assertEqual(BM.acting_leader(await self.members(), "A"), 3)
+        self.assertEqual(await self.money(3), 10_000)           # the team keeps the match money
+        self.assertNotIn(1, await self.members())
         await cog.add.callback(cog, self.command_ctx(HOST), self.people[1], "tipa")
         self.assertEqual(await self.money(1), 0)
         await BM.stop(self.bot, self.guild)

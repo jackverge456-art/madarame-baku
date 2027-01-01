@@ -6,6 +6,8 @@ CHANGELOG = {
         "Fixed: BAN match players and people outside the match can't play each other for coins, and teammates can't either. Match money stays in the match.",
         "Fixed: `pet sellspares` is closed for BAN match players, like the other ways to sell pets.",
         "Fixed: a BAN match player who leaves the server is out of the match. Before, a leader who left could leave it stuck.",
+        "Fixed: invite rewards go to a player's own money during a BAN match, not their match money.",
+        "Fixed: `banmatch remove` passes the player's match money to their team's leader. Before, it was lost.",
         "Fixed: if a team loses one of its Protoporos nightmare players, it can pick again after the first game. Before, the nightmare got stuck.",
         "Fixed: `russian roulette` and referee games work in the Protoporos nightmare.",
         "Fixed: with fewer than 14 players picking, both teams get players, so nobody wins at the start against an empty team.",
