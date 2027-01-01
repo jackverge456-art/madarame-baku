@@ -1,4 +1,4 @@
-"""The BAN match: a week-long event for the whole server. Two teams of up to 7 (Tipa and Azura) and the Outlaws.
+"""The BAN match: a week-long event for everyone who signs up. Two teams of up to 7 (Tipa and Azura) and the Outlaws.
 
 Players' own money is put aside when the match starts and comes back when it ends, so the match money is separate.
 It is won by the first leader to own the target item, by the Protoporos nightmare (see check_guild), or by the leader
@@ -51,9 +51,9 @@ class BanMatchBlocked(commands.CheckFailure):
 # ---------------------------------------------------------------- state
 
 async def running(db, guild_id: int) -> dict | None:
-    """The match, once play has begun (not while teams are still being picked)."""
+    """The match, once play has begun (not during sign-ups or while teams are being picked)."""
     st = await db.ban_get(guild_id)
-    return st if st and st["active"] and st.get("phase", "main") != "draft" else None
+    return st if st and st["active"] and st.get("phase", "main") not in ("signup", "draft") else None
 
 
 def day_no(st: dict, now: float | None = None) -> int:
@@ -282,31 +282,81 @@ async def rob_reason(db, guild_id: int, robber: int, target: int) -> str | None:
     return None
 
 
-# ---------------------------------------------------------------- start: teams are picked, richest first
+# ---------------------------------------------------------------- start: people sign up, then teams are picked, richest first
 
 async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, channel_id: int, prize: int,
                 team_start: int, min_bet: int, daily_matches: int, item_label: str | None = None) -> str | None:
-    """Open team picking. The richest 14 (by bank) choose a team in order. Returns a problem, or None."""
+    """Open sign-ups. Only people who sign up, or who an admin adds, play. Returns a problem, or None."""
     db, g = bot.db, guild.id
     async with LOCKS[g]:
         if (await db.ban_get(g) or {}).get("active"):
             return "A BAN match is already running. `banmatch stop` ends it."
-        referees = {uid for uid, m in (await db.ban_members(g)).items() if m["team"] == REFEREE}
-        ranked = [uid for uid in await db.ban_rank(g)
-                  if (m := guild.get_member(uid)) and not m.bot and uid != host_id and uid not in referees]
-        if len(ranked) < 2:
-            return "There aren't enough players with money yet. At least 2 are needed."
         old = await db.ban_get(g) or {}
         await db.ban_reset(g)
-        await db.ban_set(g, active=1, phase="draft", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
+        await db.ban_set(g, active=1, phase="signup", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
                          team_start=team_start, winner=None, item_name=item_label, days=days, min_bet=min_bet, daily_matches=daily_matches,
-                         pvp=False, host=host_id, role_id=old.get("role_id"), order=ranked[:TEAM_SIZE * 2],
-                         rest=ranked[TEAM_SIZE * 2:], deadline=time.time() + PICK_SECONDS)
+                         pvp=False, host=host_id, role_id=old.get("role_id"), signed=[], order=[], rest=[])
     return None
 
 
+async def sign_up(db, guild_id: int, user_id: int, on: bool) -> str | None:
+    """Someone signs up, or takes their name off again. Returns a problem, or None."""
+    async with LOCKS[guild_id]:
+        st, members = await db.ban_get(guild_id), await db.ban_members(guild_id)
+        if not st or not st["active"] or st.get("phase") != "signup":
+            return "Sign-ups are closed."
+        if on and user_id == st["host"]:
+            return "You're running this match, so you can't play in it."
+        if on and members.get(user_id, {}).get("team") == REFEREE:
+            return "You're a referee, so you can't play. An admin can remove you as a referee first."
+        if on == (user_id in st["signed"]):
+            return "You've already signed up." if on else "You haven't signed up."
+        await _sign_locked(db, guild_id, st, members, user_id, on)
+    return None
+
+
+async def _sign_locked(db, guild_id: int, st: dict, members: dict, user_id: int, on: bool, team: str | None = None):
+    signed = [uid for uid in st["signed"] if uid != user_id] + ([user_id] if on else [])
+    await db.ban_set(guild_id, signed=signed)
+    if user_id in members and members[user_id]["team"] != REFEREE:
+        await db.ban_remove(guild_id, user_id)      # the side an admin had put them on
+    if on and team:
+        await db.ban_member_set(guild_id, user_id, team=team, role="")
+
+
+async def close_signups(bot, guild) -> str | None:
+    """Start team picking with the people who signed up. Those an admin has put on a side already stay there, and the richest
+    of the others (by bank) pick the places that are left. Returns a problem, or None."""
+    db, g = bot.db, guild.id
+    async with LOCKS[g]:
+        st, members = await db.ban_get(g), await db.ban_members(g)
+        if not st or not st["active"] or st.get("phase") != "signup":
+            return "Sign-ups aren't open."
+        signed = [uid for uid in st["signed"] if (m := guild.get_member(uid)) and not m.bot]
+        rank = {uid: i for i, uid in enumerate(await db.ban_rank(g))}
+        ranked = sorted(signed, key=lambda uid: rank.get(uid, len(rank)))
+        placed = [uid for uid in ranked if uid in members and members[uid]["team"] in TEAMS]
+        free = [uid for uid in ranked if uid not in members]
+        order = placed + free[:max(0, TEAM_SIZE * 2 - len(placed))]
+        if len(order) < 2:
+            return "At least 2 people have to sign up for the teams."
+        await db.ban_set(g, phase="draft", order=order, rest=[uid for uid in ranked if uid not in order],
+                         deadline=time.time() + PICK_SECONDS)
+    return None
+
+
+def signup_text(guild, st: dict, members: dict) -> str:
+    signed = st["signed"]
+    names = ", ".join(who(guild, uid) + (f" ({NAMES[members[uid]['team']]})" if uid in members else "") for uid in signed[:50])
+    return (f"Only people who sign up play. Get **{item_name(st)}** first to win the prize of **{fmt(st['prize'], guild.id)}**.\n\n"
+            f"• It lasts **{st['days']} days**. During it, your own money is **put aside** and you play with match money. "
+            "You get your own money back when it ends.\n"
+            f"• The {TEAM_SIZE * 2} richest who sign up pick {NAMES['A']} or {NAMES['B']}. The others play as {NAMES[OUTLAWS]}, who can't win.\n\n"
+            f"**Signed up ({len(signed)}):** {names or 'nobody yet'}" + (f" and {len(signed) - 50} more" if signed[50:] else ""))
+
+
 def team_cap(st: dict) -> int:
-    """With fewer than 14 players picking, each team gets half of them, so no team can end up empty."""
+    """With fewer than 14 players on the teams, each team gets half of them, so no team can end up empty."""
     return min(TEAM_SIZE, -(-len(st["order"]) // 2))
 
 
@@ -323,7 +373,7 @@ def draft_text(guild, st: dict, members: dict) -> str:
     else:
         lines.append("\n**Everyone has picked.** Games are closed now. The match starts in a few minutes, once every open game "
                      "is finished.")
-    lines.append(f"\nThe richest {TEAM_SIZE * 2} pick in order, richest first. Everyone else joins {NAMES[OUTLAWS]}. "
+    lines.append(f"\nThe richest who signed up pick in order, richest first. The others who signed up join {NAMES[OUTLAWS]}. "
                  "If a player is too slow, they're put on the smaller team.")
     return "\n".join(lines)
 
@@ -427,7 +477,7 @@ async def set_leader(bot, guild: discord.Guild, user_id: int, role: str) -> str:
             return "That member isn't on a team in the BAN match."
         if m["dead"]:
             return "That player is out of the match."
-        if await owns(db, guild, user_id, st["item"]):
+        if m["team"] in TEAMS and await owns(db, guild, user_id, st["item"]):
             return (f"{who(guild, user_id)} already owns the item that wins the match, so they can't lead. "
                     "Pick someone else.")
         for uid, other in members.items():
@@ -564,7 +614,7 @@ async def disqualify(bot, guild, user_id: int) -> str:
     async with LOCKS[g]:
         st, members = await db.ban_get(g), await db.ban_members(g)
         m = members.get(user_id)
-        if not st or not st["active"] or st.get("phase") == "draft" or m is None or m["team"] not in SIDES:
+        if not st or not st["active"] or st.get("phase") in ("signup", "draft") or m is None or m["team"] not in SIDES:
             return "That member isn't playing in the BAN match."
         lines = await _take_out(bot, guild, members, user_id, pass_money=False)
     await give_role(guild, st, user_id, False)
@@ -598,6 +648,10 @@ async def member_left(bot, guild, user_id: int):
     async with LOCKS[g]:
         st, members = await db.ban_get(g), await db.ban_members(g)
         if not st or not st["active"]:
+            return
+        if st.get("phase") == "signup":
+            if user_id in st["signed"]:
+                await _sign_locked(db, g, st, members, user_id, False)
             return
         if st.get("phase") == "draft":
             if user_id not in (*st["order"], *st["rest"]):
@@ -777,10 +831,12 @@ async def check_guild(bot, guild: discord.Guild):
                 return await _finish(bot, guild, st, other, f"everyone on {NAMES[team]} is eliminated")
         if st.get("proto"):
             return                                  # from here only the best of three decides it
+        if not alive(members, "A") and not alive(members, "B"):
+            return await _finish(bot, guild, st, None, "Everyone on both teams is eliminated.")
         defeated = outlaws_defeated(st, members)
-        for side in SIDES:
+        for side in TEAMS:                          # the Outlaws can't win
             uid = acting_leader(members, side)
-            if uid and uid not in st.get("owners", []) and not (side == OUTLAWS and defeated) and await owns(db, guild, uid, st["item"]):
+            if uid and uid not in st.get("owners", []) and await owns(db, guild, uid, st["item"]):
                 return await _finish(bot, guild, st, side, f"{who(guild, uid)} got {item_name(st)}")
         money = await leader_money(db, g, members)
         if defeated:
@@ -799,8 +855,7 @@ async def check_guild(bot, guild: discord.Guild):
                     "• Player 1 plays game 1, and so on. A referee runs each game.")
         if time.time() < st["end"]:
             return
-        if defeated:
-            money.pop(OUTLAWS)
+        money.pop(OUTLAWS)
         best = max(money.values())
         leading = [t for t in money if money[t] == best]
         if best > 0 and len(leading) == 1:

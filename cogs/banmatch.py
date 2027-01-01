@@ -30,15 +30,18 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
     fund = fmt(st.get("team_start") or DEFAULT_TEAM_START, g)
     return {
         "win": ("How to win", "The four ways the match can end", (
-            f"• **Get the item:** the first side whose **leader** owns **{item}** wins.\n"
-            f"• **Money:** if time runs out, the side whose leader has the most money wins (cash and bank). Only the leader's "
+            f"• **Get the item:** the first team whose **leader** owns **{item}** wins.\n"
+            f"• **Money:** if time runs out, the team whose leader has the most money wins (cash and bank). Only the leader's "
             "money counts, so send yours to them.\n"
             "• **Elimination:** if everyone on one team is eliminated, the other team wins.\n"
             "• **The Protoporos nightmare:** a best of three that decides everything. See its own topic.\n\n"
-            "Everyone on the winning side gets an equal share of the prize. Disqualified players get nothing.")),
+            f"Only {A} and {B} can win. {O} can't.\n"
+            "Everyone on the winning team gets an equal share of the prize. Disqualified players get nothing.")),
         "teams": ("Teams", "Who is on which side, and leaders", (
-            f"• The {BM.TEAM_SIZE * 2} richest players by bank choose **{A}** or **{B}**, richest first. Each team holds {BM.TEAM_SIZE}.\n"
-            f"• Everyone else is in **{O}**.\n"
+            "• **Only people who sign up play.** Press **I want to play** when sign-ups open.\n"
+            f"• The {BM.TEAM_SIZE * 2} richest who sign up (by bank) choose **{A}** or **{B}**, richest first. Each team holds "
+            f"{BM.TEAM_SIZE}. Admins can also put people on a side themselves.\n"
+            f"• The others who sign up are in **{O}**.\n"
             "• Admins choose the leaders of the two teams.\n"
             f"• The Outlaws vote for a leader and co-leader on day 2 with `{p}protoporpos vote @player`. Most votes leads, second "
             "place is co-leader.\n"
@@ -63,7 +66,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• An Outlaw who loses it all is **dead** and out of the match.\n"
             "• Their leader has to play at least one gamble every day. If the leader dies, the co-leader has to.\n"
             "• If the leader and co-leader are both dead, the Outlaws have lost.\n"
-            "• They can win too, with the item or the most money, the same way as the teams.")),
+            "• They **can't win** the match. They're there to take the teams' money and knock players out.")),
         "lives": ("Staking lives", "Eliminating each other", (
             "• Before a game starts, any player at the table can press **Stake lives**.\n"
             "• It only counts if **everyone** presses Ready after that. Nobody's life is staked without their agreement.\n"
@@ -88,7 +91,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
 def guide_embed(p: str, st: dict, g: int) -> discord.Embed:
     running = bool(st.get("active"))
     e = discord.Embed(title="⚔️ The BAN match", color=discord.Color.gold(), description=(
-        f"The whole server splits into **{BM.NAMES['A']}**, **{BM.NAMES['B']}** and **{BM.NAMES['O']}**. Play the other sides, "
+        f"Everyone who signs up is split into **{BM.NAMES['A']}**, **{BM.NAMES['B']}** and **{BM.NAMES['O']}**. Play the other sides, "
         "build up your leader's money, and be the first to get the item.\n\nPick a topic below to read the rules. Only you can "
         "see your answer."))
     if st.get("item"):
@@ -136,7 +139,7 @@ class ConfirmStart(discord.ui.View):
         await interaction.response.send_message("Only the admin who typed the command can confirm it.", ephemeral=True)
         return False
 
-    @discord.ui.button(label="Start the match", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Open sign-ups", style=discord.ButtonStyle.danger)
     async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.ok = True
         await interaction.response.defer()
@@ -170,10 +173,10 @@ class BanMatch(commands.Cog):
         if await self.admin(ctx):
             await self.status(ctx)
 
-    @banmatch.command(name="start", description="Start a BAN match: the richest 14 pick a team, the rest are Outlaws")
+    @banmatch.command(name="start", description="Open sign-ups for a BAN match")
     @commands.guild_only()
     @app_commands.describe(days="How long it lasts (usually 7)", item="The item that wins it", channel="Where games are played",
-                           prize="Coins split between the winning side (0 for none)",
+                           prize="Coins split between the winning team (0 for none)",
                            team_start="Coins each team starts with, split between its players (default 10,000,000)",
                            min_bet="The smallest stake in a game", daily_matches="Games each team has to play a day")
     async def start(self, ctx: commands.Context, days: commands.Range[int, 1, 30], item: str,
@@ -206,12 +209,13 @@ class BanMatch(commands.Cog):
             return await self.say(ctx, f"With {BM.TEAM_SIZE} players on a team, each starts with {fmt(share, g)}. The smallest stake "
                                        "has to be lower than that.")
         view = ConfirmStart(ctx.author.id)
-        prompt = await ctx.send(embed=discord.Embed(title="⚔️ Start the BAN match?", color=discord.Color.orange(), description=(
+        prompt = await ctx.send(embed=discord.Embed(title="⚔️ Open sign-ups for the BAN match?", color=discord.Color.orange(), description=(
             f"**{days} days** in {channel.mention}. Win item: **{label}**. Prize: {fmt(prize, g)}.\n"
             f"Each team starts with {fmt(team_start, g)}. Smallest stake: {fmt(min_bet, g)}. Games per team per day: {daily_matches}.\n\n"
-            "• The 14 richest players pick a team first. The match starts a few minutes after the last pick, "
+            "• People sign up with a button, and nobody else is in the match. You close sign-ups when you're ready.\n"
+            "• Then the 14 richest who signed up pick a team. The match starts a few minutes after the last pick, "
             "once everyone's open games are finished.\n"
-            "• Then **every player's cash, bank and debt are put aside** and come back when the match ends. Money they earn in "
+            "• At the start, **every player's cash, bank and debt are put aside** and come back when the match ends. Money they earn in "
             "the match doesn't carry over.\n"
             "• You aren't placed in the match, and neither are the referees (`banmatch referee @user`).")), view=view)
         await view.wait()
@@ -225,11 +229,20 @@ class BanMatch(commands.Cog):
                                  daily_matches, label)
         if problem:
             return await self.say(ctx, problem)
-        await banviews.post_draft(self.bot, ctx.guild, channel)
+        await banviews.post_signup(self.bot, ctx.guild, channel)
         p = db.prefix(g)
-        await self.say(ctx, f"Team picking is open in {channel.mention}. Next: `{p}banmatch leader @user` for each team, "
-                            f"`{p}banmatch referee @user`, and `{p}banmatch guide #channel` to post the rules.")
-        await self.bot.audit(g, f"⚔️ {ctx.author.mention} started a BAN match.")
+        await self.say(ctx, f"Sign-ups are open in {channel.mention}.\n"
+                            f"• `{p}banmatch add @user tipa` (or `azura`, `outlaws`) puts someone in yourself, and `{p}banmatch remove "
+                            "@user` takes them out.\n"
+                            f"• `{p}banmatch referee @user` adds a referee, and `{p}banmatch guide #channel` posts the rules.\n"
+                            f"• `{p}banmatch teams` closes sign-ups and starts the team picking.")
+        await self.bot.audit(g, f"⚔️ {ctx.author.mention} opened sign-ups for a BAN match.")
+
+    @banmatch.command(name="teams", description="Close the BAN match sign-ups and start the team picking")
+    @commands.guild_only()
+    async def teams(self, ctx: commands.Context):
+        if await self.admin(ctx):
+            await self.say(ctx, await banviews.close_signups(self.bot, ctx.guild) or "Sign-ups are closed. Team picking has started.")
 
     @banmatch.command(name="leader", description="Make someone the leader of their side")
     @commands.guild_only()
@@ -260,6 +273,8 @@ class BanMatch(commands.Cog):
             if mine is not None and mine["team"] == BM.REFEREE:
                 await db.ban_remove(g, member.id)
                 return await self.say(ctx, f"{member.display_name} is no longer a referee.")
+            if st.get("active") and st.get("phase") == "signup" and member.id in st["signed"]:
+                return await self.say(ctx, f"{member.display_name} signed up to play. Use `banmatch remove` on them first.")
             draft = st.get("active") and st.get("phase") == "draft"
             picking = draft and member.id in st["order"]
             if mine is None and draft and member.id in st["rest"]:      # not placed yet, so they can still become one
@@ -269,7 +284,7 @@ class BanMatch(commands.Cog):
             await db.ban_member_set(g, member.id, team=BM.REFEREE, role="", robber=0, dead=0)
         await self.say(ctx, f"{member.display_name} is now a referee and won't play. Their commands: `{db.prefix(g)}banref`")
 
-    @banmatch.command(name="add", description="Add someone to a running BAN match: tipa, azura or outlaws")
+    @banmatch.command(name="add", description="Put someone in the BAN match: tipa, azura or outlaws")
     @commands.guild_only()
     async def add(self, ctx: commands.Context, member: discord.Member, team: str):
         if not await self.admin(ctx):
@@ -279,9 +294,19 @@ class BanMatch(commands.Cog):
         if side is None:
             return await self.say(ctx, "The side is `tipa`, `azura` or `outlaws`.")
         async with BM.LOCKS[g]:
-            st, members = await BM.running(db, g), await db.ban_members(g)
+            st, members = await db.ban_get(g), await db.ban_members(g)
+            if st and st["active"] and st.get("phase") == "signup":
+                mine = members.get(member.id, {}).get("team")
+                if member.bot or mine == BM.REFEREE or member.id == st["host"]:
+                    return await self.say(ctx, f"{member.display_name} can't play. Referees, bots and whoever started the match don't.")
+                if side in BM.TEAMS and mine != side and sum(1 for m in members.values() if m["team"] == side) >= BM.TEAM_SIZE:
+                    return await self.say(ctx, f"{BM.NAMES[side]} is full.")
+                await BM._sign_locked(db, g, st, members, member.id, True, side)
+                await banviews.refresh_signup(self.bot, ctx.guild)
+                return await self.say(ctx, f"{member.display_name} is signed up for {BM.NAMES[side]}.")
+            st = await BM.running(db, g)
             if st is None:
-                return await self.say(ctx, "No BAN match is being played right now.")
+                return await self.say(ctx, "You can add people during sign-ups, or once the match has begun.")
             if member.bot or member.id in members:
                 return await self.say(ctx, f"{member.display_name} is already part of the match.")
             if side in BM.TEAMS and sum(1 for m in members.values() if m["team"] == side) >= BM.TEAM_SIZE:
@@ -305,6 +330,12 @@ class BanMatch(commands.Cog):
             st, members = await db.ban_get(g), await db.ban_members(g)
             if not st or not st["active"]:
                 return await self.say(ctx, "No BAN match is running.")
+            if st.get("phase") == "signup":
+                if member.id not in st["signed"]:
+                    return await self.say(ctx, f"{member.display_name} hasn't signed up.")
+                await BM._sign_locked(db, g, st, await db.ban_members(g), member.id, False)
+                await banviews.refresh_signup(self.bot, ctx.guild)
+                return await self.say(ctx, f"{member.display_name} is off the sign-up list.")
             if (g, member.id) in BM.BUSY or BM.in_game(g, [member.id]):
                 return await self.say(ctx, f"{member.display_name} is in a game. Let it finish, or call it off first with `banref void`.")
             picking = st.get("phase") == "draft" and member.id in (*st["order"], *st["rest"])
@@ -404,6 +435,8 @@ class BanMatch(commands.Cog):
             last = BM.NAMES.get(st["winner"], st["winner"]) if st and st["winner"] else None
             return await self.say(ctx, "No BAN match is running." + (f" Last result: {last}." if last else ""))
         members = await db.ban_members(g)
+        if st.get("phase") == "signup":
+            return await ctx.send(embed=await banviews.signup_embed(self.bot, ctx.guild), allowed_mentions=NO_MENTIONS)
         if st.get("phase") == "draft":
             return await ctx.send(embed=discord.Embed(title="⚔️ BAN match: picking teams", color=discord.Color.orange(),
                                                       description=BM.draft_text(ctx.guild, st, members)), allowed_mentions=NO_MENTIONS)
@@ -520,7 +553,7 @@ class BanMatch(commands.Cog):
             f"`{p}rr <bet> [bullets]`: open a Russian roulette table against other sides\n"
             f"`{p}give @teammate <amount>`: send money to your own side, once a day\n"
             f"`{p}collect`, `{p}work`, `{p}daily` and the other income commands: earn money\n"
-            f"`{p}buy <item>`: a leader who buys the target item wins the match"))
+            f"`{p}buy <item>`: a team leader who buys the target item wins the match"))
         e.add_field(name="At a game table", inline=False, value=(
             "**Ready**: agree to the stakes shown\n**Stake lives**: the loser is also eliminated, if everyone agrees\n"
             "A referee starts every game."))
@@ -569,4 +602,5 @@ class BanMatch(commands.Cog):
 async def setup(bot):
     await bot.add_cog(BanMatch(bot))
     bot.add_view(GuideView(bot))                # so the menus still work after a restart
+    bot.add_view(banviews.SignupView(bot))
     bot.add_view(banviews.DraftView(bot))

@@ -74,11 +74,19 @@ class Base(unittest.IsolatedAsyncioTestCase):
         await self.db.conn.close()
         self.tmp.cleanup()
 
+    async def open(self, **options):
+        """Sign-ups are over: everyone who can play signed up, and the richest are about to pick."""
+        defaults = dict(days=7, item=ITEM, channel_id=77, prize=0, team_start=10_000, min_bet=100, daily_matches=1)
+        self.assertIsNone(await BM.start(self.bot, self.guild, HOST, **{**defaults, **options}))
+        for uid in reversed(self.people):
+            await BM.sign_up(self.db, G, uid, True)
+        self.assertIsNone(await BM.close_signups(self.bot, self.guild))
+
     async def begin(self, **extra):
         """1 and 3 on Tipa (1 leads), 2 and 4 on Azura (2 leads), 5 6 7 Outlaws."""
         await self.db.ban_member_set(G, REF, team=BM.REFEREE)
         options = dict(days=7, item=ITEM, channel_id=77, prize=4_000, team_start=10_000, min_bet=100, daily_matches=1)
-        self.assertIsNone(await BM.start(self.bot, self.guild, HOST, **{**options, **extra}))
+        await self.open(**{**options, **extra})
         for uid, team in ((1, "A"), (2, "B"), (3, "A"), (4, "B")):
             self.assertIsNone(await BM.pick(self.bot, self.guild, uid, team))
 
@@ -123,7 +131,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
 class TeamTests(Base):
     async def test_the_richest_pick_in_order_and_the_rest_are_outlaws(self):
         await self.db.ban_member_set(G, REF, team=BM.REFEREE)
-        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await self.open()
         self.assertIn("not your turn", await BM.pick(self.bot, self.guild, 2, "A"))
         self.assertIn("not one of", await BM.pick(self.bot, self.guild, 5, "A"))
         self.assertIsNone(await BM.pick(self.bot, self.guild, 1, "B"))
@@ -216,7 +224,7 @@ class TeamTests(Base):
 
     async def test_a_small_server_still_gets_two_teams(self):
         with mock.patch("banmatch.TEAM_SIZE", 7):
-            await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+            await self.open()
             order = (await self.db.ban_get(G))["order"]
             self.assertEqual(len(order), 8)          # fewer than 14, so four each
             for uid in order[:4]:
@@ -228,7 +236,7 @@ class TeamTests(Base):
         self.assertIsNotNone(await BM.running(self.db, G))
 
     async def test_leaving_while_teams_are_picked(self):
-        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await self.open()
         await self.db.ban_set(G, deadline=0)
         await BM.member_left(self.bot, self.guild, 1)
         st = await self.db.ban_get(G)
@@ -246,7 +254,7 @@ class TeamTests(Base):
         self.assertEqual((teams[3], teams[4]), ("B", "A"))
 
     async def test_too_few_pickers_left_calls_it_off(self):
-        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await self.open()
         await banviews.post_draft(self.bot, self.guild, self.channel)
         for uid in (1, 2, 3):
             self.posts.clear()
@@ -626,6 +634,21 @@ class EndingTests(Base):
         self.assertEqual(await self.winner(), "A")
         self.assertEqual(BM.BUSY, set())
 
+    async def test_the_outlaws_cant_win(self):
+        await self.begin()
+        await BM.set_leader(self.bot, self.guild, 5, "leader")
+        await self.db.item_add(G, 5, ITEM)
+        await self.set_money(u5=900_000, u1=6_000)
+        self.assertIsNone(await self.winner())              # has the item
+        await self.go_to_day(8)
+        self.assertEqual(await self.winner(), "A")          # has by far the most money
+
+    async def test_nobody_wins_when_both_teams_are_gone(self):
+        await self.begin()
+        for uid in (1, 2, 3, 4):
+            await self.db.ban_member_set(G, uid, dead=1)
+        self.assertEqual(await self.winner(), "draw")
+
     async def test_a_tie_is_a_draw(self):
         await self.begin()
         await self.go_to_day(8)
@@ -710,6 +733,73 @@ class NightmareTests(Base):
         self.assertEqual((st["active"], st["winner"]), (0, "B"))
 
 
+class SignupTests(Base):
+    async def start(self):
+        await self.db.ban_member_set(G, REF, team=BM.REFEREE)
+        self.assertIsNone(await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1))
+        await banviews.post_signup(self.bot, self.guild, self.channel)
+        return banviews.SignupView(self.bot)
+
+    async def test_only_people_who_sign_up_play(self):
+        view = await self.start()
+        for uid in (HOST, REF):
+            inter = await self.press(view.join, uid)
+            self.assertIn("can't play", inter.response.send_message.call_args.args[0])
+        for uid in (7, 5, 4, 2, 1, 6):
+            await self.press(view.join, uid)
+        await self.press(view.leave, 2)
+        inter = await self.press(view.join, 4)
+        self.assertIn("already signed up", inter.response.send_message.call_args.args[0])
+        await BM.check_guild(self.bot, self.guild)              # nothing happens by itself during sign-ups
+        self.assertIsNone(await BM.running(self.db, G))
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(1, "blackjack")))
+        await BM.member_left(self.bot, self.guild, 6)
+        await self.press(view.close, 1)                         # not an admin
+        self.assertEqual((await self.db.ban_get(G))["phase"], "signup")
+        await self.press(view.close, HOST)
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["phase"], st["order"], st["rest"]), ("draft", [1, 4, 5, 7], []))
+        for uid, team in ((1, "A"), (4, "B"), (5, "A"), (7, "B")):
+            self.assertIsNone(await BM.pick(self.bot, self.guild, uid, team))
+        self.assertIsNotNone(await BM.running(self.db, G))
+        self.assertEqual(await self.db.accounts(G, 2), self.own[2])     # didn't sign up, so nothing changed for them
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(2, "blackjack")))
+
+    async def test_admins_can_place_people_themselves(self):
+        view = await self.start()
+        cog, ctx = cog_module.BanMatch(self.bot), self.ctx(HOST)
+        ctx.send = mock.AsyncMock()
+        for uid, side in ((6, "tipa"), (1, "outlaws"), (5, "azura"), (5, "tipa")):
+            await cog.add.callback(cog, ctx, self.people[uid], side)
+        await cog.add.callback(cog, ctx, self.people[4], "tipa")
+        self.assertIn("full", ctx.send.call_args.args[0])
+        await cog.add.callback(cog, ctx, self.people[REF], "tipa")
+        self.assertIn("can't play", ctx.send.call_args.args[0])
+        await cog.referee.callback(cog, ctx, self.people[6])
+        self.assertIn("signed up", ctx.send.call_args.args[0])
+        for uid in (2, 3, 4):
+            await self.press(view.join, uid)
+        await cog.remove.callback(cog, ctx, self.people[4])
+        await cog.status(ctx)
+        await cog.teams.callback(cog, ctx)
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["order"], st["rest"]), ([5, 6, 2, 3], [1]))
+        self.assertIn("full", await BM.pick(self.bot, self.guild, 2, "A"))
+        await BM.pick(self.bot, self.guild, 2, "B")
+        await BM.pick(self.bot, self.guild, 3, "B")
+        teams = {uid: m["team"] for uid, m in (await self.members()).items()}
+        self.assertEqual(teams, {5: "A", 6: "A", 2: "B", 3: "B", 1: "O", REF: "R"})
+        self.assertIsNotNone(await BM.running(self.db, G))
+
+    async def test_it_needs_two_people(self):
+        view = await self.start()
+        await self.press(view.join, 1)
+        self.assertIn("At least 2", await BM.close_signups(self.bot, self.guild))
+        self.assertTrue(await BM.stop(self.bot, self.guild))
+        inter = await self.press(view.join, 2)
+        self.assertIn("closed", inter.response.send_message.call_args.args[0])
+
+
 class CommandTests(Base):
     def command_ctx(self, uid):
         ctx = self.ctx(uid)
@@ -751,7 +841,7 @@ class CommandTests(Base):
         cog = cog_module.BanMatch(self.bot)
         ctx = self.command_ctx(1)
         await cog.status(ctx)
-        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await self.open()
         await cog.status(ctx)
         await BM.stop(self.bot, self.guild)
         await self.begin()

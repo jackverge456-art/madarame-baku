@@ -2,6 +2,11 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    192: [
+        "Changed: only people who sign up play in a BAN match. `banmatch start` posts a sign-up button, and `banmatch teams` closes sign-ups and starts the team picking.",
+        "Changed: the Outlaws can't win a BAN match any more. Only Team Tipa or Team Azura can.",
+        "Added: admins can put people on a side themselves during sign-ups with `banmatch add @user tipa`, or take them out with `banmatch remove @user`.",
+    ],
     191: [
         "Changed: the daily bank tax is paused for players in a BAN match. Everyone else still pays it.",
     ],

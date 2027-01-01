@@ -17,6 +17,77 @@ TABLE_SECONDS = 15 * 60     # how long a table waits for its players and a refer
 MAX_TABLE = 6
 
 
+# ---------------------------------------------------------------- signing up
+
+class SignupView(discord.ui.View):
+    """Persistent, like the team picking."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=None)
+        self.bot = bot
+
+    async def sign(self, interaction: discord.Interaction, on: bool):
+        problem = await BM.sign_up(self.bot.db, interaction.guild.id, interaction.user.id, on)
+        if problem:
+            return await interaction.response.send_message(problem, ephemeral=True)
+        await interaction.response.edit_message(embed=await signup_embed(self.bot, interaction.guild), view=self)
+
+    @discord.ui.button(label="I want to play", emoji="⚔️", style=discord.ButtonStyle.success, custom_id="banmatch:signup:join")
+    async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.sign(interaction, True)
+
+    @discord.ui.button(label="Take my name off", style=discord.ButtonStyle.secondary, custom_id="banmatch:signup:leave")
+    async def leave(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.sign(interaction, False)
+
+    @discord.ui.button(label="Close sign-ups (admin)", style=discord.ButtonStyle.primary, custom_id="banmatch:signup:close")
+    async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.user.guild_permissions.administrator:
+            return await interaction.response.send_message("Only admins can close sign-ups.", ephemeral=True)
+        await interaction.response.defer()
+        problem = await close_signups(self.bot, interaction.guild)
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+
+
+async def signup_embed(bot, guild) -> discord.Embed:
+    st, members = await bot.db.ban_get(guild.id), await bot.db.ban_members(guild.id)
+    is_open = bool(st["active"]) and st.get("phase") == "signup"
+    return discord.Embed(title="⚔️ BAN match: sign up to play" if is_open else "⚔️ BAN match: sign-ups are closed",
+                         description=BM.signup_text(guild, st, members), color=discord.Color.gold())
+
+
+async def post_signup(bot, guild, channel):
+    message = await channel.send(embed=await signup_embed(bot, guild), view=SignupView(bot))
+    await bot.db.ban_set(guild.id, signup_message=message.id, draft_channel=channel.id)
+
+
+async def refresh_signup(bot, guild):
+    st = await bot.db.ban_get(guild.id)
+    channel = guild.get_channel((st or {}).get("draft_channel") or 0)
+    if channel is None or not st.get("signup_message"):
+        return
+    view = {} if st["active"] and st.get("phase") == "signup" else {"view": None}
+    try:
+        await channel.get_partial_message(st["signup_message"]).edit(embed=await signup_embed(bot, guild), **view)
+    except discord.HTTPException:
+        logging.warning("Couldn't update the BAN match sign-ups in %s", guild.id)
+
+
+async def close_signups(bot, guild) -> str | None:
+    """Close sign-ups and post the team picking in the same channel. Returns a problem, or None."""
+    problem = await BM.close_signups(bot, guild)
+    if problem:
+        return problem
+    await refresh_signup(bot, guild)
+    st = await bot.db.ban_get(guild.id)
+    channel = guild.get_channel(st.get("draft_channel") or 0) or guild.get_channel(st["channel_id"])
+    if channel is None:
+        return "I can't find the channel any more, so I couldn't post the team picking."
+    await post_draft(bot, guild, channel)
+    return None
+
+
 # ---------------------------------------------------------------- picking teams
 
 class DraftView(discord.ui.View):
@@ -56,7 +127,7 @@ async def post_draft(bot, guild, channel):
     st = await bot.db.ban_get(guild.id)
     message = await channel.send(embed=await draft_embed(bot, guild), view=DraftView(bot))
     await bot.db.ban_set(guild.id, draft_message=message.id, draft_channel=channel.id)
-    await ping_picker(guild, st, {}, channel)
+    await ping_picker(guild, st, await bot.db.ban_members(guild.id), channel)
 
 
 async def draft_embed(bot, guild) -> discord.Embed:
