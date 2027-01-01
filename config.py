@@ -153,6 +153,9 @@ FREE_SLASH = {"download"}
 # Commands that also work in a direct message with the bot, typed with the prefix. Everything else is server-only.
 DM_COMMANDS = {"download"}
 
+# Servers where every command works, besides the home server (GUILD_ID). Each server has its own economy and settings.
+EXTRA_SERVERS = {1588674824560058512}
+
 # Commands that work in any server the bot is in, not only the home server (GUILD_ID)
 ANY_SERVER_COMMANDS = {"download"}
 

@@ -85,6 +85,7 @@ class HomeServerGateTests(unittest.TestCase):
         self.assertFalse(_away_from_home(None))                # DMs aren't a server
         self.assertFalse(_away_from_home(self.Guild(111)))     # the home server
         self.assertTrue(_away_from_home(self.Guild(222)))      # anywhere else
+        self.assertFalse(_away_from_home(self.Guild(1588674824560058512)))      # in config.EXTRA_SERVERS
 
     def test_nothing_blocked_without_guild_id(self):
         from bot import _away_from_home

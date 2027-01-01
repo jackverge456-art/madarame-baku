@@ -81,10 +81,10 @@ WRONG_SERVER_TEXT = f"This bot only works in the Kakerou server. Join {HOME_INVI
 
 
 def _away_from_home(guild) -> bool:
-    """True when a command comes from a server other than the one whose id is GUILD_ID. DMs aren't a server, so
+    """True when a command comes from a server other than GUILD_ID's or one in config.EXTRA_SERVERS. DMs aren't a server, so
     they're not affected. If GUILD_ID isn't set, nothing is blocked."""
     home = os.getenv("GUILD_ID", "").strip()
-    return guild is not None and home.isdigit() and guild.id != int(home)
+    return guild is not None and home.isdigit() and guild.id != int(home) and guild.id not in config.EXTRA_SERVERS
 
 
 class WrongServer(commands.CheckFailure):

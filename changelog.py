@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    189: [
+        "Changed: the bot can now work in more than one approved server. Each server has its own money, pets and settings.",
+    ],
     188: [
         "Added: the shop has a **Protoporpos** page for Kaiser, which wins the match.",
         "Changed: a role from the shop can be the item that wins the BAN match, e.g. `banmatch start 7 Kaiser`.",
