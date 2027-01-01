@@ -65,7 +65,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.bot.walk_commands.return_value = []
         for store in (BM.BUSY, BM.PAID_AT, BM.LOCKS, activegames.ACTIVE):
             store.clear()
-        for patcher in (mock.patch("banmatch.TEAM_SIZE", 2), mock.patch.dict("lobby._denied_at", clear=True)):
+        for patcher in (mock.patch("banmatch.TEAM_SIZE", 2), mock.patch("banmatch.SETTLE_SECONDS", 0),
+                        mock.patch.dict("lobby._denied_at", clear=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -146,6 +147,46 @@ class TeamTests(Base):
         self.assertFalse(await BM.stop(self.bot, self.guild))               # a second stop can't restore twice
         self.assertIsNone(await BM.running(self.db, G))
 
+    async def test_the_start_waits_for_open_games_so_their_stakes_stay_real_money(self):
+        mines = object()
+        activegames.track(G, 4, mines)
+        with mock.patch("banmatch.SETTLE_SECONDS", 240):
+            await self.begin()
+            self.assertIsNone(await BM.running(self.db, G))
+            for command in ("mines", "duel", "trade", "placebounty"):
+                self.assertEqual(await BM.gate(self.bot, self.ctx(4, command)), BM.CLOSING)
+            self.assertIsNone(await BM.gate(self.bot, self.ctx(4, "work")))
+            self.assertIsNone(await BM.gate(self.bot, self.ctx(HOST, "mines")))
+            self.assertEqual(await BM.join_reason(self.db, G, 5), BM.CLOSING)
+            await self.db.ban_set(G, quiet=time.time() - 300)
+            await BM.check_guild(self.bot, self.guild)          # still in a game
+            self.assertIsNone(await BM.running(self.db, G))
+            activegames.untrack(G, 4, mines)
+            await BM.check_guild(self.bot, self.guild)          # just finished
+            self.assertIsNone(await BM.running(self.db, G))
+            await self.db.ban_set(G, quiet=time.time() - 300)
+            await BM.check_guild(self.bot, self.guild)
+        self.assertIsNotNone(await BM.running(self.db, G))
+
+    async def test_one_endless_game_cant_hold_the_match_up_for_good(self):
+        activegames.track(G, 4, object())
+        with mock.patch("banmatch.SETTLE_SECONDS", 240):
+            await self.begin()
+            await self.db.ban_set(G, closing=time.time() - BM.SETTLE_LIMIT)
+            await BM.check_guild(self.bot, self.guild)
+        self.assertIsNotNone(await BM.running(self.db, G))
+
+    async def test_the_item_has_to_be_won_during_the_match(self):
+        await self.db.item_add(G, 1, ITEM)          # the richest owns it already, so someone else leads
+        await self.db.item_add(G, 2, ITEM)
+        await self.db.item_add(G, 4, ITEM)          # the whole of Azura owns it
+        await self.begin()
+        members = await self.members()
+        self.assertEqual(BM.acting_leader(members, "A"), 3)
+        self.assertEqual(BM.acting_leader(members, "B"), 2)
+        await BM.check_guild(self.bot, self.guild)
+        self.assertIsNotNone(await BM.running(self.db, G))
+
     async def test_the_names(self):
         self.assertEqual((BM.NAMES["A"], BM.NAMES["B"]), ("Team Tipa", "Team Azura"))
 
@@ -200,6 +241,26 @@ class RuleTests(Base):
         self.assertIn("once a day", (await BM.transfer_allowed(self.db, G, 1, 3))[0])
         await self.go_to_day(2)
         self.assertIsNone((await BM.transfer_allowed(self.db, G, 1, 3))[0])
+
+    async def test_match_roulette_ignores_the_server_bet_limit(self):
+        from discord.ext import commands
+        from utils import BetConverter
+        await self.begin()
+        ctx = self.ctx(1, "russian roulette")
+        self.assertEqual(await BetConverter().convert(ctx, "1500000"), 1_500_000)
+        for uid, command in ((HOST, "russian roulette"), (1, "blackjack")):
+            with self.assertRaises(commands.BadArgument):
+                await BetConverter().convert(self.ctx(uid, command), "1500000")
+
+    async def test_pets_cant_move_money_into_or_out_of_the_match(self):
+        from cogs.exclusive import ExclusiveMarket
+        from cogs.trading import TradeView
+        await self.begin()
+        shop = SimpleNamespace(bot=self.bot)
+        self.assertIn("BAN match", await ExclusiveMarket.buy_listing(shop, self.guild, self.people[1], 1))
+        for a, b in ((HOST, 1), (1, HOST)):
+            trade = SimpleNamespace(g=G, db=self.db, offerer=self.people[a], target=self.people[b])
+            self.assertIn("BAN match", await TradeView._execute(trade))
 
     async def test_robbing(self):
         await self.begin()
@@ -263,6 +324,7 @@ class GameTests(Base):
         await self.db.adjust(G, 5, 500, "bank")
         table = await self.table([1, 5], bet=100)
         self.assertEqual(table.stakes, {1: 2_000, 5: 2_000})
+        await self.db.adjust(G, 5, 300)             # earning during the game doesn't save them
         text = await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 1)
         self.assertIn("eliminated", text)
         self.assertTrue((await self.members())[5]["dead"])
@@ -367,7 +429,9 @@ class GameTests(Base):
         self.assertIn("nullified", await banviews.call_off(self.bot, self.guild, table.game_id))
         self.assertEqual(await self.money(2), 5_000)
         self.assertEqual(await self.money(1), 1_000)        # the stake; the rest was passed on when they were eliminated
-        self.assertFalse((await self.members())[1]["dead"])
+        members = await self.members()
+        self.assertFalse(members[1]["dead"])
+        self.assertEqual([uid for uid, m in members.items() if m["role"] == "leader"], [1, 2])      # 3 steps down again
         self.assertIn("no finished", await banviews.call_off(self.bot, self.guild, table.game_id))
 
     async def test_a_game_cant_be_opened_by_someone_short_of_money(self):
@@ -377,6 +441,15 @@ class GameTests(Base):
 
 
 class EndingTests(Base):
+    async def test_the_match_doesnt_end_while_a_stake_is_out(self):
+        await self.begin()
+        await self.db.item_add(G, 2, ITEM)
+        duel = object()
+        activegames.track(G, 1, duel)
+        self.assertIsNone(await self.winner())
+        activegames.untrack(G, 1, duel)
+        self.assertEqual(await self.winner(), "B")
+
     async def winner(self):
         await BM.check_guild(self.bot, self.guild)
         st = await self.db.ban_get(G)
@@ -463,6 +536,10 @@ class NightmareTests(Base):
     async def test_best_of_three(self):
         proto = await self.nightmare()
         self.assertEqual(proto["first"], "A")
+        self.bot.walk_commands.return_value = [SimpleNamespace(qualified_name="nim", cog=SimpleNamespace(qualified_name="PvP"))]
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(1, "nim")))          # the bot's duels are open for it
+        self.assertIsNone(await BM.join_reason(self.db, G, 2, pvp=True))
+        self.assertIsNotNone(await BM.gate(self.bot, self.ctx(1, "blackjack")))
         self.assertIn("Only the leader of Team Tipa", await BM.nightmare_games(self.db, self.guild, 2, ["a", "b", "c"]))
         self.assertIn("exactly 3", await BM.nightmare_games(self.db, self.guild, 1, ["a", "b"]))
         await BM.nightmare_games(self.db, self.guild, 1, ["duel", "nim", "poker"])

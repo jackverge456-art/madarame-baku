@@ -165,9 +165,19 @@ class BetConverter(commands.Converter):
                 raise commands.BadArgument("You don't have any cash to bet.")
         else:
             limit = ctx.bot.db.bet_limit(ctx.guild.id, ctx.command.qualified_name if ctx.command else None)
-            if value > limit:
+            if value > limit and not await self.in_ban_match(ctx):
                 raise commands.BadArgument(f"The maximum bet is {limit:,}. Use `all` to bet everything.")
         return value
+
+    @staticmethod
+    async def in_ban_match(ctx) -> bool:
+        """The BAN match has its own stakes, so the server's bet limit doesn't apply to its Russian roulette."""
+        if ctx.command is None or ctx.command.qualified_name != "russian roulette":
+            return False
+        import banmatch
+        member = (await ctx.bot.db.ban_members(ctx.guild.id)).get(ctx.author.id)
+        return (member is not None and member["team"] in banmatch.SIDES
+                and await banmatch.running(ctx.bot.db, ctx.guild.id) is not None)
 
 
 Bet = BetConverter

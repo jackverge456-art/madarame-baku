@@ -203,6 +203,8 @@ class TradeView(discord.ui.View):
     async def _execute(self) -> str:
         """Move the pets and coins. Returns the result text."""
         g, db = self.g, self.db
+        if await banmatch.join_reason(db, g, self.offerer.id) or await banmatch.join_reason(db, g, self.target.id):
+            return "One of you is playing in the BAN match, so this trade can't go through."
         if self.want_pet:
             if not await db.pet_swap(g, self.offerer.id, self.give_pet, self.target.id, self.want_pet,
                                      expected=(self.give_level, self.want_level)):

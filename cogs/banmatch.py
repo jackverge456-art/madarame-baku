@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import activegames
 import banmatch as BM
 import banviews
 from cogs.shop import find_item
@@ -79,7 +80,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             f"1. The richest team's leader picks 3 games: `{p}protoporpos games <game>, <game>, <game>`\n"
             f"2. Both leaders pick 3 players, in order: `{p}protoporpos players @one @two @three`\n"
             "3. The players face each other, one game each. First team to win 2 games wins Protoporos.\n\n"
-            "From then on the item, the money and the deadline no longer matter.")),
+            "Duels and the other PvP commands are open for it. From then on the item, the money and the deadline no longer matter.")),
     }
 
 
@@ -188,12 +189,17 @@ class BanMatch(commands.Cog):
         if item_id is None:
             return await self.say(ctx, f"I don't know an item called `{item}`. Put names with spaces in quotes.")
         channel = channel or ctx.channel
-        min_bet = min_bet or db.settings(g)["base_rate"] * 5
+        share = team_start // BM.TEAM_SIZE
+        min_bet = min_bet or max(1, min(db.settings(g)["base_rate"] * 5, share or 10**12))
+        if share and min_bet > share:
+            return await self.say(ctx, f"With {BM.TEAM_SIZE} players on a team, each starts with {fmt(share, g)}. The smallest stake "
+                                       "has to be lower than that.")
         view = ConfirmStart(ctx.author.id)
         prompt = await ctx.send(embed=discord.Embed(title="⚔️ Start the BAN match?", color=discord.Color.orange(), description=(
             f"**{days} days** in {channel.mention}. Win item: **{SHOP_ITEMS[item_id][0]}**. Prize: {fmt(prize, g)}.\n"
             f"Each team starts with {fmt(team_start, g)}. Smallest stake: {fmt(min_bet, g)}. Games per team per day: {daily_matches}.\n\n"
-            "• The 14 richest players pick a team first. The match starts when they're done.\n"
+            "• The 14 richest players pick a team first. The match starts a few minutes after the last pick, "
+            "once everyone's open games are finished.\n"
             "• Then **every player's cash, bank and debt are put aside** and come back when the match ends. Money they earn in "
             "the match doesn't carry over.\n"
             "• You aren't placed in the match, and neither are the referees (`banmatch referee @user`).")), view=view)
@@ -266,7 +272,11 @@ class BanMatch(commands.Cog):
                 return await self.say(ctx, f"{member.display_name} is already part of the match.")
             if side in BM.TEAMS and sum(1 for m in members.values() if m["team"] == side) >= BM.TEAM_SIZE:
                 return await self.say(ctx, f"{BM.NAMES[side]} is full.")
+            if activegames.ACTIVE.get((g, member.id)):
+                return await self.say(ctx, f"{member.display_name} is in a game. Add them when it's finished.")
             await db.ban_join(g, member.id, side)
+            if st["item"] in await db.items_owned(g, member.id):
+                await db.ban_set(g, owners=[*st.get("owners", []), member.id])
         if side in BM.TEAMS:
             await BM.give_role(ctx.guild, st, member.id, True)
         await self.say(ctx, f"{member.display_name} joined {BM.NAMES[side]} with no money. Their own money is put aside.")
@@ -281,8 +291,8 @@ class BanMatch(commands.Cog):
             st, members = await db.ban_get(g), await db.ban_members(g)
             if not st or not st["active"]:
                 return await self.say(ctx, "No BAN match is running.")
-            if (g, member.id) in BM.BUSY:
-                return await self.say(ctx, f"{member.display_name} is in a game. Call it off first with `banref void`.")
+            if (g, member.id) in BM.BUSY or BM.in_game(g, [member.id]):
+                return await self.say(ctx, f"{member.display_name} is in a game. Let it finish, or call it off first with `banref void`.")
             picking = st.get("phase") == "draft" and member.id in (*st["order"], *st["rest"])
             m = members.get(member.id)
             if not picking and (m is None or m["team"] == BM.REFEREE):
@@ -358,6 +368,8 @@ class BanMatch(commands.Cog):
     async def stop(self, ctx: commands.Context):
         if not await self.admin(ctx):
             return
+        if BM.in_game(ctx.guild.id, await self.bot.db.ban_members(ctx.guild.id)):
+            return await self.say(ctx, "A player is still in a game. Stop the match when it's finished.")
         if not await BM.stop(self.bot, ctx.guild):
             return await self.say(ctx, "No BAN match is running.")
         await self.say(ctx, "The BAN match was stopped. No winner. Everyone has their own money back.")

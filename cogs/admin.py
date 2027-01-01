@@ -425,6 +425,8 @@ class Admin(commands.Cog):
         if not await self.check(ctx, admin_only=True):
             return
         g = ctx.guild.id
+        if (await self.bot.db.ban_get(g) or {}).get("active"):      # everyone's own money is put aside, so it would come back
+            return await ctx.send("A BAN match is running. End it with `banmatch stop` first.", ephemeral=False)
         confirmed, msg = await self.confirm(
             ctx,
             "⚠️ This resets **everyone's** cash and bank in this server back to the starting balance. "

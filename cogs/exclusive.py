@@ -291,6 +291,8 @@ class ExclusiveMarket(commands.Cog):
     async def buy_listing(self, guild: discord.Guild, user: discord.Member, listing_id: int) -> str:
         """Buy a pet a player put up for sale (the same rules as ,market buy)."""
         g, db = guild.id, self.bot.db
+        if await banmatch.join_reason(db, g, user.id):
+            return "Players can't buy pets from others during the BAN match."
         held, limit = await db.pet_slots(g, user.id)
         if held >= limit:
             return f"Your pets are full ({held}/{limit}). Buy a **Pet Pouch** from the shop to hold more."

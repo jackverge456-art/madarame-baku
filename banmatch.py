@@ -11,6 +11,7 @@ from collections import defaultdict
 import discord
 from discord.ext import commands
 
+import activegames
 from config import INCOME_COMMANDS, SHOP_ITEMS, fmt
 
 TEAM_SIZE = 7
@@ -22,6 +23,8 @@ SIDES = (*TEAMS, OUTLAWS)
 NAMES = {"A": "Team Tipa", "B": "Team Azura", "O": "The Outlaws", "R": "Referees", "X": "Disqualified"}
 PICK_SECONDS = 5 * 60       # how long each of the richest players has to choose a team
 ROB_SAFE_SECONDS = 10 * 60  # no robbing someone this long after one of their games is paid out
+SETTLE_SECONDS = 4 * 60     # after the last pick, games have to be finished for this long before money is put aside
+SETTLE_LIMIT = 15 * 60      # but one game that never ends can't hold the match up longer than this
 MAX_ROBBERS = 2             # how many robbers a leader can pick
 NIGHTMARE_SHARE = 0.80      # the second team needs this share of the richest team's money
 # Commands that gamble. During the match only Russian roulette against other players is allowed.
@@ -32,7 +35,8 @@ GAMBLE_ROOTS = {
     "sevens",
 }
 # Ways to turn things you owned before the match into match money, or to pass money around outside the rules
-CLOSED_COMMANDS = {"gift", "opengift", "trade", "market sell", "market buy", "pet sell"}
+CLOSED_COMMANDS = {"gift", "opengift", "trade", "market sell", "market buy", "pet sell", "placebounty",
+                   "cancelbounty"}
 DEAD_BLOCKED = INCOME_COMMANDS | {"all", "train", "give", "rob"}
 
 LOCKS: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)      # one change to a server's match at a time
@@ -105,7 +109,24 @@ def clear_busy(guild_id: int):
     BUSY.difference_update([key for key in BUSY if key[0] == guild_id])
 
 
+def in_game(guild_id: int, members) -> bool:
+    """Is any of these players in one of the bot's own games, with a stake taken that isn't paid out yet?"""
+    return any(not getattr(view, "is_lobby", False) for uid in members for view in activegames.ACTIVE.get((guild_id, uid), []))
+
+
 # ---------------------------------------------------------------- what players may do
+
+CLOSING = ("The BAN match is about to start, so games are closed for a few minutes. Your own money is put aside once every "
+           "game is finished.")
+
+
+async def closing(db, guild_id: int, user_id: int) -> bool:
+    """Between the last pick and the start, future players can't open games: a stake taken from their own money would
+    otherwise be paid out as match money."""
+    st = await db.ban_get(guild_id)
+    return bool(st and st["active"] and st.get("phase") == "draft" and st.get("closing")
+                and user_id in (*st["order"], *st["rest"]))
+
 
 def pvp_names(bot) -> set[str]:
     """Every PvP command (player against player): duels, card and dice duels, nim, gauntlet, pet duels and so on."""
@@ -136,7 +157,9 @@ async def gate(bot, ctx) -> str | None:
     db, g, uid = bot.db, ctx.guild.id, ctx.author.id
     st = await running(db, g)
     if st is None:
-        return None
+        qual = ctx.command.qualified_name
+        stakes = is_gamble(qual) or qual in pvp_names(bot) or qual in CLOSED_COMMANDS or qual.split()[0] in CLOSED_COMMANDS
+        return CLOSING if stakes and await closing(db, g, uid) else None
     member = (await db.ban_members(g)).get(uid)
     if member is None or member["team"] == REFEREE:
         return None
@@ -150,7 +173,7 @@ async def gate(bot, ctx) -> str | None:
     if root in CLOSED_COMMANDS or qual in CLOSED_COMMANDS:
         return f"`{qual}` is closed for players during the BAN match."
     if pvp:
-        return None if st.get("pvp") else NO_GAMBLING
+        return None if st.get("pvp") or st.get("proto") else NO_GAMBLING      # the nightmare is played with them
     if is_gamble(qual):
         if qual != "russian roulette":
             return NO_GAMBLING
@@ -163,13 +186,13 @@ async def join_reason(db, guild_id: int, user_id: int, pvp: bool = False) -> str
     """Joining someone else's game with a button follows the same rule as starting one."""
     st = await running(db, guild_id)
     if st is None:
-        return None
+        return CLOSING if await closing(db, guild_id, user_id) else None
     member = (await db.ban_members(guild_id)).get(user_id)
     if member is None or member["team"] == REFEREE:
         return None
     if member["dead"] or member["team"] == DISQUALIFIED:
         return "💀 You're out of the BAN match."
-    return None if pvp and st.get("pvp") else NO_GAMBLING
+    return None if pvp and (st.get("pvp") or st.get("proto")) else NO_GAMBLING
 
 
 async def transfer_allowed(db, guild_id: int, sender: int, receiver: int) -> tuple[str | None, bool]:
@@ -255,6 +278,9 @@ def draft_text(guild, st: dict, members: dict) -> str:
         lines.append(f"\n**Now picking:** <@{waiting[0]}>, until <t:{int(st['deadline'])}:R>")
         if waiting[1:]:
             lines.append("**Next:** " + ", ".join(who(guild, uid) for uid in waiting[1:]))
+    else:
+        lines.append("\n**Everyone has picked.** Games are closed now. The match starts in a few minutes, once every open game "
+                     "is finished.")
     lines.append(f"\nThe richest {TEAM_SIZE * 2} pick in order, richest first. Everyone else joins {NAMES[OUTLAWS]}. "
                  "If a player is too slow, they're put on the smaller team.")
     return "\n".join(lines)
@@ -281,8 +307,22 @@ async def pick(bot, guild, user_id: int | None, team: str | None) -> str | None:
         if len(waiting) > 1:
             await db.ban_set(g, deadline=time.time() + PICK_SECONDS)
             return None
-        await _begin(bot, guild)
+        await _try_begin(bot, guild)
     return None
+
+
+async def _try_begin(bot, guild) -> bool:
+    """Everyone has picked. Begin once nobody has been in a game for SETTLE_SECONDS. The lock must be held."""
+    db, g, now = bot.db, guild.id, time.time()
+    st = await db.ban_get(g)
+    opened, quiet = st.get("closing") or now, st.get("quiet") or now
+    if any(activegames.ACTIVE.get((g, uid)) for uid in (*st["order"], *st["rest"])):
+        quiet = now
+    await db.ban_set(g, closing=opened, quiet=quiet)
+    if now - quiet < SETTLE_SECONDS and now - opened < SETTLE_LIMIT:
+        return False
+    await _begin(bot, guild)
+    return True
 
 
 async def _begin(bot, guild):
@@ -293,14 +333,15 @@ async def _begin(bot, guild):
         await db.ban_member_set(g, uid, team=OUTLAWS)
     members = await db.ban_members(g)
     funds = {uid: 0 for uid, m in members.items() if m["team"] in SIDES}
+    owners = [uid for uid in funds if st["item"] in await db.items_owned(g, uid)]   # it has to be won during the match
     for team in TEAMS:
         ids = alive(members, team)
         for uid in ids:
             funds[uid] = st["team_start"] // len(ids)
         if ids and acting_leader(members, team) is None:    # the richest leads until an admin picks someone
-            await db.ban_member_set(g, next(uid for uid in st["order"] if uid in ids), role="leader")
+            await db.ban_member_set(g, min(ids, key=lambda uid: (uid in owners, st["order"].index(uid))), role="leader")
     now = time.time()
-    await db.ban_begin(g, funds, phase="main", start=now, end=now + st["days"] * DAY, reported=1)
+    await db.ban_begin(g, funds, phase="main", start=now, end=now + st["days"] * DAY, reported=1, owners=owners)
     for uid, m in members.items():
         if m["team"] in TEAMS:
             await give_role(guild, st, uid, True)
@@ -338,7 +379,7 @@ async def set_leader(bot, guild: discord.Guild, user_id: int, role: str) -> str:
             return "That member isn't on a team in the BAN match."
         if m["dead"]:
             return "That player is out of the match."
-        if role == "leader" and st["item"] in await db.items_owned(g, user_id):
+        if st["item"] in await db.items_owned(g, user_id):
             return (f"{who(guild, user_id)} already owns the item that wins the match, so they can't lead. "
                     "Pick someone else.")
         for uid, other in members.items():
@@ -390,7 +431,7 @@ async def settle(bot, guild, game_id: int, winners: list[int], payouts: dict[int
             m = members.get(uid)
             if uid in winners or m is None or m["dead"]:
                 continue
-            if game["life"] or (m["team"] == OUTLAWS and sum(await db.accounts(g, uid)) <= 0):
+            if game["life"] or m["team"] == OUTLAWS:        # an Outlaw staked everything, whatever they earned meanwhile
                 died.append(uid)
         await db.ban_game_died(game_id, died)
         lines = []
@@ -416,7 +457,8 @@ async def _succession(bot, guild, members: dict, user_id: int, team: str, pass_m
         if heir is None:
             ids = alive(members, team)
             money = {uid: sum(await db.accounts(g, uid)) for uid in ids}
-            heir = max(ids, key=money.get) if ids else None
+            owners = (await db.ban_get(g)).get("owners", [])
+            heir = max(ids, key=lambda uid: (uid not in owners, money[uid])) if ids else None
         if heir is not None:
             await db.ban_member_set(g, heir, role="leader")
             members[heir]["role"] = "leader"
@@ -449,12 +491,18 @@ async def nullify(bot, guild, game_id: int) -> str:
         for uid in game["died"]:
             if uid in members and members[uid]["team"] in SIDES:
                 await db.ban_member_set(g, uid, dead=0)
+                for other, m in members.items():        # a revived leader leads again, so whoever took over steps down
+                    if other != uid and members[uid]["role"] and (m["team"], m["role"]) == (members[uid]["team"], members[uid]["role"]):
+                        await db.ban_member_set(g, other, role="")
+        if not outlaws_defeated(await db.ban_get(g), await db.ban_members(g)):
+            await db.ban_set(g, outlaws_out=False)
     back, owed = result
     text = f"Game #{game_id} is nullified. {fmt(back, g)} went back to the players who lost it."
     if back < owed:
         text += f" The winners had already spent the other {fmt(owed - back, g)}."
     if game["died"]:
-        text += " Players it eliminated are back in the match."
+        text += (" Players it eliminated are back in the match. Other money that went to their leader when they were eliminated "
+                 "stays there, so an admin has to move it back.")
     return text
 
 
@@ -586,6 +634,8 @@ async def nightmare_result(bot, guild, winner_id: int) -> str:
         team = next((t for t in TEAMS if proto["players"][t][i] == winner_id), None)
         if team is None:
             return f"That player isn't in game {i + 1}." + lineup_text(guild, proto)
+        if in_game(g, await db.ban_members(g)):
+            return "A player is still in one of the bot's games. Record the result when it's finished."
         proto["results"].append(team)
         await db.ban_set(g, proto=proto)
         if proto["results"].count(team) >= 2:
@@ -608,7 +658,15 @@ async def check_guild(bot, guild: discord.Guild):
     if not st or not st["active"]:
         return
     if st.get("phase") == "draft":
-        if time.time() >= st["deadline"]:
+        members = await db.ban_members(g)
+        if all(uid in members for uid in st["order"]):
+            async with LOCKS[g]:
+                st = await db.ban_get(g)
+                begun = st["active"] and st.get("phase") == "draft" and await _try_begin(bot, guild)
+            if begun:
+                import banviews
+                await banviews.refresh_draft(bot, guild)
+        elif time.time() >= st["deadline"]:
             await pick(bot, guild, None, None)
             import banviews
             await banviews.refresh_draft(bot, guild)
@@ -618,6 +676,8 @@ async def check_guild(bot, guild: discord.Guild):
         if st is None:
             return
         members = await db.ban_members(g)
+        if in_game(g, members):
+            return          # a stake is still out: ending now would pay match money into someone's own. Checked again in a minute
         await _daily(bot, guild, st, members)
         for team, other in (TEAMS, TEAMS[::-1]):
             if not alive(members, team) and alive(members, other):
@@ -627,7 +687,7 @@ async def check_guild(bot, guild: discord.Guild):
         defeated = outlaws_defeated(st, members)
         for side in SIDES:
             uid = acting_leader(members, side)
-            if uid and not (side == OUTLAWS and defeated) and st["item"] in await db.items_owned(g, uid):
+            if uid and uid not in st.get("owners", []) and not (side == OUTLAWS and defeated) and st["item"] in await db.items_owned(g, uid):
                 return await _finish(bot, guild, st, side, f"{who(guild, uid)} got the {SHOP_ITEMS[st['item']][0]}")
         money = await leader_money(db, g, members)
         if defeated:
