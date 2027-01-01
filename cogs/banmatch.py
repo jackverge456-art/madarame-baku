@@ -41,7 +41,8 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• **Only people who sign up play.** Press **I want to play** when sign-ups open.\n"
             f"• The {BM.TEAM_SIZE * 2} richest who sign up (by bank) choose **{A}** or **{B}**, richest first. Each team holds "
             f"{BM.TEAM_SIZE}. Admins can also put people on a side themselves.\n"
-            f"• The others who sign up are in **{O}**.\n"
+            f"• The others who sign up are in **{O}**. Anyone who isn't playing can join them at any time with "
+            f"`{p}protoporpos join`, until the Outlaws are defeated.\n"
             "• Admins choose the leaders of the two teams.\n"
             f"• The Outlaws vote for a leader and co-leader on day 2 with `{p}protoporpos vote @player`. Most votes leads, second "
             "place is co-leader.\n"
@@ -578,6 +579,7 @@ class BanMatch(commands.Cog):
         e = discord.Embed(title="🌑 Protoporpos", color=discord.Color.gold(),
                           description="Everything you can use as a player in the BAN match.")
         e.add_field(name="Everyone", inline=False, value=(
+            f"`{p}protoporpos join`: join the Outlaws, even after the match has begun\n"
             f"`{p}protoporpos status`: teams, leaders, money and time left\n"
             f"`{p}protoporpos rules`: read the rules by topic\n"
             f"`{p}rr <bet> [bullets]`: open a Russian roulette table against other sides\n"
@@ -607,6 +609,11 @@ class BanMatch(commands.Cog):
         g, db = ctx.guild.id, self.bot.db
         await ctx.send(embed=guide_embed(db.prefix(g), await db.ban_get(g) or {}, g), view=GuideView(self.bot))
 
+    @protoporpos.command(name="join", description="Join the Outlaws, even after the match has begun", hidden=True)
+    @commands.guild_only()
+    async def player_join(self, ctx: commands.Context):
+        await self.say(ctx, await BM.join_outlaws(self.bot.db, ctx.guild.id, ctx.author.id))
+
     @protoporpos.command(name="vote", description="Vote for your side's leader", hidden=True)
     @commands.guild_only()
     async def player_vote(self, ctx: commands.Context, member: discord.Member):
@@ -635,3 +642,4 @@ async def setup(bot):
     bot.add_view(GuideView(bot))                # so the menus still work after a restart
     bot.add_view(banviews.SignupView(bot))
     bot.add_view(banviews.DraftView(bot))
+    bot.add_view(banviews.OutlawView(bot))

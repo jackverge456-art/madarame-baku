@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    197: [
+        "Added: anyone who isn't playing can join the Outlaws at any time during a BAN match, with the button under the teams or `protoporpos join`.",
+    ],
     196: [
         "Changed: BAN match sign-ups stay open for 4 hours, then the team picking starts by itself. Admins can still close them earlier.",
         "Changed: the Outlaws' leader has to play at least one game every 2 days. Tipa and Azura still need at least one a day each.",

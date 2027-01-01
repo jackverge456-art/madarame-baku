@@ -956,6 +956,50 @@ class SignupTests(Base):
         st = await self.db.ban_get(G)
         self.assertEqual((st["phase"], st["order"]), ("draft", [1, 2]))
 
+    async def test_joining_the_outlaws_during_the_match(self):
+        await self.begin()
+        for uid in (20, 21, 22):
+            self.people[uid] = person(uid)
+            await self.db.adjust(G, uid, 9_000)
+        join = lambda uid: BM.join_outlaws(self.db, G, uid)     # noqa: E731
+        self.assertIn("already playing", await join(1))
+        self.assertIn("running this match", await join(HOST))
+        await self.db.ban_member_set(G, 5, dead=1)
+        self.assertIn("can't join again", await join(5))
+        with mock.patch("banmatch.SETTLE_SECONDS", 240):
+            inter = await self.press(banviews.OutlawView(self.bot).join, 20)
+            self.assertIn("4 minutes", inter.response.send_message.call_args.args[0])
+            self.assertEqual(await join(20), BM.JOINING)
+            await join(21)
+            await join(22)
+            self.assertEqual(await BM.gate(self.bot, self.ctx(20, "race")), BM.JOINING)     # no bet with their own money now
+            self.assertEqual(await BM.join_reason(self.db, G, 20), BM.JOINING)
+            self.assertIsNone(await BM.gate(self.bot, self.ctx(20, "work")))
+            activegames.track(G, 21, object())                  # still in a game from before
+            self.people.pop(22)                                 # left the server
+            with mock.patch("time.time", return_value=time.time() + 250):
+                await BM.check_guild(self.bot, self.guild)
+        members = await self.members()
+        self.assertEqual(members[20]["team"], "O")
+        self.assertNotIn(21, members)
+        self.assertNotIn(22, members)
+        self.assertEqual(list((await self.db.ban_get(G))["joining"]), ["21"])
+        self.assertEqual(await self.money(20), 0)
+        self.assertTrue(any("P20** joined The Outlaws" in (x or "") for x in self.posts))
+        await BM.stop(self.bot, self.guild)
+        self.assertEqual(await self.money(20), 10_000)         # with the 1,000 everyone starts with
+
+    async def test_joining_the_outlaws_before_the_start_and_after_their_defeat(self):
+        await self.open()
+        self.people[20] = person(20)
+        self.assertIn("already signed up", await BM.join_outlaws(self.db, G, 1))
+        self.assertIn("You're in", await BM.join_outlaws(self.db, G, 20))
+        for uid, team in ((1, "A"), (2, "B"), (3, "A"), (4, "B")):
+            await BM.pick(self.bot, self.guild, uid, team)
+        self.assertEqual((await self.members())[20]["team"], "O")
+        await self.db.ban_set(G, outlaws_out=True)
+        self.assertIn("defeated", await BM.join_outlaws(self.db, G, 99))
+
     async def test_it_needs_two_people(self):
         view = await self.start()
         await self.press(view.join, 1)

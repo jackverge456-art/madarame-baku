@@ -123,6 +123,19 @@ class DraftView(discord.ui.View):
         await refresh_draft(self.bot, interaction.guild)
 
 
+class OutlawView(discord.ui.View):
+    """Persistent, under the teams once the match has begun."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=None)
+        self.bot = bot
+
+    @discord.ui.button(label="Join the Outlaws", emoji="🏴", style=discord.ButtonStyle.secondary, custom_id="banmatch:outlaws:join")
+    async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message(await BM.join_outlaws(self.bot.db, interaction.guild.id, interaction.user.id),
+                                                ephemeral=True)
+
+
 async def post_draft(bot, guild, channel):
     st = await bot.db.ban_get(guild.id)
     message = await channel.send(embed=await draft_embed(bot, guild), view=DraftView(bot))
@@ -155,7 +168,7 @@ async def refresh_draft(bot, guild):
     channel = guild.get_channel((st or {}).get("draft_channel") or 0)
     if channel is None:
         return
-    view = {} if st["active"] and st.get("phase") == "draft" else {"view": None}
+    view = {} if st["active"] and st.get("phase") == "draft" else {"view": OutlawView(bot) if st["active"] else None}
     try:
         await channel.get_partial_message(st["draft_message"]).edit(embed=await draft_embed(bot, guild), **view)
     except discord.HTTPException:

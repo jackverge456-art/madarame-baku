@@ -146,6 +146,14 @@ CLOSING = ("The BAN match is about to start, so games are closed for a few minut
            "game is finished.")
 
 
+JOINING = "You're about to join the Outlaws, so games are closed for you until you're in."
+
+
+def takes_stakes(bot, qualified: str) -> bool:
+    return (is_gamble(qualified) or qualified in pvp_names(bot) or qualified in CLOSED_COMMANDS
+            or qualified.split()[0] in CLOSED_COMMANDS)
+
+
 async def closing(db, guild_id: int, user_id: int) -> bool:
     """Between the last pick and the start, future players can't open games: a stake taken from their own money would
     otherwise be paid out as match money."""
@@ -197,11 +205,10 @@ async def gate(bot, ctx) -> str | None:
     st = await running(db, g)
     if st is None:
         qual = ctx.command.qualified_name
-        stakes = is_gamble(qual) or qual in pvp_names(bot) or qual in CLOSED_COMMANDS or qual.split()[0] in CLOSED_COMMANDS
-        return CLOSING if stakes and await closing(db, g, uid) else None
+        return CLOSING if takes_stakes(bot, qual) and await closing(db, g, uid) else None
     member = (await db.ban_members(g)).get(uid)
     if member is None or member["team"] == REFEREE:
-        return None
+        return JOINING if str(uid) in st.get("joining", {}) and takes_stakes(bot, ctx.command.qualified_name) else None
     qual = ctx.command.qualified_name
     root = qual.split()[0]
     pvp = qual in pvp_names(bot)
@@ -244,7 +251,7 @@ async def join_reason(db, guild_id: int, user_id: int, pvp: bool = False, host: 
     if host is not None and playing != (other is not None and other["team"] != REFEREE):
         return "BAN match players and people outside the match can't play each other."      # match money would become real
     if not playing:
-        return None
+        return JOINING if str(user_id) in st.get("joining", {}) else None
     if member["dead"] or member["team"] == DISQUALIFIED:
         return "💀 You're out of the BAN match."
     if other is not None and host != user_id and other["team"] == member["team"]:
@@ -334,6 +341,59 @@ async def sign_up(db, guild_id: int, user_id: int, on: bool) -> str | None:
     return None
 
 
+async def join_outlaws(db, guild_id: int, user_id: int) -> str:
+    """Anyone who isn't playing can join the Outlaws at any point, until the Outlaws are defeated. Returns what to tell them."""
+    st = await db.ban_get(guild_id)
+    if not st or not st["active"]:
+        return "No BAN match is running."
+    if st.get("phase") == "signup":
+        return await sign_up(db, guild_id, user_id, True) or "You're signed up to play."
+    async with LOCKS[guild_id]:
+        st, members = await db.ban_get(guild_id), await db.ban_members(guild_id)
+        if not st["active"]:
+            return "No BAN match is running."
+        if user_id == st["host"]:
+            return "You're running this match, so you can't play in it."
+        mine, now = members.get(user_id), time.time()
+        if mine is not None and mine["team"] != REFEREE:
+            return "💀 You're out of this match, so you can't join again." if mine["dead"] else "You're already playing."
+        if st.get("phase") == "draft":
+            if user_id in (*st["order"], *st["rest"]):
+                return "You've already signed up."
+            await db.ban_set(guild_id, rest=[*st["rest"], user_id], **({"quiet": now} if st.get("closing") else {}))
+            return "You're in. You'll start as an Outlaw when the match begins."
+        if st.get("proto") or st.get("outlaws_out") or outlaws_defeated(st, members):
+            return "The Outlaws have already been defeated, so nobody can join them any more."
+        joining = st.get("joining", {})
+        if str(user_id) in joining:
+            return JOINING
+        await db.ban_set(guild_id, joining={**joining, str(user_id): now})
+    return (f"You'll join the Outlaws in about {SETTLE_SECONDS // 60} minutes. Finish any open game first: you can't gamble until "
+            "you're in. Your own money is then put aside until the match ends, and you start with nothing.")
+
+
+async def _let_in(bot, guild, st: dict, members: dict) -> list[str]:
+    """Bring in the new Outlaws who have had no open game for SETTLE_SECONDS. The lock must be held."""
+    db, g, now = bot.db, guild.id, time.time()
+    joining, lines = dict(st.get("joining", {})), []
+    if not joining:
+        return lines
+    for key, since in list(joining.items()):
+        uid = int(key)
+        if members.get(uid, {}).get("team", REFEREE) != REFEREE or guild.get_member(uid) is None:
+            joining.pop(key)                    # an admin added them meanwhile, or they left the server
+        elif any(not getattr(view, "no_stake", False) for view in activegames.ACTIVE.get((g, uid), [])):
+            joining[key] = now
+        elif now - since >= SETTLE_SECONDS:
+            joining.pop(key)
+            await db.ban_join(g, uid, OUTLAWS)
+            if await owns(db, guild, uid, st["item"]):
+                st["owners"] = [*st.get("owners", []), uid]
+            lines.append(f"🏴 **{who(guild, uid)}** joined {NAMES[OUTLAWS]}.")
+    await db.ban_set(g, joining=joining, owners=st.get("owners", []))
+    return lines
+
+
 async def _sign_locked(db, guild_id: int, st: dict, members: dict, user_id: int, on: bool, team: str | None = None):
     signed = [uid for uid in st["signed"] if uid != user_id] + ([user_id] if on else [])
     await db.ban_set(guild_id, signed=signed)
@@ -371,7 +431,7 @@ def signup_text(guild, st: dict, members: dict) -> str:
             + (f" the prize of **{fmt(st['prize'], guild.id)}**" if st["prize"] else "") + ".\n\n"
             f"• It lasts **{st['days']} days**. During it, your own money is **put aside** and you play with match money. "
             "You get your own money back when it ends.\n"
-            f"• The {TEAM_SIZE * 2} richest who sign up pick {NAMES['A']} or {NAMES['B']}. The others play as {NAMES[OUTLAWS]}, who can't win.\n"
+            f"• The {TEAM_SIZE * 2} richest who sign up pick {NAMES['A']} or {NAMES['B']}. The others play as {NAMES[OUTLAWS]}, who can't win. Anyone can still join the Outlaws later.\n"
             f"• {NAMES['A']} and {NAMES['B']} each have to play **at least {st['daily_matches']} game"
             f"{'s' if st['daily_matches'] != 1 else ''} a day**. The Outlaws' leader has to play **at least 1 every 2 days**.\n\n"
             + (f"⏳ Sign-ups close <t:{int(st['signup_until'])}:R>.\n\n" if st.get("phase") == "signup" and st.get("signup_until") else "") +
@@ -475,7 +535,8 @@ async def _begin(bot, guild):
                    f"Get **{item_name(st)}** to win. Ends <t:{int(st['end'])}:R>.\n"
                    f"{NAMES['A']} players start with {fmt(share['A'], g)} each, {NAMES['B']} with {fmt(share['B'], g)}, and the "
                    "Outlaws with nothing. Your own money is put aside and comes back when the match ends.\n"
-                   f"Type `{db.prefix(g)}protoporpos` for the commands you can use.")
+                   f"Type `{db.prefix(g)}protoporpos` for the commands you can use. Not playing yet? Join the Outlaws any time "
+                   f"with `{db.prefix(g)}protoporpos join`.")
 
 
 async def give_role(guild, st: dict, user_id: int, on: bool):
@@ -952,6 +1013,10 @@ async def check_guild(bot, guild: discord.Guild):
         if st is None:
             return
         members = await db.ban_members(g)
+        new = await _let_in(bot, guild, st, members)
+        if new:
+            await announce(bot, guild, st, "\n".join(new)[:4000])
+            members = await db.ban_members(g)
         await _daily(bot, guild, st, members)
         for team, election in list(st.get("elections", {}).items()):
             voters = [str(uid) for uid in alive(members, team)]
