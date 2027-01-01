@@ -96,7 +96,7 @@ class SevensLobby(discord.ui.View):
 
     @discord.ui.button(label="Join", emoji="🃏", style=discord.ButtonStyle.success)
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.db is not None and (blocked := await banmatch.join_reason(self.db, self.g, interaction.user.id)):
+        if self.db is not None and (blocked := await banmatch.join_reason(self.db, self.g, interaction.user.id, host=self.host.id)):
             return await deny(interaction, blocked)
         if self.bet and await self.db.balance(self.g, interaction.user.id) < self.bet:
             return await deny(interaction, f"You need {fmt(self.bet, self.g)} in cash to join.")

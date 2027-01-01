@@ -126,7 +126,7 @@ class Table(discord.ui.View):
         """Work out every stake from what the players have now. Returns why the game can't be played, or None."""
         db = self.bot.db
         st, members = await BM.running(db, self.g), await db.ban_members(self.g)
-        if st is None or st.get("proto"):
+        if st is None:
             return "No BAN match games can be played right now."
         totals = {}
         for p in self.players:
@@ -250,6 +250,7 @@ class Table(discord.ui.View):
                 BM.BUSY.difference_update(keys)
         if game_id is None:
             return await interaction.response.edit_message(embed=self.embed("Someone can't cover their stake any more."), view=self)
+        BM.BUSY.update(keys)            # again, in case another game ended while this one was being saved
         self.game_id = game_id
         await interaction.response.defer()
         self.stop()
@@ -293,10 +294,6 @@ class Table(discord.ui.View):
         return self.game_id is not None
 
 
-def free(guild_id: int, game: dict):
-    BM.BUSY.difference_update((guild_id, uid) for uid in game["stakes"])
-
-
 # ---------------------------------------------------------------- Russian roulette
 
 def roulette_view(bot, table: Table):
@@ -326,7 +323,7 @@ def roulette_view(bot, table: Table):
             try:
                 lines = await BM.settle(bot, table.guild, table.game_id, [w.id for w in winners], payouts)
             finally:
-                free(self.guild_id, {"stakes": table.stakes})
+                await BM.sync_busy(bot.db, self.guild_id)
                 self.stop()
             self.log.append(note)
             if lines is None:
@@ -380,7 +377,7 @@ async def play_roulette(ctx, st: dict, member: dict, bet: int, bullets: str):
         view.message = await ctx.channel.send(content=" ".join(p.mention for p in table.players), embed=view.embed(), view=view)
     except Exception:
         await BM.void_game(ctx.bot, ctx.guild, table.game_id)       # it never began, so the stakes go back
-        free(ctx.guild.id, {"stakes": table.stakes})
+        await BM.sync_busy(ctx.bot.db, ctx.guild.id)
         raise
     view.schedule_idle()
 
@@ -397,16 +394,14 @@ async def finish_referee_game(bot, guild, game_id: int, winner_id: int) -> str:
     lines = await BM.settle(bot, guild, game_id, [winner_id], {winner_id: pot})
     if lines is None:
         return f"Game #{game_id} is already finished."
-    free(guild.id, game)
+    await BM.sync_busy(bot.db, guild.id)
     return f"🏆 **{BM.who(guild, winner_id)}** won game #{game_id} and takes **{fmt(pot, guild.id)}**." + (f"\n{lines}" if lines else "")
 
 
 async def call_off(bot, guild, game_id: int) -> str:
     """Before the result: return the stakes. After it: undo the game."""
     text = await BM.nullify(bot, guild, game_id)
-    game = await bot.db.ban_game(guild.id, game_id)
-    if game is not None:
-        free(guild.id, game)
+    await BM.sync_busy(bot.db, guild.id)
     return text
 
 

@@ -214,6 +214,41 @@ class TeamTests(Base):
             await database.conn.close()
 
 
+    async def test_a_small_server_still_gets_two_teams(self):
+        with mock.patch("banmatch.TEAM_SIZE", 7):
+            await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+            order = (await self.db.ban_get(G))["order"]
+            self.assertEqual(len(order), 8)          # fewer than 14, so four each
+            for uid in order[:4]:
+                self.assertIsNone(await BM.pick(self.bot, self.guild, uid, "A"))
+            self.assertIn("full", await BM.pick(self.bot, self.guild, order[4], "A"))
+            for uid in order[4:]:
+                self.assertIsNone(await BM.pick(self.bot, self.guild, uid, "B"))
+            await BM.check_guild(self.bot, self.guild)
+        self.assertIsNotNone(await BM.running(self.db, G))
+
+    async def test_leaving_while_teams_are_picked(self):
+        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        await self.db.ban_set(G, deadline=0)
+        await BM.member_left(self.bot, self.guild, 1)
+        st = await self.db.ban_get(G)
+        self.assertEqual(st["order"], [2, 3, 4])
+        self.assertGreater(st["deadline"], time.time())         # the next one gets the full time
+        await BM.pick(self.bot, self.guild, 2, "A")
+        await BM.member_left(self.bot, self.guild, 2)           # the only one on Tipa
+        await BM.pick(self.bot, self.guild, 3, "B")
+        with mock.patch("banmatch.team_cap", return_value=2):
+            await BM.pick(self.bot, self.guild, 4, "B")
+        teams = {uid: m["team"] for uid, m in (await self.members()).items()}
+        self.assertEqual((teams[3], teams[4]), ("B", "A"))
+
+    async def test_too_few_pickers_left_calls_it_off(self):
+        await BM.start(self.bot, self.guild, HOST, 7, ITEM, 77, 0, 10_000, 100, 1)
+        for uid in (1, 2, 3):
+            await BM.member_left(self.bot, self.guild, uid)
+        self.assertFalse((await self.db.ban_get(G))["active"])
+
+
 class RuleTests(Base):
     async def test_what_players_can_and_cant_use(self):
         await self.begin()
@@ -261,6 +296,39 @@ class RuleTests(Base):
         for a, b in ((HOST, 1), (1, HOST)):
             trade = SimpleNamespace(g=G, db=self.db, offerer=self.people[a], target=self.people[b])
             self.assertIn("BAN match", await TradeView._execute(trade))
+
+    async def test_money_cant_leave_the_match_through_a_game(self):
+        await self.begin()
+        await self.db.ban_set(G, pvp=True)
+        for joining, host in ((HOST, 1), (1, HOST)):
+            self.assertIn("outside", await BM.join_reason(self.db, G, joining, pvp=True, host=host))
+        self.assertIn("other sides", await BM.join_reason(self.db, G, 3, pvp=True, host=1))
+        self.assertIsNone(await BM.join_reason(self.db, G, 2, pvp=True, host=1))
+        self.assertIsNone(await BM.join_reason(self.db, G, REF, pvp=True, host=HOST))
+        self.assertIsNotNone(await BM.gate(self.bot, self.ctx(1, "pet sellspares")))
+
+    async def test_a_duel_challenge_to_an_outsider_cant_be_accepted(self):
+        from cogs.pvp import ChallengeView
+        await self.begin()
+        await self.db.ban_set(G, pvp=True)
+        view = SimpleNamespace(db=self.db, guild_id=G, opponent=self.people[HOST], challenger=self.people[1], bet=100)
+        inter = Interaction(self.people[HOST], self.guild)
+        await ChallengeView.accept(view, inter, None)
+        self.assertIn("outside", inter.response.send_message.call_args.args[0])
+        self.assertEqual(await self.money(1), 5_000)
+
+    async def test_a_leader_who_leaves_the_server(self):
+        from cogs.economy import Economy
+        await self.begin()
+        await self.db.adjust(G, 1, 2_000, "bank")
+        gone = SimpleNamespace(id=1, bot=False, guild=self.guild)
+        await Economy.on_member_remove(SimpleNamespace(bot=self.bot), gone)
+        members = await self.members()
+        self.assertEqual((members[1]["team"], BM.acting_leader(members, "A")), ("X", 3))
+        self.assertEqual(await self.money(3), 7_000)            # the cash is lost, the bank goes to the new leader
+        self.assertTrue(any("left the server" in (x or "") for x in self.posts))
+        await BM.stop(self.bot, self.guild)
+        self.assertEqual(await self.db.accounts(G, 1), (0, self.own[1][1]))
 
     async def test_robbing(self):
         await self.begin()
@@ -434,6 +502,14 @@ class GameTests(Base):
         self.assertEqual([uid for uid, m in members.items() if m["role"] == "leader"], [1, 2])      # 3 steps down again
         self.assertIn("no finished", await banviews.call_off(self.bot, self.guild, table.game_id))
 
+    async def test_undoing_an_old_game_doesnt_free_players_in_a_new_one(self):
+        await self.begin()
+        old = await self.table([1, 2])
+        await banviews.finish_referee_game(self.bot, self.guild, old.game_id, 1)
+        await self.table([1, 4])
+        await banviews.call_off(self.bot, self.guild, old.game_id)
+        self.assertEqual(BM.BUSY, {(G, 1), (G, 4)})
+
     async def test_a_game_cant_be_opened_by_someone_short_of_money(self):
         await self.begin()
         self.assertIsNone(await self.db.ban_game_open(G, "referee", {1: 1_000, 2: 9_000}, False))
@@ -448,6 +524,7 @@ class EndingTests(Base):
         activegames.track(G, 1, duel)
         self.assertIsNone(await self.winner())
         activegames.untrack(G, 1, duel)
+        activegames.track(G, 1, SimpleNamespace(no_stake=True))     # a wild pet fight
         self.assertEqual(await self.winner(), "B")
 
     async def winner(self):
@@ -585,6 +662,11 @@ class NightmareTests(Base):
         self.assertIn("isn't in game 1", await BM.nightmare_result(self.bot, self.guild, 4))
         self.assertIn("Team Tipa", await BM.nightmare_result(self.bot, self.guild, 1))
         self.assertIn("can't change", await BM.nightmare_games(self.db, self.guild, 1, ["x", "y", "z"]))
+        await self.table([1, 2])                            # match games still work
+        await BM.disqualify(self.bot, self.guild, 2)        # one of Azura's players is out, so it picks again
+        self.assertIn("aren't picked", await BM.nightmare_result(self.bot, self.guild, 4))
+        self.assertIn("can't change", await BM.nightmare_players(self.db, self.guild, 1, [1, 3, 1]))
+        self.assertIn("plays with", await BM.nightmare_players(self.db, self.guild, 4, [4, 4, 4]))
         await BM.nightmare_result(self.bot, self.guild, 4)
         self.assertIn("wins Protoporos", await BM.nightmare_result(self.bot, self.guild, 4))
         st = await self.db.ban_get(G)

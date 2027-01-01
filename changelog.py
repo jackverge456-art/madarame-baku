@@ -2,6 +2,15 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    190: [
+        "Fixed: BAN match players and people outside the match can't play each other for coins, and teammates can't either. Match money stays in the match.",
+        "Fixed: `pet sellspares` is closed for BAN match players, like the other ways to sell pets.",
+        "Fixed: a BAN match player who leaves the server is out of the match. Before, a leader who left could leave it stuck.",
+        "Fixed: if a team loses one of its Protoporos nightmare players, it can pick again after the first game. Before, the nightmare got stuck.",
+        "Fixed: `russian roulette` and referee games work in the Protoporos nightmare.",
+        "Fixed: with fewer than 14 players picking, both teams get players, so nobody wins at the start against an empty team.",
+        "Fixed: undoing an old game no longer makes its players robbable in the middle of a new one, and wild pet fights no longer hold up the end of a match.",
+    ],
     189: [
         "Changed: the bot can now work in more than one approved server. Each server has its own money, pets and settings.",
     ],

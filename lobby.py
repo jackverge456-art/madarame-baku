@@ -141,7 +141,8 @@ class GameLobby(discord.ui.LayoutView):
             return await deny(interaction, "You're already in.")
         if len(self.players) >= config.GAME_LOBBY_MAX:
             return await deny(interaction, "This game is full.")
-        blocked = await banmatch.join_reason(bot.db, g, user.id, pvp=self.ctx.command.qualified_name in banmatch.pvp_names(bot))
+        blocked = await banmatch.join_reason(bot.db, g, user.id, host=self.host.id,
+                                             pvp=self.ctx.command.qualified_name in banmatch.pvp_names(bot))
         if blocked:
             return await deny(interaction, blocked)
         if self.bet is not None and await bot.db.balance(g, user.id) < self.bet:

@@ -337,6 +337,7 @@ class Economy(commands.Cog):
         cash = await db.balance(g, member.id)
         if cash > 0:
             await db.remove(g, member.id, cash)
+        await banmatch.member_left(self.bot, member.guild, member.id)
 
     @commands.hybrid_command(description="Try to steal coins from another member (risky!)")
     @commands.guild_only()

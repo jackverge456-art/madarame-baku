@@ -1716,6 +1716,12 @@ class Database:
             await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=?", (guild_id, user_id))
         await self._ban_commit(work)
 
+    async def ban_wallet_cash_lost(self, guild_id: int, user_id: int):
+        """A player left the server: the cash they had put aside goes to 0, and the bank stays."""
+        async with self.lock:
+            await self.conn.execute("UPDATE ban_wallets SET balance=0 WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            await self.conn.commit()
+
     async def ban_close(self, guild_id: int, winner: str, rewards: dict[int, int]) -> bool:
         """End the match: everyone gets their own money back, then the winners their reward. False if it had ended."""
         async def work():

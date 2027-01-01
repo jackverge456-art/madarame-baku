@@ -44,7 +44,7 @@ class ChallengeView(discord.ui.View):
 
     @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
-        blocked = await banmatch.join_reason(self.db, self.guild_id, self.opponent.id, pvp=True)
+        blocked = await banmatch.join_reason(self.db, self.guild_id, self.opponent.id, pvp=True, host=self.challenger.id)
         if blocked:
             return await interaction.response.send_message(blocked, ephemeral=True)
         # Hold both stakes up front so nobody can spend them mid-game
@@ -509,6 +509,8 @@ class WildFoe:
 class WildEncounterView(DuelFightView):
     """You fight a wild pet with your own gear. Win and it joins your collection. Lose or draw and it gets away.
     It fights at its max level stats times WILD_PET_BOOST (config.wild_pet_stats). A pet you tame starts at a random level from 1 to 5."""
+
+    no_stake = True     # nobody bet on it, so a BAN match doesn't have to wait for it
 
     def __init__(self, db, guild_id: int, player: discord.Member, owned: set[str], pet_id: str,
                  helper: tuple[str, int] | None = None):

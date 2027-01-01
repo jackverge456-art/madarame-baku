@@ -196,6 +196,9 @@ class BanMatch(commands.Cog):
                                            "role has to be above it.")
             item_id, label = f"role:{role.id}", f"👑 {role.name}"
         channel = channel or ctx.channel
+        mine = channel.permissions_for(ctx.guild.me)
+        if not (mine.view_channel and mine.send_messages and mine.embed_links):
+            return await self.say(ctx, f"I can't post in {channel.mention}. I need View Channel, Send Messages and Embed Links there.")
         share = team_start // BM.TEAM_SIZE
         min_bet = min_bet or max(1, min(db.settings(g)["base_rate"] * 5, share or 10**12))
         if share and min_bet > share:
@@ -256,7 +259,10 @@ class BanMatch(commands.Cog):
             if mine is not None and mine["team"] == BM.REFEREE:
                 await db.ban_remove(g, member.id)
                 return await self.say(ctx, f"{member.display_name} is no longer a referee.")
-            picking = st.get("active") and st.get("phase") == "draft" and member.id in (*st["order"], *st["rest"])
+            draft = st.get("active") and st.get("phase") == "draft"
+            picking = draft and member.id in st["order"]
+            if mine is None and draft and member.id in st["rest"]:      # not placed yet, so they can still become one
+                await BM.drop_picker(self.bot, ctx.guild, st, member.id)
             if mine is not None and st.get("active") or picking:
                 return await self.say(ctx, f"{member.display_name} is playing. Use `banmatch remove` on them first.")
             await db.ban_member_set(g, member.id, team=BM.REFEREE, role="", robber=0, dead=0)
@@ -305,8 +311,11 @@ class BanMatch(commands.Cog):
             if not picking and (m is None or m["team"] == BM.REFEREE):
                 return await self.say(ctx, f"{member.display_name} isn't playing.")
             if st.get("phase") == "draft":
-                await db.ban_set(g, order=[u for u in st["order"] if u != member.id], rest=[u for u in st["rest"] if u != member.id])
-            await db.ban_remove(g, member.id)
+                if member.id in st["order"] and len(st["order"]) <= 2:
+                    return await self.say(ctx, "At least 2 players have to pick teams. Use `banmatch stop` to call it off.")
+                await BM.drop_picker(self.bot, ctx.guild, st, member.id)
+            else:
+                await db.ban_remove(g, member.id)
             lines = []
             if m is not None and st.get("phase") != "draft" and m["team"] in BM.SIDES:
                 members.pop(member.id)

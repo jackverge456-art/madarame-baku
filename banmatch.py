@@ -35,7 +35,7 @@ GAMBLE_ROOTS = {
     "sevens",
 }
 # Ways to turn things you owned before the match into match money, or to pass money around outside the rules
-CLOSED_COMMANDS = {"gift", "opengift", "trade", "market sell", "market buy", "pet sell", "placebounty",
+CLOSED_COMMANDS = {"gift", "opengift", "trade", "market sell", "market buy", "pet sell", "pet sellspares", "placebounty",
                    "cancelbounty"}
 DEAD_BLOCKED = INCOME_COMMANDS | {"all", "train", "give", "rob"}
 
@@ -79,7 +79,7 @@ def outlaws_defeated(st: dict, members: dict) -> bool:
     """The Outlaws lose when their leader and co-leader are both dead, or when nobody is left."""
     everyone = [uid for uid, m in members.items() if m["team"] == OUTLAWS]
     if not everyone:
-        return day_no(st) >= 3      # nobody was left over for a third team
+        return day_no(st) >= 3 or bool(st.get("elected"))       # nobody was left over for a third team, or all are disqualified
     if not alive(members, OUTLAWS):
         return True
     return bool(st.get("elected")) and acting_leader(members, OUTLAWS) is None
@@ -124,9 +124,17 @@ def clear_busy(guild_id: int):
     BUSY.difference_update([key for key in BUSY if key[0] == guild_id])
 
 
+async def sync_busy(db, guild_id: int):
+    """Only the players of games that are still open stay marked as in a game."""
+    games = await db.ban_games_open(guild_id)
+    clear_busy(guild_id)
+    BUSY.update((guild_id, uid) for game in games for uid in game["stakes"])
+
+
 def in_game(guild_id: int, members) -> bool:
     """Is any of these players in one of the bot's own games, with a stake taken that isn't paid out yet?"""
-    return any(not getattr(view, "is_lobby", False) for uid in members for view in activegames.ACTIVE.get((guild_id, uid), []))
+    return any(not getattr(view, "is_lobby", False) and not getattr(view, "no_stake", False)
+               for uid in members for view in activegames.ACTIVE.get((guild_id, uid), []))
 
 
 # ---------------------------------------------------------------- what players may do
@@ -197,16 +205,22 @@ async def gate(bot, ctx) -> str | None:
     return None
 
 
-async def join_reason(db, guild_id: int, user_id: int, pvp: bool = False) -> str | None:
-    """Joining someone else's game with a button follows the same rule as starting one."""
+async def join_reason(db, guild_id: int, user_id: int, pvp: bool = False, host: int | None = None) -> str | None:
+    """Joining someone else's game with a button follows the same rule as starting one. host is whose game it is."""
     st = await running(db, guild_id)
     if st is None:
         return CLOSING if await closing(db, guild_id, user_id) else None
-    member = (await db.ban_members(guild_id)).get(user_id)
-    if member is None or member["team"] == REFEREE:
+    members = await db.ban_members(guild_id)
+    member, other = members.get(user_id), members.get(host)
+    playing = member is not None and member["team"] != REFEREE
+    if host is not None and playing != (other is not None and other["team"] != REFEREE):
+        return "BAN match players and people outside the match can't play each other."      # match money would become real
+    if not playing:
         return None
     if member["dead"] or member["team"] == DISQUALIFIED:
         return "💀 You're out of the BAN match."
+    if other is not None and host != user_id and other["team"] == member["team"]:
+        return "You can only play against other sides during the BAN match."       # losing on purpose would pass money on
     return None if pvp and (st.get("pvp") or st.get("proto")) else NO_GAMBLING
 
 
@@ -283,11 +297,16 @@ async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, c
     return None
 
 
+def team_cap(st: dict) -> int:
+    """With fewer than 14 players picking, each team gets half of them, so no team can end up empty."""
+    return min(TEAM_SIZE, -(-len(st["order"]) // 2))
+
+
 def draft_text(guild, st: dict, members: dict) -> str:
     lines = []
     for team in TEAMS:
         names = ", ".join(who(guild, uid) for uid, m in members.items() if m["team"] == team) or "nobody yet"
-        lines.append(f"**{NAMES[team]}** ({len([1 for m in members.values() if m['team'] == team])}/{TEAM_SIZE}): {names}")
+        lines.append(f"**{NAMES[team]}** ({len([1 for m in members.values() if m['team'] == team])}/{team_cap(st)}): {names}")
     waiting = [uid for uid in st["order"] if uid not in members]
     if waiting:
         lines.append(f"\n**Now picking:** <@{waiting[0]}>, until <t:{int(st['deadline'])}:R>")
@@ -315,7 +334,7 @@ async def pick(bot, guild, user_id: int | None, team: str | None) -> str | None:
         sizes = {t: sum(1 for m in members.values() if m["team"] == t) for t in TEAMS}
         if team is None:
             team = min(TEAMS, key=sizes.get)
-        if waiting and sizes[team] >= TEAM_SIZE:
+        if waiting and sizes[team] >= team_cap(st):
             return f"{NAMES[team]} is full."
         if waiting:
             await db.ban_member_set(g, waiting[0], team=team)
@@ -331,7 +350,8 @@ async def _try_begin(bot, guild) -> bool:
     db, g, now = bot.db, guild.id, time.time()
     st = await db.ban_get(g)
     opened, quiet = st.get("closing") or now, st.get("quiet") or now
-    if any(activegames.ACTIVE.get((g, uid)) for uid in (*st["order"], *st["rest"])):
+    if any(not getattr(view, "no_stake", False) for uid in (*st["order"], *st["rest"])
+           for view in activegames.ACTIVE.get((g, uid), [])):
         quiet = now
     await db.ban_set(g, closing=opened, quiet=quiet)
     if now - quiet < SETTLE_SECONDS and now - opened < SETTLE_LIMIT:
@@ -347,6 +367,11 @@ async def _begin(bot, guild):
     for uid in st["rest"]:
         await db.ban_member_set(g, uid, team=OUTLAWS)
     members = await db.ban_members(g)
+    for team, other in (TEAMS, TEAMS[::-1]):
+        spare = [uid for uid in st["order"] if uid in alive(members, other)]
+        if not alive(members, team) and len(spare) > 1:     # everyone on it was removed or left: the last picker switches
+            await db.ban_member_set(g, spare[-1], team=team, role="")
+            members[spare[-1]].update(team=team, role="")
     funds = {uid: 0 for uid, m in members.items() if m["team"] in SIDES}
     owners = [uid for uid in funds if await owns(db, guild, uid, st["item"])]   # it has to be won during the match
     for team in TEAMS:
@@ -467,6 +492,11 @@ async def _eliminate(bot, guild, user_id: int) -> list[str]:
 
 async def _succession(bot, guild, members: dict, user_id: int, team: str, pass_money: bool) -> list[str]:
     db, g, lines = bot.db, guild.id, []
+    proto = (await db.ban_get(g)).get("proto")
+    if proto and user_id in proto["players"].get(team, []):
+        proto["players"].pop(team)
+        await db.ban_set(g, proto=proto)
+        lines.append(f"{NAMES[team]} has to pick its Protoporos players again.")
     if team in TEAMS and not any(members[uid]["role"] == "leader" for uid in alive(members, team)):
         heir = acting_leader(members, team)
         if heir is None:
@@ -528,17 +558,56 @@ async def disqualify(bot, guild, user_id: int) -> str:
         m = members.get(user_id)
         if not st or not st["active"] or st.get("phase") == "draft" or m is None or m["team"] not in SIDES:
             return "That member isn't playing in the BAN match."
-        team = m["team"]
-        await db.ban_member_set(g, user_id, team=DISQUALIFIED, role="", robber=0, dead=1)
-        members = await db.ban_members(g)
-        lines = await _succession(bot, guild, members, user_id, team, pass_money=False)
-        proto = st.get("proto")
-        if proto and user_id in proto["players"].get(team, []):
-            proto["players"].pop(team)
-            await db.ban_set(g, proto=proto)
-            lines.append(f"{NAMES[team]} has to pick its Protoporos players again.")
+        lines = await _take_out(bot, guild, members, user_id, pass_money=False)
     await give_role(guild, st, user_id, False)
     return "\n".join([f"🚫 **{who(guild, user_id)}** is disqualified and gets no reward."] + lines)
+
+
+async def _take_out(bot, guild, members: dict, user_id: int, pass_money: bool) -> list[str]:
+    team = members[user_id]["team"]
+    await bot.db.ban_member_set(guild.id, user_id, team=DISQUALIFIED, role="", robber=0, dead=1)
+    return await _succession(bot, guild, await bot.db.ban_members(guild.id), user_id, team, pass_money)
+
+
+async def drop_picker(bot, guild, st: dict, user_id: int) -> bool:
+    """Take someone out while teams are being picked. False (and the match is called off) if fewer than 2 pickers are left.
+    The lock must be held."""
+    db, g = bot.db, guild.id
+    members = await db.ban_members(g)
+    current = next((uid for uid in st["order"] if uid not in members), None)
+    order, rest = ([uid for uid in st[key] if uid != user_id] for key in ("order", "rest"))
+    await db.ban_set(g, order=order, rest=rest, **({"deadline": time.time() + PICK_SECONDS} if current == user_id else {}))
+    await db.ban_remove(g, user_id)
+    if len(order) >= 2:
+        return True
+    await db.ban_close(g, "stopped", {})
+    return False
+
+
+async def member_left(bot, guild, user_id: int):
+    """Someone left the server: they're out of the match, and the cash they had put aside is lost like any leaver's."""
+    db, g = bot.db, guild.id
+    async with LOCKS[g]:
+        st, members = await db.ban_get(g), await db.ban_members(g)
+        if not st or not st["active"]:
+            return
+        if st.get("phase") == "draft":
+            if user_id not in (*st["order"], *st["rest"]):
+                return
+            text = None if await drop_picker(bot, guild, st, user_id) else \
+                "Team picking was called off. There aren't enough players left."
+        else:
+            m = members.get(user_id)
+            await db.ban_wallet_cash_lost(g, user_id)
+            if m is None or m["team"] not in SIDES or m["dead"]:
+                return
+            text = "\n".join([f"🚪 <@{user_id}> ({NAMES[m['team']]}) left the server and is out of the match."]
+                             + await _take_out(bot, guild, members, user_id, pass_money=True))
+    if st.get("phase") == "draft":
+        import banviews
+        await banviews.refresh_draft(bot, guild)
+    if text:
+        await announce(bot, guild, st, text)
 
 
 # ---------------------------------------------------------------- the Outlaws choose their leaders on day 2
@@ -570,7 +639,7 @@ async def _elect(bot, guild, st: dict, members: dict) -> str:
     votes = [c for v, c in st.get("votes", {}).items() if int(v) in living]
     money = {uid: sum(await db.accounts(g, uid)) for uid in living}
     ranked = sorted(living, key=lambda uid: (votes.count(uid), money[uid]), reverse=True)
-    for uid, role in zip(ranked, ("leader", "coleader")):
+    for uid, role in zip(ranked, ("leader", "coleader", *[""] * len(ranked))):
         await db.ban_member_set(g, uid, role=role)
         members[uid]["role"] = role
     await db.ban_set(g, elected=True)
@@ -610,7 +679,7 @@ async def nightmare_players(db, guild, user_id: int, players: list[int]) -> str:
         team = members.get(user_id, {}).get("team")
         if team not in TEAMS or acting_leader(members, team) != user_id:
             return "Only a team's leader picks its players."
-        if proto["results"]:
+        if proto["results"] and team in proto["players"]:       # a team that lost one of its players picks again
             return "The first game has been played, so the players can't change."
         living = alive(members, team)
         if any(uid not in living for uid in players):
@@ -691,9 +760,9 @@ async def check_guild(bot, guild: discord.Guild):
         if st is None:
             return
         members = await db.ban_members(g)
+        await _daily(bot, guild, st, members)
         if in_game(g, members):
             return          # a stake is still out: ending now would pay match money into someone's own. Checked again in a minute
-        await _daily(bot, guild, st, members)
         for team, other in (TEAMS, TEAMS[::-1]):
             if not alive(members, team) and alive(members, other):
                 return await _finish(bot, guild, st, other, f"everyone on {NAMES[team]} is eliminated")
