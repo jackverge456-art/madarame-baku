@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    194: [
+        "Changed: referees can play in a BAN match too. They can't start their own games, decide games their own side is in, or disqualify anyone while they play.",
+    ],
     193: [
         "Changed: if a BAN match team loses its leader but has players left, it votes for a new leader with `protoporpos vote @player`. Someone stands in until the vote ends.",
         "Added: a BAN match team whose leader is eliminated loses 20% of its money.",

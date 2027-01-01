@@ -141,7 +141,7 @@ async def draft_embed(bot, guild) -> discord.Embed:
 
 
 async def ping_picker(guild, st: dict, members: dict, channel):
-    waiting = [uid for uid in st["order"] if uid not in members]
+    waiting = BM.unplaced(st, members)
     if waiting and st["active"] and st.get("phase") == "draft":
         try:
             await channel.send(f"<@{waiting[0]}>, it's your turn to pick a team.", delete_after=BM.PICK_SECONDS,
@@ -299,7 +299,10 @@ class Table(discord.ui.View):
     async def begin(self, interaction: discord.Interaction, button: discord.ui.Button):
         db = self.bot.db
         if not BM.is_referee(await db.ban_members(self.g), interaction.user) or self.playing(interaction.user):
-            return await deny(interaction, "Only a referee who isn't playing can start the game.")
+            return await deny(interaction, "Only a referee who isn't at this table can start the game.")
+        if self.bullets is None and (reason := BM.takes_sides(await db.ban_members(self.g), interaction.user.id,
+                                                              [p.id for p in self.players])):
+            return await deny(interaction, reason)          # roulette is decided by the bot, so any referee can start it
         before = dict(self.stakes)
         problem = await self.work_out()
         if problem is None and before != self.stakes:
@@ -482,6 +485,7 @@ class RefereeView(discord.ui.View):
     def __init__(self, bot, guild, game_id: int, players: list):
         super().__init__(timeout=None)
         self.bot, self.guild, self.game_id = bot, guild, game_id
+        self.player_ids = [p.id for p in players]
         for p in players:
             self.add(f"{p.display_name[:60]} won", discord.ButtonStyle.success, p.id)
         self.add("Call it off", discord.ButtonStyle.secondary, None)
@@ -492,6 +496,8 @@ class RefereeView(discord.ui.View):
         async def pressed(interaction: discord.Interaction):
             if not BM.is_referee(await self.bot.db.ban_members(self.guild.id), interaction.user):
                 return await deny(interaction, "Only a referee can decide this game.")
+            if reason := BM.takes_sides(await self.bot.db.ban_members(self.guild.id), interaction.user.id, self.player_ids):
+                return await deny(interaction, reason)
             await interaction.response.defer()
             text = (await call_off(self.bot, self.guild, self.game_id) if winner_id is None
                     else await finish_referee_game(self.bot, self.guild, self.game_id, winner_id))

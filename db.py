@@ -768,6 +768,9 @@ class Database:
         cur = await self.conn.execute("PRAGMA table_info(ban_matches)")
         if "data" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE ban_matches ADD COLUMN data TEXT NOT NULL DEFAULT '{}'")
+        cur = await self.conn.execute("PRAGMA table_info(ban_members)")
+        if "ref" not in {row[1] for row in await cur.fetchall()}:       # a referee who may also be on a side
+            await self.conn.execute("ALTER TABLE ban_members ADD COLUMN ref INTEGER NOT NULL DEFAULT 0")
         cur = await self.conn.execute("PRAGMA table_info(guild_settings)")
         if "base_rate" not in {row[1] for row in await cur.fetchall()}:
             await self.conn.execute("ALTER TABLE guild_settings ADD COLUMN base_rate INTEGER")
@@ -1657,7 +1660,8 @@ class Database:
         """Forget the last match before a new one. Referees are kept."""
         async with self.lock:
             await self.conn.execute("DELETE FROM ban_matches WHERE guild_id=?", (guild_id,))
-            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND team<>'R'", (guild_id,))
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND team<>'R' AND ref=0", (guild_id,))
+            await self.conn.execute("UPDATE ban_members SET team='R', role='', robber=0, dead=0 WHERE guild_id=?", (guild_id,))
             await self.conn.execute("DELETE FROM ban_daily WHERE guild_id=?", (guild_id,))
             await self.conn.execute("DELETE FROM ban_games WHERE guild_id=?", (guild_id,))
             await self.conn.commit()
@@ -1705,15 +1709,18 @@ class Database:
         """Add one player to a running match."""
         async def work():
             await self._ban_enter_locked(guild_id, user_id, fund)
-            await self.conn.execute("INSERT OR REPLACE INTO ban_members (guild_id, user_id, team) VALUES (?, ?, ?)",
-                                    (guild_id, user_id, team))
+            await self.conn.execute("INSERT INTO ban_members (guild_id, user_id, team) VALUES (?, ?, ?) "
+                                    "ON CONFLICT(guild_id, user_id) DO UPDATE SET ref=MAX(ref, team='R'), team=excluded.team, "
+                                    "role='', robber=0, dead=0", (guild_id, user_id, team))
         await self._ban_commit(work)
 
     async def ban_remove(self, guild_id: int, user_id: int):
         """Take one player out of the match and give them their own money back."""
         async def work():
             await self._ban_leave_locked(guild_id, user_id)
-            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=? AND ref=0", (guild_id, user_id))
+            await self.conn.execute("UPDATE ban_members SET team='R', role='', robber=0, dead=0 WHERE guild_id=? AND user_id=?",
+                                    (guild_id, user_id))            # a referee stays one
         await self._ban_commit(work)
 
     async def adjust_own_bank(self, guild_id: int, user_id: int, delta: int) -> int:
@@ -1737,6 +1744,12 @@ class Database:
         """A player left the server: the cash they had put aside goes to 0, and the bank stays."""
         async with self.lock:
             await self.conn.execute("UPDATE ban_wallets SET balance=0 WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            await self.conn.commit()
+
+    async def ban_member_drop(self, guild_id: int, user_id: int):
+        """Forget someone who has no side and isn't a referee any more."""
+        async with self.lock:
+            await self.conn.execute("DELETE FROM ban_members WHERE guild_id=? AND user_id=? AND ref=0", (guild_id, user_id))
             await self.conn.commit()
 
     async def ban_close(self, guild_id: int, winner: str, rewards: dict[int, int]) -> bool:
@@ -1883,15 +1896,19 @@ class Database:
 
     async def ban_members(self, guild_id: int) -> dict[int, dict]:
         async with self.lock:
-            cur = await self.conn.execute("SELECT user_id, team, role, robber, dead FROM ban_members WHERE guild_id=?",
+            cur = await self.conn.execute("SELECT user_id, team, role, robber, dead, ref FROM ban_members WHERE guild_id=?",
                                           (guild_id,))
             rows = await cur.fetchall()
-        return {uid: {"team": t, "role": r, "robber": bool(rb), "dead": bool(d)} for uid, t, r, rb, d in rows}
+        return {uid: {"team": t, "role": r, "robber": bool(rb), "dead": bool(d), "ref": bool(ref) or t == "R"}
+                for uid, t, r, rb, d, ref in rows}
 
     async def ban_member_set(self, guild_id: int, user_id: int, **fields):
         async with self.lock:
             await self.conn.execute("INSERT OR IGNORE INTO ban_members (guild_id, user_id, team) VALUES (?, ?, '')",
                                     (guild_id, user_id))
+            if "team" in fields:        # putting a referee on a side doesn't take the job away
+                await self.conn.execute("UPDATE ban_members SET ref=1 WHERE guild_id=? AND user_id=? AND team='R'",
+                                        (guild_id, user_id))
             for key, value in fields.items():
                 await self.conn.execute(f"UPDATE ban_members SET {key}=? WHERE guild_id=? AND user_id=?",
                                         (value, guild_id, user_id))

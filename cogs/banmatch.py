@@ -57,7 +57,8 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
         "gambles": ("Gambling", "Which games count, and the stakes", (
             f"• Casino commands are closed. Only two kinds of game count, both in {channel} and both started by a **referee**:\n"
             f"  1. **Russian roulette** against other players: `{p}rr <bet> [bullets]`.\n"
-            "  2. **A referee's game:** any game you agree on. The referee opens it and decides who won.\n"
+            "  2. **A referee's game:** any game you agree on. The referee opens it and decides who won. Referees can play too, but "
+            "never decide a game their own side is in.\n"
             f"• The smallest stake is **{low}**.\n"
             "• There have to be players from different sides, and everyone presses **Ready** to agree to the stakes.\n"
             f"• Each team has to play at least **{games}** game{'s' if games != 1 else ''} a day.\n"
@@ -219,7 +220,7 @@ class BanMatch(commands.Cog):
             "once everyone's open games are finished.\n"
             "• At the start, **every player's cash, bank and debt are put aside** and come back when the match ends. Money they earn in "
             "the match doesn't carry over.\n"
-            "• You aren't placed in the match, and neither are the referees (`banmatch referee @user`).")), view=view)
+            "• You can't play in it yourself. Referees (`banmatch referee @user`) can sign up like anyone else.")), view=view)
         await view.wait()
         try:
             await prompt.edit(view=None)
@@ -271,20 +272,18 @@ class BanMatch(commands.Cog):
             return
         g, db = ctx.guild.id, self.bot.db
         async with BM.LOCKS[g]:
-            st, mine = await db.ban_get(g) or {}, (await db.ban_members(g)).get(member.id)
-            if mine is not None and mine["team"] == BM.REFEREE:
-                await db.ban_remove(g, member.id)
+            mine = (await db.ban_members(g)).get(member.id)
+            if mine is not None and mine["ref"]:
+                await db.ban_member_set(g, member.id, ref=0)
+                if mine["team"] == BM.REFEREE:
+                    await db.ban_member_drop(g, member.id)
                 return await self.say(ctx, f"{member.display_name} is no longer a referee.")
-            if st.get("active") and st.get("phase") == "signup" and member.id in st["signed"]:
-                return await self.say(ctx, f"{member.display_name} signed up to play. Use `banmatch remove` on them first.")
-            draft = st.get("active") and st.get("phase") == "draft"
-            picking = draft and member.id in st["order"]
-            if mine is None and draft and member.id in st["rest"]:      # not placed yet, so they can still become one
-                await BM.drop_picker(self.bot, ctx.guild, st, member.id)
-            if mine is not None and st.get("active") or picking:
-                return await self.say(ctx, f"{member.display_name} is playing. Use `banmatch remove` on them first.")
-            await db.ban_member_set(g, member.id, team=BM.REFEREE, role="", robber=0, dead=0)
-        await self.say(ctx, f"{member.display_name} is now a referee and won't play. Their commands: `{db.prefix(g)}banref`")
+            if mine is not None:
+                await db.ban_member_set(g, member.id, ref=1)
+            else:
+                await db.ban_member_set(g, member.id, team=BM.REFEREE, ref=1)
+        await self.say(ctx, f"{member.display_name} is now a referee. They can also play, but not decide games their own side is in. "
+                            f"Their commands: `{db.prefix(g)}banref`")
 
     @banmatch.command(name="add", description="Put someone in the BAN match: tipa, azura or outlaws")
     @commands.guild_only()
@@ -299,8 +298,8 @@ class BanMatch(commands.Cog):
             st, members = await db.ban_get(g), await db.ban_members(g)
             if st and st["active"] and st.get("phase") == "signup":
                 mine = members.get(member.id, {}).get("team")
-                if member.bot or mine == BM.REFEREE or member.id == st["host"]:
-                    return await self.say(ctx, f"{member.display_name} can't play. Referees, bots and whoever started the match don't.")
+                if member.bot or member.id == st["host"]:
+                    return await self.say(ctx, f"{member.display_name} can't play. Bots and whoever started the match don't.")
                 if side in BM.TEAMS and mine != side and sum(1 for m in members.values() if m["team"] == side) >= BM.TEAM_SIZE:
                     return await self.say(ctx, f"{BM.NAMES[side]} is full.")
                 await BM._sign_locked(db, g, st, members, member.id, True, side)
@@ -309,7 +308,7 @@ class BanMatch(commands.Cog):
             st = await BM.running(db, g)
             if st is None:
                 return await self.say(ctx, "You can add people during sign-ups, or once the match has begun.")
-            if member.bot or member.id in members:
+            if member.bot or members.get(member.id, {}).get("team", BM.REFEREE) != BM.REFEREE:
                 return await self.say(ctx, f"{member.display_name} is already part of the match.")
             if side in BM.TEAMS and sum(1 for m in members.values() if m["team"] == side) >= BM.TEAM_SIZE:
                 return await self.say(ctx, f"{BM.NAMES[side]} is full.")
@@ -475,6 +474,14 @@ class BanMatch(commands.Cog):
             return False
         return True
 
+    async def biased(self, ctx, game_id: int) -> bool:
+        db, g = self.bot.db, ctx.guild.id
+        game = await db.ban_game(g, game_id)
+        reason = BM.takes_sides(await db.ban_members(g), ctx.author.id, game["stakes"]) if game else None
+        if reason:
+            await self.say(ctx, reason)
+        return reason is not None
+
     @commands.group(name="banref", invoke_without_command=True, hidden=True, description="BAN match referee commands")
     @commands.guild_only()
     async def banref(self, ctx: commands.Context):
@@ -489,7 +496,8 @@ class BanMatch(commands.Cog):
             f"`{p}banref dq @player`: disqualify someone.\n"
             f"`{p}banref open`: the games that aren't finished.\n"
             f"`{p}banref round @winner`: record the winner of the next Protoporos game.\n\n"
-            f"Russian roulette tables (`{p}rr`) also wait for you to press **Start (referee)**.")))
+            f"Russian roulette tables (`{p}rr`) also wait for you to press **Start (referee)**.\n"
+            "If you're playing too, you can't start your own games, decide games your side is in, or disqualify anyone.")))
 
     @banref.command(name="match")
     async def ref_match(self, ctx: commands.Context, one: discord.Member, two: discord.Member, stake: str, life: str = ""):
@@ -506,22 +514,32 @@ class BanMatch(commands.Cog):
             return await self.say(ctx, "Enter the stake as a number like `500k` or `2m`.")
         if amount < st.get("min_bet", 0):
             return await self.say(ctx, f"The smallest stake is {fmt(st['min_bet'], g)}.")
+        reason = BM.takes_sides(await db.ban_members(g), ctx.author.id, [one.id, two.id])
+        if reason:
+            return await self.say(ctx, reason)
         await banviews.play_referee_game(ctx, one, two, amount, life.lower() in ("life", "lives"))
 
     @banref.command(name="result")
     async def ref_result(self, ctx: commands.Context, game: int, winner: discord.Member):
         if await self.refereeing(ctx):
+            if await self.biased(ctx, game):
+                return
             await self.say(ctx, await banviews.finish_referee_game(self.bot, ctx.guild, game, winner.id))
 
     @banref.command(name="void")
     async def ref_void(self, ctx: commands.Context, game: int):
         if await self.refereeing(ctx):
+            if await self.biased(ctx, game):
+                return
             await self.say(ctx, await banviews.call_off(self.bot, ctx.guild, game))
             await self.bot.audit(ctx.guild.id, f"⚔️ {ctx.author.mention} voided BAN match game #{game}.")
 
     @banref.command(name="dq")
     async def ref_dq(self, ctx: commands.Context, member: discord.Member):
         if await self.refereeing(ctx):
+            mine = (await self.bot.db.ban_members(ctx.guild.id)).get(ctx.author.id)
+            if mine is not None and mine["team"] in BM.SIDES:
+                return await self.say(ctx, "You're playing, so you can't disqualify anyone. Ask an admin or a referee who isn't playing.")
             if (ctx.guild.id, member.id) in BM.BUSY:
                 return await self.say(ctx, f"{member.display_name} is in a game. Void it first with `banref void`.")
             await self.say(ctx, await BM.disqualify(self.bot, ctx.guild, member.id))
@@ -538,6 +556,9 @@ class BanMatch(commands.Cog):
     @banref.command(name="round")
     async def ref_round(self, ctx: commands.Context, winner: discord.Member):
         if await self.refereeing(ctx):
+            members = await self.bot.db.ban_members(ctx.guild.id)
+            if members.get(ctx.author.id, {}).get("team") in BM.TEAMS:
+                return await self.say(ctx, "Your own team is in the nightmare. Another referee has to record the result.")
             await self.say(ctx, await BM.nightmare_result(self.bot, ctx.guild, winner.id))
 
     # ------------------------------------------------------------ players

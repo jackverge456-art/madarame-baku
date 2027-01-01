@@ -78,7 +78,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
         """Sign-ups are over: everyone who can play signed up, and the richest are about to pick."""
         defaults = dict(days=7, item=ITEM, channel_id=77, prize=0, team_start=10_000, min_bet=100, daily_matches=1)
         self.assertIsNone(await BM.start(self.bot, self.guild, HOST, **{**defaults, **options}))
-        for uid in reversed(self.people):
+        referees = [uid for uid, m in (await self.members()).items() if m["ref"]]
+        for uid in reversed([uid for uid in self.people if uid not in referees]):
             await BM.sign_up(self.db, G, uid, True)
         self.assertIsNone(await BM.close_signups(self.bot, self.guild))
 
@@ -806,7 +807,7 @@ class SignupTests(Base):
 
     async def test_only_people_who_sign_up_play(self):
         view = await self.start()
-        for uid in (HOST, REF):
+        for uid in (HOST,):
             inter = await self.press(view.join, uid)
             self.assertIn("can't play", inter.response.send_message.call_args.args[0])
         for uid in (7, 5, 4, 2, 1, 6):
@@ -837,10 +838,8 @@ class SignupTests(Base):
             await cog.add.callback(cog, ctx, self.people[uid], side)
         await cog.add.callback(cog, ctx, self.people[4], "tipa")
         self.assertIn("full", ctx.send.call_args.args[0])
-        await cog.add.callback(cog, ctx, self.people[REF], "tipa")
+        await cog.add.callback(cog, ctx, self.people[HOST], "tipa")
         self.assertIn("can't play", ctx.send.call_args.args[0])
-        await cog.referee.callback(cog, ctx, self.people[6])
-        self.assertIn("signed up", ctx.send.call_args.args[0])
         for uid in (2, 3, 4):
             await self.press(view.join, uid)
         await cog.remove.callback(cog, ctx, self.people[4])
@@ -854,6 +853,59 @@ class SignupTests(Base):
         teams = {uid: m["team"] for uid, m in (await self.members()).items()}
         self.assertEqual(teams, {5: "A", 6: "A", 2: "B", 3: "B", 1: "O", REF: "R"})
         self.assertIsNotNone(await BM.running(self.db, G))
+
+    async def test_referees_can_play(self):
+        view = await self.start()
+        cog, ctx = cog_module.BanMatch(self.bot), self.ctx(HOST)
+        ctx.send = mock.AsyncMock()
+        await cog.referee.callback(cog, ctx, self.people[2])
+        for uid in (REF, 1, 2, 3, 5):
+            await self.press(view.join, uid)
+        await cog.referee.callback(cog, ctx, self.people[3])            # made a referee after signing up
+        await self.press(view.close, HOST)
+        st = await self.db.ban_get(G)
+        self.assertEqual((st["order"], st["rest"]), ([1, 2, 3, 5], [REF]))
+        for uid, team in ((1, "A"), (2, "B"), (3, "A"), (5, "B")):
+            self.assertIsNone(await BM.pick(self.bot, self.guild, uid, team))
+        members = await self.members()
+        self.assertEqual({uid: m["team"] for uid, m in members.items()}, {1: "A", 2: "B", 3: "A", 5: "B", REF: "O"})
+        self.assertEqual({uid for uid, m in members.items() if m["ref"]}, {2, 3, REF})
+        self.assertEqual(await self.money(2), 5_000)                    # plays with match money like anyone else
+
+        async def open_table(bullets):
+            ps = [self.people[1], self.people[2]]
+            table = banviews.Table(self.bot, self.guild, ps[0], 1_000, bullets, ps)
+            await table.work_out()
+            for uid in (1, 2):
+                await self.press(table.agree, uid)
+            return table
+
+        table = await open_table(None)
+        for uid in (2, 3):                                              # at the table, and on a player's side
+            await self.press(table.begin, uid)
+            self.assertIsNone(table.game_id)
+        await self.press(table.begin, REF)                              # an Outlaw is neutral here
+        self.assertIsNotNone(table.game_id)
+        table.release()
+        buttons = banviews.RefereeView(self.bot, self.guild, table.game_id, table.players)
+        await self.press(buttons.children[0], 3)
+        ctx3 = self.ctx(3)
+        ctx3.send = mock.AsyncMock()
+        await cog.ref_result.callback(cog, ctx3, table.game_id, self.people[1])
+        await cog.ref_void.callback(cog, ctx3, table.game_id)
+        await cog.ref_dq.callback(cog, ctx3, self.people[5])
+        self.assertEqual((await self.db.ban_game(G, table.game_id))["status"], "open")
+        self.assertEqual((await self.members())[5]["team"], "B")
+        await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 1)
+        table = await open_table(1)
+        await self.press(table.begin, 3)                                # the bot decides roulette, so this is fine
+        self.assertIsNotNone(table.game_id)
+        table.release()
+        await BM.stop(self.bot, self.guild)
+        await self.start()                                              # a new match: still referees, on no side yet
+        self.assertEqual({uid: m["team"] for uid, m in (await self.members()).items()}, {2: "R", 3: "R", REF: "R"})
+        await cog.referee.callback(cog, ctx, self.people[2])
+        self.assertNotIn(2, await self.members())
 
     async def test_it_needs_two_people(self):
         view = await self.start()
