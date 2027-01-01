@@ -210,13 +210,17 @@ async def gate(bot, ctx) -> str | None:
         return "Only the robbers picked by your leader can rob during the BAN match."
     if root in CLOSED_COMMANDS or qual in CLOSED_COMMANDS:
         return f"`{qual}` is closed for players during the BAN match."
-    if pvp:
-        return None if st.get("pvp") or st.get("proto") else NO_GAMBLING      # the nightmare is played with them
-    if is_gamble(qual):
-        if qual != "russian roulette":
-            return NO_GAMBLING
-        if st["channel_id"] and ctx.channel.id != st["channel_id"]:
-            return f"BAN match games only count in <#{st['channel_id']}>."
+    if pvp and not (st.get("pvp") or st.get("proto")):      # the nightmare is played with them
+        return NO_GAMBLING
+    if is_gamble(qual) and not pvp and qual != "russian roulette":
+        return NO_GAMBLING
+    return wrong_channel(st, ctx.channel.id) if pvp or is_gamble(qual) else None
+
+
+def wrong_channel(st: dict, channel_id: int) -> str | None:
+    """Games can be played anywhere except in the channel with the sign-ups and announcements."""
+    if channel_id == st["channel_id"]:
+        return f"<#{channel_id}> is only for BAN match announcements. Play in any other channel."
     return None
 
 

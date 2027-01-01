@@ -24,7 +24,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
     """key -> (label, short description, text). The numbers come from the match that is running (or the last one)."""
     A, B, O = (BM.NAMES[t] for t in BM.SIDES)
     item = BM.item_name(st)
-    channel = f"<#{st['channel_id']}>" if st.get("channel_id") else "the match channel"
+    where = f"any channel except <#{st['channel_id']}>" if st.get("channel_id") else "any channel except the announcements one"
     low = fmt(st["min_bet"], g) if st.get("min_bet") else "a minimum set by the admins"
     games = st.get("daily_matches", 1)
     fund = fmt(st.get("team_start") or DEFAULT_TEAM_START, g)
@@ -55,7 +55,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• The daily bank tax is paused for players, so saving up in the bank is safe.\n"
             "• Trading, gifts, and selling pets are closed for players until the match ends.")),
         "gambles": ("Gambling", "Which games count, and the stakes", (
-            f"• Casino commands are closed. Only two kinds of game count, both in {channel} and both started by a **referee**:\n"
+            f"• Casino commands are closed. Only two kinds of game count. Play them in {where}, with a **referee** to start them:\n"
             f"  1. **Russian roulette** against other players: `{p}rr <bet> [bullets]`.\n"
             "  2. **A referee's game:** any game you agree on. The referee opens it and decides who won. Referees can play too, but "
             "never decide a game their own side is in.\n"
@@ -104,7 +104,7 @@ def guide_embed(p: str, st: dict, g: int) -> discord.Embed:
     if running and st.get("end"):
         e.add_field(name="Ends", value=f"<t:{int(st['end'])}:R>")
     if st.get("channel_id"):
-        e.add_field(name="Where to play", value=f"<#{st['channel_id']}>")
+        e.add_field(name="Where to play", value=f"Any channel except <#{st['channel_id']}>")
     e.set_footer(text=f"Player commands: {p}protoporpos")
     return e
 
@@ -178,7 +178,7 @@ class BanMatch(commands.Cog):
 
     @banmatch.command(name="start", description="Open sign-ups for a BAN match")
     @commands.guild_only()
-    @app_commands.describe(days="How long it lasts (usually 7)", item="The item that wins it", channel="Where games are played",
+    @app_commands.describe(days="How long it lasts (usually 7)", item="The item that wins it", channel="Where sign-ups and announcements go. Games work in every other channel",
                            prize="Coins split between the winning team (0 for none)",
                            team_start="Coins each team starts with, split between its players (default 10,000,000)",
                            min_bet="The smallest stake in a game", daily_matches="Games each team has to play a day")
@@ -213,7 +213,8 @@ class BanMatch(commands.Cog):
                                        "has to be lower than that.")
         view = ConfirmStart(ctx.author.id)
         prompt = await ctx.send(embed=discord.Embed(title="⚔️ Open sign-ups for the BAN match?", color=discord.Color.orange(), description=(
-            f"**{days} days** in {channel.mention}. Win item: **{label}**. Prize: {fmt(prize, g)}.\n"
+            f"**{days} days**. Win item: **{label}**. Prize: {fmt(prize, g)}.\n"
+            f"Sign-ups and announcements go in {channel.mention}. Games can be played in **every other channel**, but not there.\n"
             f"Each team starts with {fmt(team_start, g)}. Smallest stake: {fmt(min_bet, g)}. Games per team per day: {daily_matches}.\n\n"
             "• People sign up with a button, and nobody else is in the match. You close sign-ups when you're ready.\n"
             "• Then the 14 richest who signed up pick a team. The match starts a few minutes after the last pick, "
@@ -505,8 +506,9 @@ class BanMatch(commands.Cog):
             return
         g, db = ctx.guild.id, self.bot.db
         st = await BM.running(db, g)
-        if st["channel_id"] and ctx.channel.id != st["channel_id"]:
-            return await self.say(ctx, f"BAN match games only count in <#{st['channel_id']}>.")
+        reason = BM.wrong_channel(st, ctx.channel.id)
+        if reason:
+            return await self.say(ctx, reason)
         if one.id == two.id or ctx.author.id in (one.id, two.id):
             return await self.say(ctx, "Pick two different players, and not yourself.")
         ok, amount = await resolve_amount(db, g, ctx.author.id, stake)

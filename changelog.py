@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    195: [
+        "Changed: BAN match games can be played in every channel, except the one with the sign-ups and announcements.",
+    ],
     194: [
         "Changed: referees can play in a BAN match too. They can't start their own games, decide games their own side is in, or disqualify anyone while they play.",
     ],

@@ -107,7 +107,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         shift = time.time() - (day - 1) * BM.DAY - 60 - st["start"]
         await self.db.ban_set(G, start=st["start"] + shift, end=st["end"] + shift)
 
-    def ctx(self, uid, name="work", channel=77):
+    def ctx(self, uid, name="work", channel=5):
         command = SimpleNamespace(qualified_name=name)
         return SimpleNamespace(guild=self.guild, author=self.people[uid], command=command,
                                channel=SimpleNamespace(id=channel), bot=self.bot)
@@ -273,7 +273,18 @@ class RuleTests(Base):
             self.assertIsNone(await BM.gate(self.bot, self.ctx(HOST, command)), command)
         for command in ("work", "collect", "give", "buy", "market list", "russian roulette", "protoporpos"):
             self.assertIsNone(await BM.gate(self.bot, self.ctx(1, command)), command)
-        self.assertIn("<#77>", await BM.gate(self.bot, self.ctx(1, "russian roulette", channel=5)))
+        self.assertIn("announcements", await BM.gate(self.bot, self.ctx(1, "russian roulette", channel=77)))
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(1, "russian roulette", channel=6)))
+        self.assertIsNone(await BM.gate(self.bot, self.ctx(1, "protoporpos", channel=77)))      # only games are kept out
+        cog, ref = cog_module.BanMatch(self.bot), self.ctx(REF, channel=77)
+        ref.send = mock.AsyncMock()
+        with mock.patch("banviews.play_referee_game", mock.AsyncMock()) as opened:
+            await cog.ref_match.callback(cog, ref, self.people[1], self.people[2], "1000")
+            self.assertIn("announcements", ref.send.call_args.args[0])
+            opened.assert_not_awaited()
+            ref.channel = SimpleNamespace(id=6)
+            await cog.ref_match.callback(cog, ref, self.people[1], self.people[2], "1000")
+            opened.assert_awaited_once()
         self.assertIsNotNone(await BM.join_reason(self.db, G, 1))
         self.assertIsNone(await BM.join_reason(self.db, G, HOST))
 
