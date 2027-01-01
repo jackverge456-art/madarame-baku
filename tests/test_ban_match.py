@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import activegames
+import banlog
 import banmatch as BM
 import banviews
 import db as D
@@ -27,13 +28,14 @@ def person(uid, admin=False):
 
 
 def make_message():
-    return mock.MagicMock(edit=mock.AsyncMock(), id=5)
+    return mock.MagicMock(edit=mock.AsyncMock(), id=5, jump_url="https://discord.com/x")
 
 
 class Interaction:
     def __init__(self, user, guild):
         self.user, self.guild, self.response = user, guild, mock.AsyncMock()
         self.edit_original_response = mock.AsyncMock()
+        self.followup = mock.AsyncMock()
 
 
 class Base(unittest.IsolatedAsyncioTestCase):
@@ -66,7 +68,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
         for store in (BM.BUSY, BM.PAID_AT, BM.LOCKS, activegames.ACTIVE):
             store.clear()
         for patcher in (mock.patch("banmatch.TEAM_SIZE", 2), mock.patch("banmatch.SETTLE_SECONDS", 0),
-                        mock.patch.dict("lobby._denied_at", clear=True)):
+                        mock.patch.dict("lobby._denied_at", clear=True),
+                        mock.patch("banviews.random.shuffle", lambda order: None)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -637,6 +640,211 @@ class GameTests(Base):
         self.assertEqual(await self.money(1), 5_000)
 
 
+class OwnMatchTests(Base):
+    """Matches two players run without a referee."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.begin()
+        self.log = mock.MagicMock(id=88)
+        self.log.sent = []
+
+        async def send(content=None, **kwargs):
+            self.log.sent.append((content, kwargs))
+            return make_message()
+
+        self.log.send = send
+        self.room = mock.MagicMock(id=5)
+        self.room.sent = []
+
+        async def say(content=None, **kwargs):
+            self.room.sent.append(content)
+            return make_message()
+
+        self.room.send = say
+        self.log.get_partial_message.return_value = make_message()
+        self.guild.get_channel.side_effect = {77: self.channel, 88: self.log, 5: self.room}.get
+        await self.db.ban_set(G, ref_log=88)
+
+    async def match(self, one=1, two=2, bet=1_000):
+        """Opens a match, both press Ready and one of them starts it. Returns the game's number."""
+        ctx = self.ctx(one, "protoporpos match")
+        ctx.channel = mock.MagicMock(id=5, send=mock.AsyncMock(return_value=make_message()))
+        opened = []
+        original = banviews.Table.run
+
+        async def run(table, channel, **kwargs):
+            opened.append(table)
+            return await original(table, channel, **kwargs)
+
+        with mock.patch.object(banviews.Table, "run", run):
+            task = asyncio.create_task(banlog.open_match(ctx, self.people[two], bet))
+            while not task.done() and (not opened or opened[0].message is None):
+                await asyncio.sleep(0.01)
+            if task.done():
+                return task.result()
+            table = opened[0]
+            self.assertNotIn(table.lives, table.children)
+            await self.press(table.begin, one)
+            self.assertIsNone(table.game_id)            # not before both agree
+            for uid in (one, two):
+                await self.press(table.agree, uid)
+            await self.press(table.begin, next(uid for uid in (3, 1) if uid not in (one, two)))
+            self.assertIsNone(table.game_id)            # someone who isn't at the table
+            await self.press(table.begin, two)
+            self.assertIsNone(await asyncio.wait_for(task, 5))
+        return table.game_id
+
+    async def say(self, game, uid, winner):
+        return await banlog.report(self.bot, self.guild, game, uid, winner)
+
+    async def later(self, seconds):
+        with mock.patch("time.time", return_value=time.time() + seconds):
+            await banlog.tick(self.bot, self.guild)
+
+    async def status(self, game):
+        return (await self.db.ban_game(G, game))["status"]
+
+    async def test_it_pays_ten_minutes_after_the_loser_confirms(self):
+        game = await self.match()
+        self.assertEqual(await self.money(1), 4_000)
+        self.assertIn("Only the two players", await self.say(game, 3, 1))
+        self.assertIn("has to confirm", await self.say(game, 1, 1))
+        await self.later(60)
+        self.assertEqual(await self.status(game), "open")       # a player can't pay themselves
+        self.assertIn("pays out in 10", await self.say(game, 2, 1))
+        self.assertIn("already confirmed", await self.say(game, 2, 2))
+        await self.later(300)
+        self.assertEqual(await self.status(game), "open")
+        await self.later(601)
+        self.assertEqual((await self.money(1), await self.money(2)), (6_000, 4_000))
+        self.assertEqual(BM.BUSY, set())
+        self.assertEqual(await self.db.ban_daily_get(G, 0, "match_A", "1"), 1)
+        self.assertEqual(len(self.log.sent), 1)                 # one card, kept up to date, and no ping
+
+    async def test_a_disagreement_waits_for_a_referee(self):
+        game = await self.match()
+        await self.say(game, 1, 1)
+        self.assertIn("don't agree", await self.say(game, 2, 2))
+        self.assertIn(f"<@{REF}>", self.log.sent[-1][0])
+        await self.later(3_000)
+        self.assertEqual(await self.status(game), "open")
+        _embed, view = await banlog.card(self.bot, self.guild, await self.db.ban_game(G, game))
+        for uid in (3, REF):                                    # a player, then the referee
+            inter = Interaction(self.people[uid], self.guild)
+            inter.client = self.bot
+            await view.children[1].callback(inter)
+            self.assertEqual(await self.status(game), "open" if uid == 3 else "settled")
+        self.assertIn("A referee decided: 🏆 **P2** won", self.room.sent[-1])
+        self.assertEqual(await self.money(2), 6_000)
+
+    async def test_silence(self):
+        game = await self.match()
+        await self.say(game, 1, 1)
+        await self.later(601)
+        self.assertEqual(await self.status(game), "open")
+        self.assertIn("needs a referee", self.log.sent[-1][0])
+        await banviews.call_off(self.bot, self.guild, game)
+        game = await self.match(3, 4)
+        await self.later(3_601)
+        self.assertEqual(await self.status(game), "void")       # nobody said anything, so the stakes go back
+        self.assertEqual(await self.money(3), 5_000)
+
+    async def test_results_that_look_fixed_wait_for_a_referee(self):
+        game = await self.match(bet=3_000)                      # 60% of what they have
+        self.assertIn("referee has to approve", await self.say(game, 2, 1))
+        await self.later(3_000)
+        self.assertEqual(await self.status(game), "open")
+        await banviews.finish_referee_game(self.bot, self.guild, game, 1)
+        game = await self.match(bet=100)
+        self.assertIn("referee has to approve", await self.say(game, 2, 1))     # the same winner again
+        await banviews.finish_referee_game(self.bot, self.guild, game, 1)
+        game = await self.match(bet=100)
+        self.assertIn("pays out in 10", await self.say(game, 1, 2))             # the other way round is fine
+        await self.later(601)
+        self.assertIn("already run 3", await self.match(bet=100))
+
+    async def test_an_outlaw_cant_hand_everything_over(self):
+        await self.db.adjust(G, 5, 2_000)
+        game = await self.match(5, 1, 0)
+        await self.db.adjust(G, 5, 50_000)          # earned meanwhile, so the stake alone looks small
+        self.assertEqual((await self.db.ban_game(G, game))["stakes"], {5: 2_000, 1: 2_000})
+        self.assertIn("referee has to approve", await self.say(game, 5, 1))
+
+    async def test_nobody_is_stuck_when_no_referee_comes(self):
+        game = await self.match()
+        await self.say(game, 1, 1)
+        self.assertIn("<@2>", self.room.sent[-1])                   # the other player is told to answer
+        await self.say(game, 2, 2)
+        self.assertEqual({uid for _g, uid in BM.BUSY}, {1, 2})
+        await self.later(3_601)
+        self.assertEqual(await self.status(game), "void")
+        self.assertEqual((await self.money(1), await self.money(2), BM.BUSY), (5_000, 5_000, set()))
+        self.assertIn("No referee decided it in time", self.room.sent[-1])
+
+    async def test_a_dispute_without_a_log_channel(self):
+        await self.db.ban_set(G, ref_log=None)
+        game = await self.match()
+        await self.say(game, 1, 1)
+        await self.say(game, 2, 2)
+        self.assertIn(f"<@{REF}>", self.room.sent[-1])
+        self.assertIn("needs a referee", self.room.sent[-1])
+
+    async def test_only_referees_who_can_decide_are_pinged(self):
+        game = await self.match()
+        await self.db.ban_member_set(G, 3, ref=1)                   # plays for Tipa, which is in this game
+        await self.say(game, 1, 1)
+        await self.say(game, 2, 2)
+        ping = self.log.sent[-1][0]
+        self.assertNotIn("<@3>", ping)
+        self.assertIn(f"<@{REF}>", ping)
+        self.assertIn(f"<@{HOST}>", ping)
+
+    async def test_money_cant_be_handed_over_in_pieces(self):
+        game = await self.match(1, 2, 1_500)                        # 30%
+        self.assertIn("pays out in 10", await self.say(game, 2, 1))
+        await self.later(601)
+        game = await self.match(3, 2, 1_500)                        # to someone else, 60% together
+        self.assertIn("referee has to approve", await self.say(game, 2, 3))
+
+    async def test_a_restart_keeps_player_matches(self):
+        game = await self.match()
+        BM.BUSY.clear()
+        await BM.recover(self.bot, self.guild)
+        self.assertEqual(await self.status(game), "open")
+        self.assertEqual({uid for _g, uid in BM.BUSY}, {1, 2})
+
+    async def test_who_can_open_one(self):
+        self.assertIn("other sides", await self.match(1, 3))
+        self.assertIn("living players", await self.match(1, HOST))
+        self.assertIn("smallest stake", await self.match(1, 2, 5))
+
+    async def test_referees_see_every_game(self):
+        game = await self.match()
+        table = await self.table([3, 4], bullets=1)
+        await banlog.update(self.bot, self.guild, table.game_id, url="https://discord.com/y")
+        text = await banlog.recent(self.bot, self.guild)
+        self.assertIn(f"#{game}** Player match: P1 vs P2", text)
+        self.assertIn("Russian roulette: P3 vs P4", text)
+        self.assertIn("https://discord.com/y", text)
+        embed, view = await banlog.card(self.bot, self.guild, await self.db.ban_game(G, table.game_id))
+        self.assertEqual([b.item.label for b in view.children], ["Call it off"])        # nobody but the bot decides roulette
+        self.assertIn("no game to decide", await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 3))
+
+    async def test_the_buttons_survive_a_restart(self):
+        item = banlog.GameButton("report", 12, 34, "P34 won")
+        match = banlog.GameButton.__discord_ui_compiled_template__.fullmatch(item.item.custom_id)
+        again = await banlog.GameButton.from_custom_id(None, item.item, match)
+        self.assertEqual((again.act, again.game_id, again.uid), ("report", 12, 34))
+
+    async def test_a_game_works_without_a_log_channel(self):
+        await self.db.ban_set(G, ref_log=None)
+        game = await self.match()
+        await self.say(game, 2, 1)
+        await self.later(601)
+        self.assertEqual(await self.status(game), "settled")
+
+
 class EndingTests(Base):
     async def test_the_match_doesnt_end_while_a_stake_is_out(self):
         await self.begin()
@@ -926,7 +1134,7 @@ class SignupTests(Base):
         self.assertEqual((await self.members())[5]["team"], "B")
         await banviews.finish_referee_game(self.bot, self.guild, table.game_id, 1)
         table = await open_table(1)
-        await self.press(table.begin, 3)                                # the bot decides roulette, so this is fine
+        await self.press(table.begin, 1)                                # the bot decides roulette, so a player can start it
         self.assertIsNotNone(table.game_id)
         table.release()
         await BM.stop(self.bot, self.guild)

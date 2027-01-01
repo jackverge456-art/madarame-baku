@@ -2,6 +2,12 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    198: [
+        "Changed: BAN match players can start `russian roulette` themselves, without a referee. The turn order is random.",
+        "Added: `protoporpos match @player <stake>` lets two players run their own match. Both say who won, and it pays out 10 minutes after the loser confirms.",
+        "Added: results that look fixed, and ones the players don't agree on, wait for a referee. Without one, the stakes go back after an hour.",
+        "Added: `banmatch reflog` picks a channel where referees see every game, with buttons to decide it or undo it. `banref games` lists the latest ones.",
+    ],
     197: [
         "Added: anyone who isn't playing can join the Outlaws at any time during a BAN match, with the button under the teams or `protoporpos join`.",
     ],

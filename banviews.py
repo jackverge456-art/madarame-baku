@@ -1,5 +1,6 @@
 """The BAN match's buttons: picking teams, the table where players agree to a game, Russian roulette, and referee games."""
 import functools
+import random
 import inspect
 import logging
 from types import SimpleNamespace
@@ -184,8 +185,10 @@ class Table(discord.ui.View):
     is_lobby = True             # nobody at a table can be robbed
     one_at_a_time = True
 
-    def __init__(self, bot, guild, host, bet: int, bullets: int | None = None, players: list | None = None, life: bool = False):
-        """bullets: a Russian roulette table anyone in the match can join. Without it: a referee's game with fixed players."""
+    def __init__(self, bot, guild, host, bet: int, bullets: int | None = None, players: list | None = None, life: bool = False,
+                 self_run: bool = False):
+        """self_run: the two players run the game themselves, without a referee.
+        bullets: a Russian roulette table anyone in the match can join. Without it: a referee's game with fixed players."""
         super().__init__(timeout=TABLE_SECONDS)
         self.bot, self.guild, self.g, self.host = bot, guild, guild.id, host
         self.bet, self.bullets, self.life = bet, bullets, life
@@ -196,6 +199,9 @@ class Table(discord.ui.View):
         self.note = ""
         self.game_id: int | None = None         # set once the referee has started it
         self.message: discord.Message | None = None
+        self.self_run = self_run
+        if self_run:
+            self.remove_item(self.lives)        # the bot can't check the result, so staking a life there takes a referee
         if bullets is None:
             self.remove_item(self.join)
             self.remove_item(self.leave)
@@ -246,7 +252,8 @@ class Table(discord.ui.View):
                  if self.bullets else "⚔️ BAN match game")
         e = discord.Embed(title=title, description="\n".join(lines), color=INFO)
         e.add_field(name="Pot", value=fmt(sum(self.stakes.values()), self.g))
-        e.set_footer(text="Press Ready to agree to these stakes. A referee starts the game.")
+        e.set_footer(text="Press Ready to agree to these stakes. " + ("Then any player can start the game."
+                              if self.bullets or self.self_run else "A referee starts the game."))
         return e
 
     async def update(self, interaction: discord.Interaction):
@@ -308,14 +315,17 @@ class Table(discord.ui.View):
         self.ready.clear()              # nobody's life is staked unless they press Ready after seeing this
         await self.update(interaction)
 
-    @discord.ui.button(label="Start (referee)", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="Start", style=discord.ButtonStyle.primary, row=1)
     async def begin(self, interaction: discord.Interaction, button: discord.ui.Button):
         db = self.bot.db
-        if not BM.is_referee(await db.ban_members(self.g), interaction.user) or self.playing(interaction.user):
+        by_players = self.bullets is not None or self.self_run      # the bot decides roulette, and both confirm a player match
+        if by_players and not self.playing(interaction.user) and not BM.is_referee(await db.ban_members(self.g), interaction.user):
+            return await deny(interaction, "Only the players at this table can start it.")
+        if not by_players and (not BM.is_referee(await db.ban_members(self.g), interaction.user) or self.playing(interaction.user)):
             return await deny(interaction, "Only a referee who isn't at this table can start the game.")
-        if self.bullets is None and (reason := BM.takes_sides(await db.ban_members(self.g), interaction.user.id,
+        if not by_players and (reason := BM.takes_sides(await db.ban_members(self.g), interaction.user.id,
                                                               [p.id for p in self.players])):
-            return await deny(interaction, reason)          # roulette is decided by the bot, so any referee can start it
+            return await deny(interaction, reason)
         before = dict(self.stakes)
         problem = await self.work_out()
         if problem is None and before != self.stakes:
@@ -331,7 +341,7 @@ class Table(discord.ui.View):
         BM.BUSY.update(keys)            # before the money moves, so nobody can be robbed or start a second game
         game_id = None
         try:
-            game_id = await db.ban_game_open(self.g, "roulette" if self.bullets else "referee", stakes, self.life)
+            game_id = await db.ban_game_open(self.g, "roulette" if self.bullets else "player" if self.self_run else "referee", stakes, self.life)
         finally:
             if game_id is None:
                 BM.BUSY.difference_update(keys)
@@ -364,11 +374,12 @@ class Table(discord.ui.View):
             pass
         return True
 
-    async def run(self, channel) -> bool:
-        """Post the table and wait for the referee. Returns whether the game started."""
+    async def run(self, channel, content: str | None = None) -> bool:
+        """Post the table and wait for the start. Returns whether the game started."""
         try:
             problem = await self.work_out()
-            self.message = await channel.send(embed=self.embed(problem), view=self, allowed_mentions=NO_MENTIONS)
+            self.message = await channel.send(content=content, embed=self.embed(problem), view=self,
+                                              allowed_mentions=discord.AllowedMentions(users=True) if content else NO_MENTIONS)
             await self.wait()
         finally:
             self.stop()
@@ -393,6 +404,7 @@ def roulette_view(bot, table: Table):
             ctx = SimpleNamespace(guild=table.guild, author=table.host)
             super().__init__(bot, ctx, table.players, max(table.stakes.values()), table.bullets)
             self.pot = sum(table.stakes.values())
+            random.shuffle(self.alive)      # nobody can choose to go first and lose on purpose
 
         def embed(self, final: bool = False) -> discord.Embed:
             e = card(None, f"🔫 BAN match Russian roulette #{table.game_id}", "\n".join(self.log[-6:]) + "\n🔫 " + "🟢" * self.pulls
@@ -419,6 +431,7 @@ def roulette_view(bot, table: Table):
                 self.log.append(f"{', '.join(w.display_name for w in winners)} won **{fmt(self.pot, self.guild_id)}**.")
                 self.log += lines.split("\n") if lines else []
             await self._show(view=False)
+            await log_game(bot, table.guild, table.game_id)
 
     return BanRouletteView()
 
@@ -456,7 +469,7 @@ async def play_roulette(ctx, st: dict, member: dict, bet: int, bullets: str):
         table.stop()
         table.release()
         return await refuse(problem)
-    await ctx.send("🔫 BAN match rules apply: play against other sides, with a referee. Your table is open below.", ephemeral=False)
+    await ctx.send("🔫 BAN match rules apply: play against other sides. Your table is open below.", ephemeral=False)
     if not await table.run(ctx.channel):
         return
     try:
@@ -467,14 +480,20 @@ async def play_roulette(ctx, st: dict, member: dict, bet: int, bullets: str):
         await BM.sync_busy(ctx.bot.db, ctx.guild.id)
         raise
     view.schedule_idle()
+    await log_game(ctx.bot, ctx.guild, table.game_id, url=view.message.jump_url, channel_id=ctx.channel.id)
 
 
 # ---------------------------------------------------------------- games a referee runs (anything outside the bot's commands)
 
+async def log_game(bot, guild, game_id: int, **extra):
+    import banlog
+    await banlog.update(bot, guild, game_id, **extra)
+
+
 async def finish_referee_game(bot, guild, game_id: int, winner_id: int) -> str:
     game = await bot.db.ban_game(guild.id, game_id)
-    if game is None or game["kind"] != "referee":
-        return f"There's no referee game #{game_id}."
+    if game is None or game["kind"] == "roulette":
+        return f"There's no game to decide with the number #{game_id}."
     if winner_id not in game["stakes"]:
         return "That player isn't in this game."
     pot = sum(game["stakes"].values())
@@ -482,6 +501,7 @@ async def finish_referee_game(bot, guild, game_id: int, winner_id: int) -> str:
     if lines is None:
         return f"Game #{game_id} is already finished."
     await BM.sync_busy(bot.db, guild.id)
+    await log_game(bot, guild, game_id)
     return f"🏆 **{BM.who(guild, winner_id)}** won game #{game_id} and takes **{fmt(pot, guild.id)}**." + (f"\n{lines}" if lines else "")
 
 
@@ -489,6 +509,7 @@ async def call_off(bot, guild, game_id: int) -> str:
     """Before the result: return the stakes. After it: undo the game."""
     text = await BM.nullify(bot, guild, game_id)
     await BM.sync_busy(bot.db, guild.id)
+    await log_game(bot, guild, game_id)
     return text
 
 
@@ -532,8 +553,9 @@ async def play_referee_game(ctx, one, two, bet: int, life: bool):
         return await ctx.send(problem)
     if not await table.run(ctx.channel):
         return
-    await ctx.channel.send(embed=discord.Embed(
+    message = await ctx.channel.send(embed=discord.Embed(
         title=f"⚔️ BAN match game #{table.game_id}", color=LIVE,
         description=f"**{one.display_name}** vs **{two.display_name}** for **{fmt(sum(table.stakes.values()), ctx.guild.id)}**."
                     + ("\n☠️ The loser is eliminated." if table.life else "") + "\nPlay the game, then the referee picks the winner."),
         view=RefereeView(ctx.bot, ctx.guild, table.game_id, [one, two]))
+    await log_game(ctx.bot, ctx.guild, table.game_id, url=message.jump_url, channel_id=ctx.channel.id)

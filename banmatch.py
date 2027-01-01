@@ -193,8 +193,8 @@ def unplaced(st: dict, members: dict) -> list[int]:
     return [uid for uid in st["order"] if members.get(uid, {}).get("team", REFEREE) == REFEREE]
 
 
-NO_GAMBLING = ("You can't gamble with commands during the BAN match. Only Russian roulette against other players, and games "
-               "run by a referee.")
+NO_GAMBLING = ("You can't gamble with commands during the BAN match. Only Russian roulette against other players, and "
+               "matches with `protoporpos match`.")
 
 
 async def gate(bot, ctx) -> str | None:
@@ -322,7 +322,7 @@ async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, c
         await db.ban_reset(g)
         await db.ban_set(g, active=1, phase="signup", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
                          team_start=team_start, winner=None, item_name=item_label, days=days, min_bet=min_bet, daily_matches=daily_matches,
-                         pvp=False, host=host_id, role_id=old.get("role_id"), signed=[], order=[], rest=[],
+                         pvp=False, host=host_id, role_id=old.get("role_id"), ref_log=old.get("ref_log"), signed=[], order=[], rest=[],
                          signup_until=time.time() + SIGNUP_SECONDS)
     return None
 
@@ -1008,6 +1008,8 @@ async def check_guild(bot, guild: discord.Guild):
             import banviews
             await banviews.refresh_draft(bot, guild)
         return
+    import banlog
+    await banlog.tick(bot, guild)
     async with LOCKS[g]:
         st = await running(db, g)
         if st is None:

@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import activegames
+import banlog
 import banmatch as BM
 import banviews
 from cogs.shop import find_item, find_role
@@ -56,10 +57,14 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• The daily bank tax is paused for players, so saving up in the bank is safe.\n"
             "• Trading, gifts, and selling pets are closed for players until the match ends.")),
         "gambles": ("Gambling", "Which games count, and the stakes", (
-            f"• Casino commands are closed. Only two kinds of game count. Play them in {where}, with a **referee** to start them:\n"
+            f"• Casino commands are closed. Only two kinds of game count. Play them in {where}:\n"
             f"  1. **Russian roulette** against other players: `{p}rr <bet> [bullets]`.\n"
-            "  2. **A referee's game:** any game you agree on. The referee opens it and decides who won. Referees can play too, but "
-            "never decide a game their own side is in.\n"
+            f"  2. **Your own match:** `{p}protoporpos match @player <stake>`. Play any game you agree on, then both press who won. It pays "
+            f"out {banlog.REVIEW_SECONDS // 60} minutes after the loser confirms.\n"
+            "• You don't need a referee, but they see every game and can undo it. They decide when you don't agree, when one player "
+            f"keeps beating the same opponent, when someone loses {banlog.BIG_STAKE}% or more of their money in a day this way, or when "
+            f"an Outlaw loses. If no referee decides within {banlog.HELD_SECONDS // 60} minutes, the stakes go back.\n"
+            f"• The same two players can run {banlog.PAIR_LIMIT} matches a day without a referee. Russian roulette has no limit.\n"
             f"• The smallest stake is **{low}**.\n"
             "• There have to be players from different sides, and everyone presses **Ready** to agree to the stakes.\n"
             f"• {A} and {B} each have to play at least **{games}** game{'s' if games != 1 else ''} a day. The Outlaws' leader has to "
@@ -75,7 +80,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             "• Before a game starts, any player at the table can press **Stake lives**.\n"
             "• It only counts if **everyone** presses Ready after that. Nobody's life is staked without their agreement.\n"
             "• Whoever loses is eliminated as well as losing their stake. Money they still have goes to their side's leader.\n"
-            "• In Russian roulette, everyone who is hit is eliminated.\n"
+            "• In Russian roulette, everyone who is hit is eliminated. In other games, staking lives takes a referee.\n"
             f"• If **{A}** or **{B}** loses its leader this way, every player left on the team loses **{BM.LEADER_FINE}%** of their money.")),
         "robbing": ("Robbing", "Who can rob, and when", (
             f"• Only robbers picked by their side's leader can rob. A leader picks up to {BM.MAX_ROBBERS}: `{p}protoporpos robber @player`.\n"
@@ -242,7 +247,7 @@ class BanMatch(commands.Cog):
                             "starts by itself.\n"
                             f"• `{p}banmatch add @user tipa` (or `azura`, `outlaws`) puts someone in yourself, and `{p}banmatch remove "
                             "@user` takes them out.\n"
-                            f"• `{p}banmatch referee @user` adds a referee, and `{p}banmatch guide #channel` posts the rules.\n"
+                            f"• `{p}banmatch referee @user` adds a referee, `{p}banmatch reflog #channel` shows them every game, and `{p}banmatch guide #channel` posts the rules.\n"
                             f"• `{p}banmatch teams` closes sign-ups early.")
         await self.bot.audit(g, f"⚔️ {ctx.author.mention} opened sign-ups for a BAN match.")
 
@@ -289,6 +294,19 @@ class BanMatch(commands.Cog):
                 await db.ban_member_set(g, member.id, team=BM.REFEREE, ref=1)
         await self.say(ctx, f"{member.display_name} is now a referee. They can also play, but not decide games their own side is in. "
                             f"Their commands: `{db.prefix(g)}banref`")
+
+    @banmatch.command(name="reflog", description="Choose the channel where referees see every BAN match game")
+    @commands.guild_only()
+    async def reflog(self, ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
+        if not await self.admin(ctx):
+            return
+        channel = channel or ctx.channel
+        mine = channel.permissions_for(ctx.guild.me)
+        if not (mine.view_channel and mine.send_messages and mine.embed_links):
+            return await self.say(ctx, f"I can't post in {channel.mention}. I need View Channel, Send Messages and Embed Links there.")
+        await self.bot.db.ban_set(ctx.guild.id, ref_log=channel.id)
+        await self.say(ctx, f"Every BAN match game shows up in {channel.mention}, with buttons to decide it or call it off. "
+                            "Keep the channel private to referees.")
 
     @banmatch.command(name="add", description="Put someone in the BAN match: tipa, azura or outlaws")
     @commands.guild_only()
@@ -502,8 +520,9 @@ class BanMatch(commands.Cog):
             f"`{p}banref void <game number>`: call a game off, or undo a finished one for cheating.\n"
             f"`{p}banref dq @player`: disqualify someone.\n"
             f"`{p}banref open`: the games that aren't finished.\n"
-            f"`{p}banref round @winner`: record the winner of the next Protoporos game.\n\n"
-            f"Russian roulette tables (`{p}rr`) also wait for you to press **Start (referee)**.\n"
+            f"`{p}banref round @winner`: record the winner of the next Protoporos game.\n"
+            f"`{p}banref games`: the latest games, with links.\n\n"
+            "Players start Russian roulette and their own matches without you. You're pinged in the log channel when one needs you.\n"
             "If you're playing too, you can't start your own games, decide games your side is in, or disqualify anyone.")))
 
     @banref.command(name="match")
@@ -561,6 +580,13 @@ class BanMatch(commands.Cog):
                      + f", pot {fmt(sum(x['stakes'].values()), ctx.guild.id)}" for x in games]
             await self.say(ctx, "\n".join(lines)[:1900] or "No games are open.")
 
+    @banref.command(name="games")
+    async def ref_games(self, ctx: commands.Context):
+        if await self.refereeing(ctx):
+            text = await banlog.recent(self.bot, ctx.guild)
+            await ctx.send(embed=discord.Embed(title="⚔️ Latest games", color=discord.Color.gold(),
+                                               description=text[:4000] or "No games have been played yet."))
+
     @banref.command(name="round")
     async def ref_round(self, ctx: commands.Context, winner: discord.Member):
         if await self.refereeing(ctx):
@@ -583,12 +609,13 @@ class BanMatch(commands.Cog):
             f"`{p}protoporpos status`: teams, leaders, money and time left\n"
             f"`{p}protoporpos rules`: read the rules by topic\n"
             f"`{p}rr <bet> [bullets]`: open a Russian roulette table against other sides\n"
+            f"`{p}protoporpos match @player <stake>`: play any game against someone on another side\n"
             f"`{p}give @teammate <amount>`: send money to your own side, once a day\n"
             f"`{p}collect`, `{p}work`, `{p}daily` and the other income commands: earn money\n"
             f"`{p}buy <item>`: a team leader who buys the target item wins the match"))
         e.add_field(name="At a game table", inline=False, value=(
             "**Ready**: agree to the stakes shown\n**Stake lives**: the loser is also eliminated, if everyone agrees\n"
-            "A referee starts every game."))
+            "**Start**: begin once everyone is ready"))
         e.add_field(name="Voting", inline=False, value=(
             f"`{p}protoporpos vote @player`: vote for a leader. Outlaws vote on day 2, and a team votes when its leader is out"))
         e.add_field(name="Picked robbers", inline=False, value=f"`{p}rob @player`: rob someone on another side")
@@ -608,6 +635,18 @@ class BanMatch(commands.Cog):
     async def player_rules(self, ctx: commands.Context):
         g, db = ctx.guild.id, self.bot.db
         await ctx.send(embed=guide_embed(db.prefix(g), await db.ban_get(g) or {}, g), view=GuideView(self.bot))
+
+    @protoporpos.command(name="match", description="Play your own match against someone on another side", hidden=True)
+    @commands.guild_only()
+    async def player_match(self, ctx: commands.Context, opponent: discord.Member, stake: str):
+        ok, amount = await resolve_amount(self.bot.db, ctx.guild.id, ctx.author.id, stake)
+        if not ok:
+            return await self.say(ctx, "Enter the stake as a number like `500k` or `2m`, or `all`.")
+        if amount is None:
+            amount = await self.bot.db.balance(ctx.guild.id, ctx.author.id)
+        problem = await banlog.open_match(ctx, opponent, amount)
+        if problem:
+            await self.say(ctx, problem)
 
     @protoporpos.command(name="join", description="Join the Outlaws, even after the match has begun", hidden=True)
     @commands.guild_only()
@@ -639,6 +678,7 @@ class BanMatch(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(BanMatch(bot))
+    bot.add_dynamic_items(banlog.GameButton)
     bot.add_view(GuideView(bot))                # so the menus still work after a restart
     bot.add_view(banviews.SignupView(bot))
     bot.add_view(banviews.DraftView(bot))

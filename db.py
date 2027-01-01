@@ -1852,6 +1852,12 @@ class Database:
             cur = await self.conn.execute("SELECT id FROM ban_games WHERE guild_id=? AND status='open' ORDER BY id", (guild_id,))
             return [await self._ban_game_locked(guild_id, gid) for (gid,) in await cur.fetchall()]
 
+    async def ban_games_since(self, guild_id: int, since: float) -> list[dict]:
+        """Every game of this match that started after this time, oldest first."""
+        async with self.lock:
+            cur = await self.conn.execute("SELECT id FROM ban_games WHERE guild_id=? AND at>=? ORDER BY id", (guild_id, since))
+            return [await self._ban_game_locked(guild_id, gid) for (gid,) in await cur.fetchall()]
+
     async def ban_game_close(self, guild_id: int, game_id: int, payouts: dict[int, int] | None) -> bool:
         """Pay out a game, or return every stake if payouts is None. False if it was already settled."""
         async def work():
