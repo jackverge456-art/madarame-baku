@@ -48,6 +48,7 @@ def guide_topics(p: str, st: dict, g: int) -> dict[str, tuple[str, str, str]]:
             f"• Each team starts with **{fund}**, split equally between its players. The Outlaws start with nothing.\n"
             f"• Everyone can earn with the income commands. {A} and {B} players also get the BAN role's daily pay with `{p}collect`.\n"
             f"• You can send money to your own side **once a day** with `{p}give @player <amount>`, and to nobody else.\n"
+            "• The daily bank tax is paused for players, so saving up in the bank is safe.\n"
             "• Trading, gifts, and selling pets are closed for players until the match ends.")),
         "gambles": ("Gambling", "Which games count, and the stakes", (
             f"• Casino commands are closed. Only two kinds of game count, both in {channel} and both started by a **referee**:\n"

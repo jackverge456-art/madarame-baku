@@ -1946,7 +1946,8 @@ class Database:
             if now - float(row[0]) < period:
                 return 0
             cur = await self.conn.execute(
-                "SELECT user_id, bank FROM users WHERE guild_id=? AND bank >= 10000000", (guild_id,))
+                "SELECT user_id, bank FROM users WHERE guild_id=? AND bank >= 10000000 AND user_id NOT IN "
+                "(SELECT user_id FROM ban_wallets WHERE guild_id=?)", (guild_id, guild_id))     # not during a BAN match
             total = 0
             for uid, bank in await cur.fetchall():
                 rate = min(10, 2 * (bank // 10_000_000))          # percent

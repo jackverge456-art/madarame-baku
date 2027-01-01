@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    191: [
+        "Changed: the daily bank tax is paused for players in a BAN match. Everyone else still pays it.",
+    ],
     190: [
         "Fixed: BAN match players and people outside the match can't play each other for coins, and teammates can't either. Match money stays in the match.",
         "Fixed: `pet sellspares` is closed for BAN match players, like the other ways to sell pets.",

@@ -335,6 +335,17 @@ class RuleTests(Base):
         await BM.stop(self.bot, self.guild)
         self.assertEqual(await self.db.accounts(G, 1), (self.own[1][0], 70))
 
+    async def test_match_players_pay_no_bank_tax(self):
+        await self.db.adjust(G, HOST, 20_000_000, "bank")
+        await self.begin()
+        await self.db.adjust(G, 1, 50_000_000, "bank")
+        await self.db.bank_tax_run(G, 0)                        # the first run only starts the clock
+        self.assertEqual(await self.db.bank_tax_run(G, BM.DAY), 800_000)        # only the host's 4%
+        self.assertEqual(await self.money(1), 50_005_000)
+        await BM.stop(self.bot, self.guild)
+        await self.db.adjust(G, 1, 50_000_000, "bank")
+        self.assertGreater(await self.db.bank_tax_run(G, 2 * BM.DAY), 5_000_000)        # taxed again afterwards
+
     async def test_a_bounty_cant_become_match_money(self):
         import bounty_market
         await self.begin()
