@@ -2,6 +2,9 @@
 The bot posts every build newer than the last one a server saw into its updates channel."""
 
 CHANGELOG = {
+    199: [
+        "Changed: BAN match sign-ups stay open for 24 hours instead of 4. Sign-ups that are already open get the extra time too.",
+    ],
     198: [
         "Changed: BAN match players can start `russian roulette` themselves, without a referee. The turn order is random.",
         "Added: `protoporpos match @player <stake>` lets two players run their own match. Both say who won, and it pays out 10 minutes after the loser confirms.",

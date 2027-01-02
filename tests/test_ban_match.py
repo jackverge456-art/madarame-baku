@@ -1143,9 +1143,9 @@ class SignupTests(Base):
         await cog.referee.callback(cog, ctx, self.people[2])
         self.assertNotIn(2, await self.members())
 
-    async def test_signups_close_after_four_hours(self):
+    async def test_signups_close_after_a_day(self):
         view = await self.start()
-        later = time.time() + 4 * 3600 + 5
+        later = time.time() + 24 * 3600 + 5
         await BM.check_guild(self.bot, self.guild)
         self.assertEqual((await self.db.ban_get(G))["phase"], "signup")
         embed = await banviews.signup_embed(self.bot, self.guild)
@@ -1156,10 +1156,10 @@ class SignupTests(Base):
         with mock.patch("time.time", return_value=later):
             await BM.check_guild(self.bot, self.guild)          # only one person, so they stay open
         st = await self.db.ban_get(G)
-        self.assertEqual((st["phase"], st["signup_until"]), ("signup", later + 4 * 3600))
+        self.assertEqual((st["phase"], st["signup_until"]), ("signup", later + 24 * 3600))
         self.assertIn("At least 2", self.posts[-1])
         await self.press(view.join, 2)
-        with mock.patch("time.time", return_value=later + 4 * 3600):
+        with mock.patch("time.time", return_value=later + 24 * 3600):
             await BM.check_guild(self.bot, self.guild)
         st = await self.db.ban_get(G)
         self.assertEqual((st["phase"], st["order"]), ("draft", [1, 2]))
@@ -1207,6 +1207,22 @@ class SignupTests(Base):
         self.assertEqual((await self.members())[20]["team"], "O")
         await self.db.ban_set(G, outlaws_out=True)
         self.assertIn("defeated", await BM.join_outlaws(self.db, G, 99))
+
+    async def test_open_signups_get_the_longer_time_once(self):
+        view = await self.start()
+        for uid in (1, 2):
+            await self.press(view.join, uid)
+        opened = time.time() - 2 * 3600
+        old = await self.db.ban_get(G)
+        # as build 198 saved it: 4 hours, and no length
+        await self.db.ban_set(G, signup_until=opened + 4 * 3600, signup_length=4 * 3600)
+        with mock.patch("banviews.refresh_signup", mock.AsyncMock()) as refreshed:
+            for _ in range(3):
+                await BM.check_guild(self.bot, self.guild)
+            refreshed.assert_awaited_once()             # the post is edited, and the time isn't added again
+        st = await self.db.ban_get(G)
+        self.assertAlmostEqual(st["signup_until"], opened + 24 * 3600, delta=1)
+        self.assertEqual((st["phase"], st["signed"], st["signup_message"]), ("signup", [1, 2], old["signup_message"]))
 
     async def test_it_needs_two_people(self):
         view = await self.start()

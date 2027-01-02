@@ -21,7 +21,7 @@ OUTLAWS = "O"
 REFEREE, DISQUALIFIED = "R", "X"            # not teams: referees who don't play, and disqualified players are out for good
 SIDES = (*TEAMS, OUTLAWS)
 NAMES = {"A": "Team Tipa", "B": "Team Azura", "O": "The Outlaws", "R": "Referees", "X": "Disqualified"}
-SIGNUP_SECONDS = 4 * 3600   # how long sign-ups stay open
+SIGNUP_SECONDS = 24 * 3600   # how long sign-ups stay open
 PICK_SECONDS = 5 * 60       # how long each of the richest players has to choose a team
 VOTE_SECONDS = 12 * 3600    # how long a team has to vote for a new leader when theirs is out
 LEADER_FINE = 20            # percent of its money a team loses when its leader is eliminated
@@ -323,7 +323,7 @@ async def start(bot, guild: discord.Guild, host_id: int, days: int, item: str, c
         await db.ban_set(g, active=1, phase="signup", start=None, end=None, item=item, channel_id=channel_id, prize=prize,
                          team_start=team_start, winner=None, item_name=item_label, days=days, min_bet=min_bet, daily_matches=daily_matches,
                          pvp=False, host=host_id, role_id=old.get("role_id"), ref_log=old.get("ref_log"), signed=[], order=[], rest=[],
-                         signup_until=time.time() + SIGNUP_SECONDS)
+                         signup_until=time.time() + SIGNUP_SECONDS, signup_length=SIGNUP_SECONDS)
     return None
 
 
@@ -970,20 +970,25 @@ def standings(money: dict[str, int], g: int) -> str:
 
 async def _signup_timer(bot, guild, st: dict):
     """Sign-ups close by themselves. With too few people they stay open for another round."""
+    import banviews
     db, g, now = bot.db, guild.id, time.time()
+    length = st.get("signup_length", 4 * 3600)          # sign-ups opened before build 199 had 4 hours
+    if st.get("signup_until") and length != SIGNUP_SECONDS:     # the length changed while they were open
+        st["signup_until"] += SIGNUP_SECONDS - length
+        await db.ban_set(g, signup_until=st["signup_until"], signup_length=SIGNUP_SECONDS)
+        await banviews.refresh_signup(bot, guild)
     if st.get("signup_until") and now < st["signup_until"]:
         return
-    import banviews
     problem = await banviews.close_signups(bot, guild) if st.get("signup_until") else None
     if st.get("signup_until") and problem is None:
         return
     st = await db.ban_get(g)
     if not st["active"] or st.get("phase") != "signup":
         return                                      # an admin closed or stopped it meanwhile
-    await db.ban_set(g, signup_until=now + SIGNUP_SECONDS)
+    await db.ban_set(g, signup_until=now + SIGNUP_SECONDS, signup_length=SIGNUP_SECONDS)
     await banviews.refresh_signup(bot, guild)
     if problem:
-        await announce(bot, guild, st, f"{problem} Sign-ups stay open until <t:{int(now + SIGNUP_SECONDS)}:t>.")
+        await announce(bot, guild, st, f"{problem} Sign-ups stay open until <t:{int(now + SIGNUP_SECONDS)}:f>.")
 
 
 async def check_guild(bot, guild: discord.Guild):
